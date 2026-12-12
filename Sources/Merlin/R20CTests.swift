@@ -80,7 +80,7 @@ extension FeatureTests {
             let rows: [(String, [String], Bool)] = [
                 ("open Safari", ["Safari"], true),
                 ("can you open Safari for me, please", ["Safari"], true),
-                ("open Safari and go to youtube", ["Safari"], true),
+                ("open Safari and go to youtube", ["Safari"], false), // R20-D: youtube is not a target of app_open Safari
                 ("open Safari and go to youtube", FrontRule.names(host: "www.youtube.com"), true),
                 ("open Gmail and send a message to Sam", gmail, false),
                 ("open Gmail and send a message to Sam", google, false),

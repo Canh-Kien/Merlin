@@ -608,6 +608,14 @@ enum SelfTest {
         // The checks must never write into the real Application Support folder: a stray "Merlin" folder there would
         // look like "already migrated" and stop the one-time copy of the old "Margin" data.
         UsageLog.url = FileManager.default.temporaryDirectory.appendingPathComponent("merlin-unittest-usage-\(UUID().uuidString).jsonl")
+        // Round 20 order R20-D: `--unittest --r20d` runs only its rows, the R20-C rows and the Group B rows.
+        if CommandLine.arguments.contains("--r20d") {
+            MainActor.assumeIsolated { FeatureTests.r20dChecks(check) }
+            MainActor.assumeIsolated { FeatureTests.r20cChecks(check) }
+            MainActor.assumeIsolated { FeatureTests.r20bChecks(check) }
+            print(failures == 0 ? "UNITTEST PASS" : "UNITTEST FAIL (\(failures))")
+            exit(failures == 0 ? 0 : 1)
+        }
         // Round 20 order R20-C: `--unittest --r20c` runs only its rows and the Group B rows (a short check).
         if CommandLine.arguments.contains("--r20c") {
             MainActor.assumeIsolated { FeatureTests.r20cChecks(check) }

@@ -20,11 +20,13 @@ final class TaskFocusLog {
     }
 
     /// Reads the front app after `tool` ("start", a tool name, "end"). The first read sets the base. A change writes
-    /// one line and gives it; no change gives nil.
+    /// one line and gives it; no change gives nil. R20-D: "start" only sets the base (a change the owner made by hand
+    /// before the run is not the run's).
     @discardableResult
     func mark(_ tool: String, now: Date = Date()) -> String? {
         Self.queue.sync { () -> String? in
             guard let app = front() else { return nil }
+            if tool == "start" { last = app; return nil }
             guard let before = last else { last = app; return nil }
             guard before != app else { return nil }
             last = app
@@ -59,13 +61,17 @@ final class TaskFocusLog {
             .appendingPathComponent("Merlin/task-focus.log")
     }
 
-    /// The app's one shared log (every run writes through it); nil in the tests and pictures (the same rule as
-    /// `TaskTray.live()`). R20-C: one log, not one per run, so the front base is the same for all runs.
+    /// The app's log for one run; nil in the tests and pictures (the same rule as `TaskTray.live()`). R20-C: every run
+    /// writes the one file through the one serial queue. R20-D: each run has its own front base (`run()`), so one
+    /// run's "start" never hides a change that another run made.
     static func live() -> TaskFocusLog? {
         guard !DockAgents.harness, NSApp?.delegate is AppDelegate else { return nil }
-        return shared
+        return shared.run()
     }
     private static let shared = TaskFocusLog(url: defaultURL)
+
+    /// R20-D: a log for one run: the same file, the same front reader and the same serial queue, its own base.
+    func run() -> TaskFocusLog { TaskFocusLog(url: url, front: front) }
 
     /// The front app's name: the app with the keyboard focus (`SpotifyDesk.focusedAppPid`, Accessibility), else the
     /// frontmost app that the system reports (without the Accessibility permission). Names only.
@@ -87,6 +93,8 @@ final class TaskFocusLog {
 /// A wrong "behind" is safe; a wrong "front" is not.
 enum FrontRule {
     static let verbs = ["bring up", "go to", "open", "show", "launch"]
+    /// R20-D: the open verbs whose clause may name a thing that is not this call's target ("open the file then open Finder").
+    static let plainVerbs = ["open", "launch"]
     static let negations = ["don't", "dont", "do not", "never"]
     /// Pure filler: a clause made only of these is skipped, and they are taken out of every clause.
     static let fillers = ["can you", "could you", "would you", "will you", "thank you", "for me", "please", "thanks", "now",
@@ -113,7 +121,8 @@ enum FrontRule {
     /// The most words of a thing to open in a clause that does not name the target ("go to youtube").
     static let maxOtherWords = 3
 
-    static func allows(words: String?, names: [String]) -> Bool {
+    /// `places`: true only for `open_folder` (R20-D): there a "show" clause may name another place, one call per place.
+    static func allows(words: String?, names: [String], places: Bool = false) -> Bool {
         guard let words else { return false }
         let real = names.map(normal).filter { !$0.isEmpty }
         let targets = Set(real + real.flatMap { aliases[$0] ?? [] }) // R20-C (item 7): the spoken name counts too
@@ -126,6 +135,10 @@ enum FrontRule {
             if c.isEmpty { continue } // pure filler
             guard let thing = openThing(c) else { return false } // other work (or a negation): the run stays behind
             if targets.contains(thing) { named = true; continue }
+            // R20-D: a "show", "go to" or "bring up" clause is an open only for this call's own target ("open Gmail
+            // and show me my unread emails" stays behind); only an "open" or "launch" clause may name another thing.
+            // For `open_folder` only, a place counts too (`isPlace`: "show my downloads folder, then show essay.pdf").
+            guard plainVerbs.contains(where: { c == $0 || c.hasPrefix($0 + " ") }) || (places && isPlace(thing)) else { return false }
             let parts = thing.split(separator: " ").map(String.init)
             guard parts.count <= maxOtherWords, !parts.contains(where: workWords.contains) else { return false }
         }
@@ -137,6 +150,12 @@ enum FrontRule {
         var padded = " " + clause + " "
         for f in fillers { while padded.contains(" " + f + " ") { padded = padded.replacingOccurrences(of: " " + f + " ", with: " ") } }
         return padded.split(separator: " ").joined(separator: " ")
+    }
+
+    /// R20-D: a place another `open_folder` call of the same order can show: one of the owner's folders (`SystemTools.folderNames`)
+    /// or one word with a dot inside (a file name or a web address: "essay.pdf", "youtube.com").
+    static func isPlace(_ thing: String) -> Bool {
+        SystemTools.folderNames.contains(thing) || (!thing.contains(" ") && thing.dropFirst().dropLast().contains("."))
     }
 
     /// The thing an open clause opens (its small words out): nil when the clause does not start with an open verb.

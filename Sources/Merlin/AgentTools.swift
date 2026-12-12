@@ -189,7 +189,14 @@ final class AgentTools {
     private let cancelLock = NSLock()
     private var cancelledFlag = false
     /// True while a tool works on the main thread (a yes/no dialog may be open): the run's clock stops meanwhile.
-    private(set) var inDialog = false
+    /// R20-D: set on the tool thread (`askingInTurn`, `app_quit`), read on main by the run's clock (`AgentLoop` tick):
+    /// under its own lock (it was a plain Bool).
+    private(set) var inDialog: Bool {
+        get { dialogLock.lock(); defer { dialogLock.unlock() }; return inDialogFlag }
+        set { dialogLock.lock(); inDialogFlag = newValue; dialogLock.unlock() }
+    }
+    private let dialogLock = NSLock()
+    private var inDialogFlag = false
 
     /// Tools that read the user's private data. After one of them, each web call of the run asks first; after a web
     /// read, the first of them asks first (a web page could try to send the data away).
@@ -1114,7 +1121,7 @@ final class AgentTools {
             // R20 B2: Finder shows it only when the owner's own words ask to see it (B1, case 1); else the path, and
             // the work window offers "Show folder" (case 3).
             func reveal(_ u: URL, name: String) -> AgentToolResult {
-                guard FrontRule.allows(words: frontWords, names: [name, u.lastPathComponent]) else {
+                guard FrontRule.allows(words: frontWords, names: [name, u.lastPathComponent], places: true) else {
                     onHeldOpen?(.folder(u))
                     return AgentToolResult(text: "It is at \(u.path). Not shown in Finder: the user did not ask to see it"
                                            + (onHeldOpen == nil ? "." : " (the task window has Show folder)."), isError: false)
@@ -2047,10 +2054,14 @@ final class AgentTools {
         let t = source.lowercased()
         if ["activate", "system events", "keystroke", "click"].contains(where: t.contains) { return true }
         // R20-C: each `open` call alone: "open -g /a.txt; open -a Mail" still drives the screen (the second open).
-        let calls = t.components(separatedBy: CharacterSet(charactersIn: ";&|\n\r")).flatMap { part in
-            part.components(separatedBy: "open ").dropFirst()
+        // R20-D: `open` as a whole word with any white space after it ("open<tab>-a Mail"), and a line that goes on
+        // after a backslash is one command.
+        let joined = t.replacingOccurrences(of: "\\\\[ \t]*\r?\n", with: " ", options: .regularExpression)
+        let calls = joined.components(separatedBy: CharacterSet(charactersIn: ";&|\n\r")).flatMap { part in
+            part.replacingOccurrences(of: "(?<![a-z0-9_])open[ \t]+", with: "\u{1}", options: .regularExpression)
+                .components(separatedBy: "\u{1}").dropFirst()
         }
-        return calls.contains { !(" " + $0).contains(" -g") }
+        return calls.contains { !(" " + $0.replacingOccurrences(of: "\t", with: " ")).contains(" -g") }
     }
     static let screenLine = "This step uses your screen."
 

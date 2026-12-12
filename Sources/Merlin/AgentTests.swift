@@ -5470,7 +5470,12 @@ extension FeatureTests {
             var origins: [String: AgentOrigin] = [:]
             var names: Set<String> = []
             var hold: Bool? = nil
-            var release = false
+            /// R20-D: set on main, read by a fake run on its own thread: under the lock (it was a plain Bool).
+            var release: Bool {
+                get { lock.lock(); defer { lock.unlock() }; return releaseFlag }
+                set { lock.lock(); releaseFlag = newValue; lock.unlock() }
+            }
+            private var releaseFlag = false
             func note(_ n: String, _ t: AgentTools) {
                 lock.lock(); defer { lock.unlock() }
                 runs[n, default: 0] += 1; prompts[n] = t.request; words[n] = t.userWords; marks[n] = t.marks; origins[n] = t.origin
