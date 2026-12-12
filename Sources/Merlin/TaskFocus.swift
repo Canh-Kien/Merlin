@@ -8,7 +8,9 @@ final class TaskFocusLog {
 
     let url: URL
     private let front: () -> String?
-    private let lock = NSLock()
+    /// R20-C: one serial queue for every log: the front read, the compare and the file write happen in one step, so two
+    /// runs at once neither lose a line (two read-modify-writes of the file) nor write a line out of order.
+    private static let queue = DispatchQueue(label: "merlin.task-focus-log")
     private var last: String?
 
     /// `front`: the front app's name, nil when it cannot be read (then nothing is written and the base stays).
@@ -21,15 +23,15 @@ final class TaskFocusLog {
     /// one line and gives it; no change gives nil.
     @discardableResult
     func mark(_ tool: String, now: Date = Date()) -> String? {
-        guard let app = front() else { return nil }
-        lock.lock()
-        defer { lock.unlock() }
-        guard let before = last else { last = app; return nil }
-        guard before != app else { return nil }
-        last = app
-        let line = "\(Self.stamp(now))\t\(tool)\t\(before)\t\(app)\n"
-        append(line)
-        return line
+        Self.queue.sync { () -> String? in
+            guard let app = front() else { return nil }
+            guard let before = last else { last = app; return nil }
+            guard before != app else { return nil }
+            last = app
+            let line = "\(Self.stamp(now))\t\(tool)\t\(before)\t\(app)\n"
+            append(line)
+            return line
+        }
     }
 
     static func stamp(_ d: Date) -> String {
@@ -57,11 +59,13 @@ final class TaskFocusLog {
             .appendingPathComponent("Merlin/task-focus.log")
     }
 
-    /// The app's log for one run; nil in the tests and pictures (the same rule as `TaskTray.live()`).
+    /// The app's one shared log (every run writes through it); nil in the tests and pictures (the same rule as
+    /// `TaskTray.live()`). R20-C: one log, not one per run, so the front base is the same for all runs.
     static func live() -> TaskFocusLog? {
         guard !DockAgents.harness, NSApp?.delegate is AppDelegate else { return nil }
-        return TaskFocusLog(url: defaultURL)
+        return shared
     }
+    private static let shared = TaskFocusLog(url: defaultURL)
 
     /// The front app's name: the app with the keyboard focus (`SpotifyDesk.focusedAppPid`, Accessibility), else the
     /// frontmost app that the system reports (without the Accessibility permission). Names only.
@@ -73,31 +77,72 @@ final class TaskFocusLog {
 
 /// Round 20 (B1): may a tool inside a task run bring an app, a page or a folder to the front? Case (1) of the rule,
 /// decided by code: the owner's own words name the SAME app display name, URL host (or its main label: "youtube" for
-/// youtube.com) or folder name after an open verb ("open", "show", "go to", "launch", "bring up") in one clause, with
-/// no negation ("don't", "do not", "never") before the verb in that clause. A bare verb is not enough; no words (an
-/// unattended run) is no. Cases (2) and (3), a yes dialog that says so and a work-window button, never come here.
+/// youtube.com) or folder name after an open verb ("open", "show", "go to", "launch", "bring up"), with no negation
+/// ("don't", "do not", "never") before the verb. A bare verb is not enough; no words (an unattended run) is no. Cases
+/// (2) and (3), a yes dialog that says so and a work-window button, never come here.
+/// R20-C (item 9): the open must be the WHOLE order. Every clause with real content (pure filler such as "please" or
+/// "can you" is skipped) must start with an open verb and name only a thing to open: "open Gmail and send a message to
+/// Sam" stays behind (the work window keeps its Open page button). The clause that names the target holds the verb,
+/// the target and small words ("the", "my", "folder") only, so "open Gmail to send Sam a message" stays behind too.
+/// A wrong "behind" is safe; a wrong "front" is not.
 enum FrontRule {
     static let verbs = ["bring up", "go to", "open", "show", "launch"]
     static let negations = ["don't", "dont", "do not", "never"]
+    /// Pure filler: a clause made only of these is skipped, and they are taken out of every clause.
+    static let fillers = ["can you", "could you", "would you", "will you", "thank you", "for me", "please", "thanks", "now",
+                          "quickly", "hey", "merlin"]
+    /// Small words around the thing to open ("show me my downloads folder").
+    static let smallWords: Set<String> = ["the", "my", "a", "an", "me", "app", "application", "folder", "page", "site", "website",
+                                          "tab", "window"]
+    /// Words that make an open clause more than an open ("show me flights to Rome", "open Gmail to send ...").
+    static let workWords: Set<String> = ["to", "for", "about", "with", "that", "which", "where", "how", "what", "from", "in", "on",
+                                         "of", "if", "when", "who", "and", "then", "but"]
+    /// R20-C (item 7): spoken names for a real app name or web host (lower case, as `normal` gives it). A fixed table
+    /// in code, no model call; it widens only the whole-order case above.
+    static let aliases: [String: [String]] = [
+        "google chrome": ["chrome"],
+        "mail.google.com": ["gmail"],
+        "microsoft word": ["word"],
+        "microsoft excel": ["excel"],
+        "microsoft powerpoint": ["powerpoint"],
+        "microsoft outlook": ["outlook"],
+        "microsoft teams": ["teams"],
+        "visual studio code": ["vs code", "vscode"],
+        "system settings": ["settings", "system preferences"],
+    ]
+    /// The most words of a thing to open in a clause that does not name the target ("go to youtube").
+    static let maxOtherWords = 3
 
     static func allows(words: String?, names: [String]) -> Bool {
         guard let words else { return false }
-        let targets = Set(names.map(normal).filter { !$0.isEmpty })
+        let real = names.map(normal).filter { !$0.isEmpty }
+        let targets = Set(real + real.flatMap { aliases[$0] ?? [] }) // R20-C (item 7): the spoken name counts too
         guard !targets.isEmpty else { return false }
-        for clause in clauses(normal(words)) {
-            let padded = " " + clause + " "
-            for verb in verbs {
-                var from = padded.startIndex
-                while let r = padded.range(of: " " + verb + " ", range: from..<padded.endIndex) {
-                    from = padded.index(before: r.upperBound)
-                    let before = String(padded[..<r.lowerBound]) + " "
-                    let after = " " + String(padded[padded.index(before: r.upperBound)...])
-                    if negations.contains(where: { before.contains(" " + $0 + " ") }) { continue }
-                    if targets.contains(where: { after.contains(" " + $0 + " ") }) { return true }
-                }
-            }
+        // A sentence end splits clauses too ("Open Gmail. Send Sam a message.").
+        let text = words.replacingOccurrences(of: "\\.(\\s|$)", with: "\n", options: .regularExpression)
+        var named = false
+        for clause in clauses(normal(text)) {
+            let c = withoutFiller(clause)
+            if c.isEmpty { continue } // pure filler
+            guard let thing = openThing(c) else { return false } // other work (or a negation): the run stays behind
+            if targets.contains(thing) { named = true; continue }
+            let parts = thing.split(separator: " ").map(String.init)
+            guard parts.count <= maxOtherWords, !parts.contains(where: workWords.contains) else { return false }
         }
-        return false
+        return named
+    }
+
+    /// The clause without its filler words, one space.
+    static func withoutFiller(_ clause: String) -> String {
+        var padded = " " + clause + " "
+        for f in fillers { while padded.contains(" " + f + " ") { padded = padded.replacingOccurrences(of: " " + f + " ", with: " ") } }
+        return padded.split(separator: " ").joined(separator: " ")
+    }
+
+    /// The thing an open clause opens (its small words out): nil when the clause does not start with an open verb.
+    static func openThing(_ clause: String) -> String? {
+        guard let verb = verbs.first(where: { clause == $0 || clause.hasPrefix($0 + " ") }) else { return nil }
+        return clause.dropFirst(verb.count).split(separator: " ").map(String.init).filter { !smallWords.contains($0) }.joined(separator: " ")
     }
 
     /// The names a web address goes by in the words: its host without "www." and the host's main label.

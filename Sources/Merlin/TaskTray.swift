@@ -298,6 +298,9 @@ final class TaskTray: ObservableObject {
             sorted.remove(at: last)
         }
         if sorted != items { items = sorted }
+        // R20-C: a task that left the tray (closed, dropped by the cap or gone from the pool) takes its held opens along.
+        let kept = Set(sorted.map(\.id))
+        if held.keys.contains(where: { !kept.contains($0) }) { held = held.filter { kept.contains($0.key) } }
     }
 
     static func ordered(_ list: [Item], arrival: [UUID: Int] = [:]) -> [Item] {

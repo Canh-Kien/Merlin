@@ -431,8 +431,10 @@ final class ActionRunner {
     /// `confirmed`: the one confirmation was given already (the Library Assistant's Apply), so a quit asks no second time.
     /// Round 20 (B2): `activates` false: an app opens behind the owner's work (the agent-tool route, `AgentTools`). The
     /// pre-model fast path (`perform`) keeps the default true.
-    func run(_ a: Action, confirmed: Bool = false, activates: Bool = true) -> Outcome {
-        if a.type == "routine_run" { return runRoutine(named: a.title ?? "") }
+    /// R20-C: `front` decides each routine step on its own (the agent-tool route: front rule B1 per step's app). Nil:
+    /// every step uses `activates` (the fast path keeps true).
+    func run(_ a: Action, confirmed: Bool = false, activates: Bool = true, front: ((Action) -> Bool)? = nil) -> Outcome {
+        if a.type == "routine_run" { return runRoutine(named: a.title ?? "", front: front ?? { _ in activates }) }
         return step(resolved(a), confirmed: confirmed, activates: activates)
     }
 
@@ -508,7 +510,7 @@ final class ActionRunner {
 
     /// Every step is read first: one step that is not a known action means none of them run. Then in order, stopping at
     /// the first one that fails. A routine never runs another routine.
-    private func runRoutine(named name: String) -> Outcome {
+    private func runRoutine(named name: String, front: (Action) -> Bool) -> Outcome {
         guard let routine = routines().first(where: { ActionCommand.key($0.name) == ActionCommand.key(name) }) else {
             return fail("No routine called “\(name)”.")
         }
@@ -523,7 +525,7 @@ final class ActionRunner {
         }
         var done: [String] = []
         for a in actions {
-            let out = step(a)
+            let out = step(a, activates: front(a))
             done.append(out.line.hasSuffix(".") ? String(out.line.dropLast()) : out.line)
             if !out.ok { return Outcome(line: "\(routine.name): " + done.joined(separator: " · ") + ". Stopped there.", ok: false) }
         }

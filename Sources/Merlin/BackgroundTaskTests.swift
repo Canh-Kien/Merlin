@@ -125,7 +125,7 @@ extension FeatureTests {
                 let r = deskTools(words, origin: origin, joined: joined).call("app_open", ["app": name])
                 return (opens.joined(separator: ","), r.text)
             }
-            let named = app("open Safari and look up the weather")
+            let named = app("open Safari, please") // R20-C 9: the whole order is the open
             let notNamed = app("open my notes and tidy them", "Safari")
             let negated = app("don't open Safari, just check the weather")
             let noWords = app(nil, joined: true)
@@ -152,7 +152,7 @@ extension FeatureTests {
                   opens == ["front:com.apple.Safari"] && source("Actions.swift").contains("let open = activates ? openApp : (openAppBehind ?? openApp)"))
 
             log.calls = []; held = []
-            _ = deskTools("go to youtube and find a song").call("open_url", ["url": "https://www.youtube.com/results"])
+            _ = deskTools("go to youtube").call("open_url", ["url": "https://www.youtube.com/results"])
             _ = deskTools("find me a cake recipe").call("open_url", ["url": "https://example.com/cake"])
             _ = deskTools("never open example.com, find a cake recipe").call("open_url", ["url": "https://example.com/cake"])
             check("r20b B5: open_url goes behind (and is held for the window) unless the words name the site",
@@ -204,7 +204,7 @@ extension FeatureTests {
                       && w.contains(".transition(Motion.reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.98)))"))
             }
             check("r20b B5: the rule's word cases (clauses, negation, host names)",
-                  FrontRule.allows(words: "Find the file then open Finder", names: ["Finder"])
+                  FrontRule.allows(words: "open the file then open Finder", names: ["Finder"])
                   && !FrontRule.allows(words: "open the doc but do not open Finder", names: ["Finder"])
                   && !FrontRule.allows(words: "I never launch Spotify", names: ["Spotify"])
                   && FrontRule.allows(words: "Open Notion.", names: ["Notion"])

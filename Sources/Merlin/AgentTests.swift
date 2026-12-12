@@ -153,13 +153,14 @@ extension FeatureTests {
             r.httpBody = Data(#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#.utf8)
             var result = (0, "")
             var done = false
+            let lock = NSLock() // R20-C (item 5): the answer lands on a URLSession thread while main polls
             URLSession.shared.dataTask(with: r) { data, resp, _ in
-                result = ((resp as? HTTPURLResponse)?.statusCode ?? 0, String(decoding: data ?? Data(), as: UTF8.self))
-                done = true
+                let got = ((resp as? HTTPURLResponse)?.statusCode ?? 0, String(decoding: data ?? Data(), as: UTF8.self))
+                lock.withLock { result = got; done = true }
             }.resume()
             let end = Date().addingTimeInterval(5)
-            while !done && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
-            return result
+            while !lock.withLock({ done }) && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+            return lock.withLock { result }
         }
         check("agent server: listens on 127.0.0.1", port != nil)
         check("agent server: a wrong token gets 401", post("wrong").0 == 401)
@@ -2936,7 +2937,13 @@ final class FakeAgentRunner: AgentJobRunner {
     var cost = 0.05
     private(set) var profile: AgentLoop.Profile?
     private(set) var tools: AgentTools?
-    private var reason: String?
+    /// R20-C (item 5): set by a Stop on main, read when the script ends on its thread: under a lock.
+    private let reasonLock = NSLock()
+    private var reasonText: String?
+    private var reason: String? {
+        get { reasonLock.lock(); defer { reasonLock.unlock() }; return reasonText }
+        set { reasonLock.lock(); reasonText = newValue; reasonLock.unlock() }
+    }
     let script: (FakeAgentRunner, AgentTools) -> String
 
     init(script: @escaping (FakeAgentRunner, AgentTools) -> String) { self.script = script }
@@ -4124,14 +4131,18 @@ extension FeatureTests {
                                   routines: { [] }, songs: { [] })
         // The fakes: a reviewer that answers from a list, a send whose dialog records the rule note it showed.
         final class FakeReviewer: AgentReviewer {
-            var reply: String? = "ALLOW"
-            var delay: TimeInterval = 0
-            var cost = 0.001
-            var calls = 0
-            var prompts: [String] = []
+            // R20-C (item 5): every field under the lock: a timed-out review still runs on its thread while the
+            // next row resets the fields on main (an unguarded array write there can damage the heap).
             let lock = NSLock()
+            private var _reply: String? = "ALLOW", _delay: TimeInterval = 0, _cost = 0.001, _calls = 0, _prompts: [String] = []
+            private func locked<T>(_ f: () -> T) -> T { lock.lock(); defer { lock.unlock() }; return f() }
+            var reply: String? { get { locked { _reply } } set { locked { _reply = newValue } } }
+            var delay: TimeInterval { get { locked { _delay } } set { locked { _delay = newValue } } }
+            var cost: Double { get { locked { _cost } } set { locked { _cost = newValue } } }
+            var calls: Int { get { locked { _calls } } set { locked { _calls = newValue } } }
+            var prompts: [String] { get { locked { _prompts } } set { locked { _prompts = newValue } } }
             func review(system: String, prompt: String) -> AgentReviewReply {
-                lock.lock(); calls += 1; prompts.append(prompt); let r = reply, dl = delay, c = cost; lock.unlock()
+                let (r, dl, c) = locked { () -> (String?, TimeInterval, Double) in _calls += 1; _prompts.append(prompt); return (_reply, _delay, _cost) }
                 if dl > 0 { Thread.sleep(forTimeInterval: dl) }
                 return AgentReviewReply(text: r, costUSD: c)
             }
@@ -4568,15 +4579,18 @@ extension FeatureTests {
                                   timers: TimerStore(defaults: d, schedule: { _, _, _, _ in }, unschedule: { _ in }),
                                   routines: { [] }, songs: { [] })
         final class FakeReviewer: AgentReviewer {
-            var reply: String? = "ALLOW"
-            var delay: TimeInterval = 0
-            var calls = 0
-            /// A step of this tool gets BLOCK 1 whatever `reply` says.
-            var blockTool: String?
+            // R20-C (item 5): every field under the lock (main resets them while a slow review still runs).
             let lock = NSLock()
+            private var _reply: String? = "ALLOW", _delay: TimeInterval = 0, _calls = 0, _blockTool: String?
+            private func locked<T>(_ f: () -> T) -> T { lock.lock(); defer { lock.unlock() }; return f() }
+            var reply: String? { get { locked { _reply } } set { locked { _reply = newValue } } }
+            var delay: TimeInterval { get { locked { _delay } } set { locked { _delay = newValue } } }
+            var calls: Int { get { locked { _calls } } set { locked { _calls = newValue } } }
+            /// A step of this tool gets BLOCK 1 whatever `reply` says.
+            var blockTool: String? { get { locked { _blockTool } } set { locked { _blockTool = newValue } } }
             func review(system: String, prompt: String) -> AgentReviewReply {
-                lock.lock(); calls += 1; var r = reply; let dl = delay
-                if let b = blockTool, prompt.contains("│ tool: \(b)") { r = "BLOCK 1" }
+                lock.lock(); _calls += 1; var r = _reply; let dl = _delay
+                if let b = _blockTool, prompt.contains("│ tool: \(b)") { r = "BLOCK 1" }
                 lock.unlock()
                 if dl > 0 { Thread.sleep(forTimeInterval: dl) }
                 return AgentReviewReply(text: r, costUSD: 0.001)

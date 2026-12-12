@@ -176,6 +176,10 @@ struct TaskWorkView: View {
                 ZStack {
                     if item.phase == .done {
                         TaskDoneSeal(size: 14, checkSize: 7, settled: job.ended) // R20 A2: the strip's green seal
+                    } else if item.phase == .asking {
+                        // R20-C: a solid amber circle with a white "?", as clear as the Done pill's green check.
+                        Circle().fill(AgentArcStyle.amber).frame(width: 14, height: 14)
+                        Image(systemName: "questionmark").font(.system(size: 8, weight: .heavy)).foregroundStyle(Color.white)
                     } else {
                         AgentArcView(model: arc, palette: .standard, size: 12)
                         Image(systemName: Self.symbol(item.phase)).font(.system(size: 8, weight: .bold))

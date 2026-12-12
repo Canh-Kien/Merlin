@@ -181,7 +181,13 @@ final class AgentTools {
     private(set) var steps = 0
     private(set) var capped = false
     /// Set when the run ended (a cap, the time limit): a yes that comes after that runs nothing.
-    var cancelled = false
+    /// R20-C (item 5): set on main by a Stop, read on the tool thread: under its own lock (it was a plain Bool).
+    var cancelled: Bool {
+        get { cancelLock.lock(); defer { cancelLock.unlock() }; return cancelledFlag }
+        set { cancelLock.lock(); cancelledFlag = newValue; cancelLock.unlock() }
+    }
+    private let cancelLock = NSLock()
+    private var cancelledFlag = false
     /// True while a tool works on the main thread (a yes/no dialog may be open): the run's clock stops meanwhile.
     private(set) var inDialog = false
 
@@ -814,10 +820,10 @@ final class AgentTools {
             guard let s = SystemTools.whole(m * 60, limit: ActionCommand.maxSeconds) else { return nil }
             return (1...ActionCommand.maxSeconds).contains(s) ? s : nil
         }
-        func act(_ a: Action, _ status: String, activates: Bool = true) -> AgentToolResult {
+        func act(_ a: Action, _ status: String, activates: Bool = true, front: ((Action) -> Bool)? = nil) -> AgentToolResult {
             let out = onMain { () -> ActionRunner.Outcome in
                 onStep?(status)
-                return runner.run(a, activates: activates)
+                return runner.run(a, activates: activates, front: front)
             }
             return AgentToolResult(text: out.line, isError: !out.ok)
         }
@@ -866,7 +872,12 @@ final class AgentTools {
             guard let s = minutes() else { return AgentToolResult(text: "Give minutes between 0.02 and 1440.", isError: true) }
             return act(Action(type: "reminder_start", title: str("text"), value: String(s)), "Setting a reminder")
         case "timer_cancel": return act(Action(type: "timer_cancel"), "Cancelling timers")
-        case "routine_run": return act(Action(type: "routine_run", title: str("name")), "Running \(str("name"))")
+        case "routine_run":
+            // R20-C: each step of the routine follows the front rule (B1) for its own app: an app the words do not
+            // name opens behind the owner's work.
+            let words = frontWords
+            return act(Action(type: "routine_run", title: str("name")), "Running \(str("name"))", activates: false,
+                       front: { step in step.type == "app_open" && FrontRule.allows(words: words, names: [step.title ?? ""]) })
         case "play_spotify_track": return playTrack(str("track_url"), title: str("title"))
         case "run_script": return script(str("language"), str("script"), summary: str("summary"))
         case "message_send": return messageSend(to: str("to"), text: (args["text"] as? String) ?? "")
@@ -2035,7 +2046,11 @@ final class AgentTools {
     static func usesScreen(_ source: String) -> Bool {
         let t = source.lowercased()
         if ["activate", "system events", "keystroke", "click"].contains(where: t.contains) { return true }
-        return t.contains("open ") && !t.contains(" -g")
+        // R20-C: each `open` call alone: "open -g /a.txt; open -a Mail" still drives the screen (the second open).
+        let calls = t.components(separatedBy: CharacterSet(charactersIn: ";&|\n\r")).flatMap { part in
+            part.components(separatedBy: "open ").dropFirst()
+        }
+        return calls.contains { !(" " + $0).contains(" -g") }
     }
     static let screenLine = "This step uses your screen."
 
