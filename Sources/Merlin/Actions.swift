@@ -343,6 +343,9 @@ final class ActionRunner {
     let dock: DockAppStore
     let installed: () -> [DockApp]
     let openApp: (String) -> Bool
+    /// Round 20 (B2): opens the app without bringing it to the front: the agent-tool route only (`run(_:activates:)`
+    /// with false). Nil (a test runner with no such fake): `openApp`.
+    var openAppBehind: ((String) -> Bool)?
     /// Quits the app with that bundle id: false if it is not running.
     let quitApp: (String) -> Bool
     /// One confirmation ("Quit Safari?"): true to go on.
@@ -369,16 +372,25 @@ final class ActionRunner {
     /// What the rules match against, now.
     var context: ActionContext { ActionContext(apps: installed(), songs: songs(), routines: routines()) }
 
+    /// Opens the app with that bundle id (the system's own open). False when no such app is on this Mac.
+    /// Round 20 (B2): `activates` false opens it behind the owner's work (`OpenConfiguration.activates`).
+    static func liveOpenApp(_ id: String, activates: Bool = true) -> Bool {
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) else { return false }
+        let config = NSWorkspace.OpenConfiguration()
+        config.activates = activates
+        NSWorkspace.shared.openApplication(at: url, configuration: config, completionHandler: nil)
+        return true
+    }
+
+    /// Round 20 (B2): the live non-activating open for the agent-tool route.
+    static func wireLiveBehind(_ runner: ActionRunner) { runner.openAppBehind = { liveOpenApp($0, activates: false) } }
+
     /// The real one: this Mac's apps, Spotify, the system notifications.
     static func live() -> ActionRunner {
-        ActionRunner(
+        let r = ActionRunner(
             dock: .shared,
             installed: { DockAppStore.shared.installedNow() },
-            openApp: { id in
-                guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) else { return false }
-                NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration(), completionHandler: nil)
-                return true
-            },
+            openApp: { id in liveOpenApp(id) },
             quitApp: { id in
                 let running = NSRunningApplication.runningApplications(withBundleIdentifier: id)
                 guard !running.isEmpty else { return false }
@@ -412,12 +424,16 @@ final class ActionRunner {
             timers: .shared,
             routines: { Routine.parse(Settings.shared.routines) },
             songs: { SpotifySongs.shared.songs.map { (name: $0.name, uri: $0.uri) } })
+        wireLiveBehind(r)
+        return r
     }
 
     /// `confirmed`: the one confirmation was given already (the Library Assistant's Apply), so a quit asks no second time.
-    func run(_ a: Action, confirmed: Bool = false) -> Outcome {
+    /// Round 20 (B2): `activates` false: an app opens behind the owner's work (the agent-tool route, `AgentTools`). The
+    /// pre-model fast path (`perform`) keeps the default true.
+    func run(_ a: Action, confirmed: Bool = false, activates: Bool = true) -> Outcome {
         if a.type == "routine_run" { return runRoutine(named: a.title ?? "") }
-        return step(resolved(a), confirmed: confirmed)
+        return step(resolved(a), confirmed: confirmed, activates: activates)
     }
 
     /// An action that names an app or a song by name only (the Library Assistant's model sends no ids) gets the id here,
@@ -435,7 +451,7 @@ final class ActionRunner {
         return out
     }
 
-    private func step(_ a: Action, confirmed: Bool = false) -> Outcome {
+    private func step(_ a: Action, confirmed: Bool = false, activates: Bool = true) -> Outcome {
         let name = a.title ?? ""
         switch a.type {
         case "dock_add":
@@ -451,7 +467,8 @@ final class ActionRunner {
             dock.unpin(app.bundleID)
             return Outcome(line: "Removed \(app.name) from the dock", ok: true)
         case "app_open":
-            guard let id = a.key, openApp(id) else { return fail("I couldn't open \(name).") }
+            let open = activates ? openApp : (openAppBehind ?? openApp)
+            guard let id = a.key, open(id) else { return fail("I couldn't open \(name).") }
             return Outcome(line: "Opened \(name)", ok: true)
         case "app_quit":
             guard let id = a.key else { return fail("I couldn't find \(name).") }

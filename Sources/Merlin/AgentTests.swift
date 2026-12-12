@@ -9618,6 +9618,7 @@ extension FeatureTests {
                   && !SystemTools.isPackagePath("/Users/w2test/Documents/essay.pdf") && !SystemTools.isPackagePath("/Users/w2test/Documents/app notes"))
             let log = W2Log()
             let t = tools(w2Backend(log, existing: ["/Users/w2test/Documents/essay.pdf", "/Users/w2test/Downloads/Tool.app/", "/Users/w2test/Downloads/Plain bundle/"]))
+            t.request = "show my downloads folder, then show essay.pdf" // R20 B1: Finder shows only what the owner's words name
             let dl = t.call("open_folder", ["folder": "downloads"])
             let found = t.call("open_folder", ["path": "~/Documents/essay.pdf"])
             let app = t.call("open_folder", ["path": "~/Downloads/Tool.app"])
@@ -9626,7 +9627,7 @@ extension FeatureTests {
             let sneaky = t.call("open_folder", ["path": "~/Documents/../Library/Keychains"])
             let missing = t.call("open_folder", ["path": "~/Documents/nothing.txt"])
             let unknown = t.call("open_folder", ["folder": "system"])
-            check("r18w2: open_folder shows Downloads and reveals a found file with no yes",
+            check("r18w2: open_folder shows Downloads and reveals a found file with no yes (the words name them)",
                   !dl.isError && !found.isError && log.calls == ["reveal:/Users/w2test/Downloads", "reveal:/Users/w2test/Documents/essay.pdf"] && log.asks.isEmpty)
             check("r18w2: open_folder refuses an app, a bundle, a path outside the user's folders, a .. path, a missing file and an unknown folder",
                   app.isError && plain.isError && outside.isError && sneaky.isError && missing.isError && unknown.isError && log.calls.count == 2)
@@ -10880,7 +10881,8 @@ extension FeatureTests {
               && notes.hasSuffix("\n\n") && ChatHandoff.notesBlock([]) == ""
               && panel.contains("session?.send(notes + text, images: images)"))
         check("r19s2b chat-b: a chat hand-off's done line never opens a follow-up",
-              src("main.swift").contains("if onEvent == nil, round < AgentRequest.maxAskRounds,\n                       AgentRequest.wideAwaitsAnswer("))
+              // R20 B (carry-over): the round check moved to the arming step; the chat hand-off check stays first.
+              src("main.swift").contains("if onEvent == nil,\n                       AgentRequest.wideAwaitsAnswer("))
     }
 
     /// S2b repair 6c: joined follow-up text never counts as the user's own words, forged note lines are defused, a

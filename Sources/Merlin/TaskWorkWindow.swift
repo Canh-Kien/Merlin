@@ -111,7 +111,7 @@ struct TaskWorkView: View {
                 content(item)
             } else {
                 Text("This task is no longer in the list.")
-                    .font(Font.geist(13)).foregroundStyle(Ink.onVariant)
+                    .font(Font.geist(14)).foregroundStyle(Ink.onVariant)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
@@ -121,15 +121,30 @@ struct TaskWorkView: View {
 
     private func content(_ item: TaskTray.Item) -> some View {
         let job = item.job
-        return VStack(alignment: .leading, spacing: 14) {
-            header(item)
+        let arc = AgentArcModel.of(phase: job.arcPhase, endedAt: job.ended, live: item.isActive && !Motion.still,
+                                   reduceMotion: Motion.reduceMotion, small: true)
+        let ended = !item.isActive && !item.needsAnswer
+        return VStack(alignment: .leading, spacing: 20) {
+            header(item, arc: arc)
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    TaskStepsList(job: job, active: item.isActive)
-                    if !item.isActive { result(job) }
+                VStack(alignment: .leading, spacing: 12) {
+                    // R20 B4: the result card comes first once the task has ended; the steps fold under it.
+                    if ended {
+                        resultCard(item)
+                            .transition(Motion.reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.98)))
+                    }
+                    if item.phase == .queued {
+                        HStack(spacing: 8) {
+                            AgentArcView(model: arc, palette: .standard, size: 12).frame(width: 12, height: 12)
+                            Text("Waiting to start").font(Font.geist(12)).foregroundStyle(Ink.onVariant)
+                        }
+                    } else {
+                        TaskStepsList(job: job, active: item.isActive, folded: ended, arc: arc)
+                    }
                     asking(item)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .animation(Motion.still ? nil : (Motion.reduceMotion ? .easeOut(duration: 0.15) : .snappy(duration: 0.25)), value: ended)
             }
             .scrollIndicators(.automatic)
             if let bots { TaskRoutinesDisclosure(schedules: bots.schedules) }
@@ -137,7 +152,7 @@ struct TaskWorkView: View {
                 HStack {
                     Spacer()
                     Button { tray.stop(id) } label: {
-                        Text("Stop").font(Font.geist(12.5, .medium)).padding(.horizontal, 14).padding(.vertical, 5)
+                        Text("Stop").font(Font.geist(12, .medium)).padding(.horizontal, 12).padding(.vertical, 4)
                             .background(Ink.high, in: Capsule())
                     }
                     .buttonStyle(AgentPressStyle()).foregroundStyle(Ink.onSurface)
@@ -146,28 +161,28 @@ struct TaskWorkView: View {
                 }
             }
         }
-        .padding(.horizontal, 20).padding(.top, 34).padding(.bottom, 16)
+        .padding(.horizontal, 20).padding(.top, 34).padding(.bottom, 20)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
-    private func header(_ item: TaskTray.Item) -> some View {
+    /// R20 B4: the task's words (two lines at most) and one state pill: a wash of the state colour, its icon, its word
+    /// and the elapsed time.
+    private func header(_ item: TaskTray.Item, arc: AgentArcModel) -> some View {
         let job = item.job
-        let arc = AgentArcModel.of(phase: job.arcPhase, endedAt: job.ended, live: item.isActive && !Motion.still,
-                                   reduceMotion: Motion.reduceMotion, small: true)
         return VStack(alignment: .leading, spacing: 8) {
-            Text(job.task).font(Font.geist(16, .semibold)).foregroundStyle(Ink.onSurface)
-                .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+            Text(job.task).font(Font.geist(18, .semibold)).foregroundStyle(Ink.onSurface)
+                .lineLimit(2).truncationMode(.tail).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 8) {
                 ZStack {
                     if item.phase == .done {
                         TaskDoneSeal(size: 14, checkSize: 7, settled: job.ended) // R20 A2: the strip's green seal
                     } else {
                         AgentArcView(model: arc, palette: .standard, size: 12)
-                        Image(systemName: Self.symbol(item.phase)).font(.system(size: 9, weight: .bold))
+                        Image(systemName: Self.symbol(item.phase)).font(.system(size: 8, weight: .bold))
                             .foregroundStyle(Self.tint(item.phase))
                     }
                 }
-                .frame(width: 20, height: 20)
+                .frame(width: 16, height: 16)
                 Text(Self.word(item.phase)).font(Font.geist(12, .medium)).foregroundStyle(Self.wordTint(item.phase))
                 // The elapsed clock ticks once a second only while the task is active.
                 if item.isActive {
@@ -178,22 +193,55 @@ struct TaskWorkView: View {
                     Text(job.elapsedText()).font(Font.geist(12).monospacedDigit()).foregroundStyle(Ink.onVariant)
                 }
             }
+            .padding(.leading, 4).padding(.trailing, 12).padding(.vertical, 4)
+            .background(Self.wash(item.phase), in: Capsule())
         }
     }
 
-    @ViewBuilder private func result(_ job: AgentJobView) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(job.result ?? job.step).font(Font.geist(13)).lineSpacing(2).foregroundStyle(Ink.onSurface)
-                .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-            ForEach(job.cards ?? []) { card in AgentCardView(card: card, open: nil) }
-            if job.resultNote != nil {
-                Button { tray.openResult(id) } label: {
-                    Text("Open note").font(Font.geist(12, .medium)).padding(.horizontal, 10).padding(.vertical, 4)
-                        .background(Ink.high, in: Capsule())
+    /// R20 B4: the end of the task in one card: the seal (or the state's icon), the state word, the result, its cards
+    /// and one row of actions. The held opens (B2) are buttons here: the owner's click is case (3) of the front rule.
+    private func resultCard(_ item: TaskTray.Item) -> some View {
+        let job = item.job
+        let full = job.result ?? job.step
+        let line = item.phase == .done && full.hasPrefix("Done: ") ? String(full.dropFirst(6)) : full
+        let held = tray.held[id] ?? []
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                if item.phase == .done {
+                    TaskDoneSeal(size: 20, checkSize: 10, settled: job.ended)
+                } else {
+                    Image(systemName: Self.symbol(item.phase)).font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(Self.tint(item.phase)).frame(width: 20, height: 20)
                 }
-                .buttonStyle(AgentPressStyle()).foregroundStyle(Ink.onSurface)
+                Text(Self.word(item.phase)).font(Font.geist(14, .semibold)).foregroundStyle(Ink.onSurface)
+            }
+            if !line.isEmpty && line != Self.word(item.phase) {
+                Text(line).font(Font.geist(14)).lineSpacing(2).foregroundStyle(Ink.onSurface)
+                    .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+            }
+            ForEach(job.cards ?? []) { card in AgentCardView(card: card, open: nil) }
+            if job.resultNote != nil || !held.isEmpty || !line.isEmpty {
+                HStack(spacing: 8) {
+                    if job.resultNote != nil { action("Open note") { tray.openResult(id) } }
+                    ForEach(Array(held.enumerated()), id: \.offset) { _, open in
+                        action(Self.label(open)) { Self.perform(open) }
+                    }
+                    if !line.isEmpty { action("Copy") { Self.copy(line) } }
+                }
             }
         }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Ink.container, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+
+    private func action(_ title: String, _ run: @escaping () -> Void) -> some View {
+        Button(action: run) {
+            Text(title).font(Font.geist(12, .medium)).padding(.horizontal, 12).padding(.vertical, 4)
+                .background(Ink.high, in: Capsule())
+        }
+        .buttonStyle(AgentPressStyle()).foregroundStyle(Ink.onSurface)
+        .focusable(false)
     }
 
     /// A held question of an unattended agent job shows its card here; any other question is a dialog on screen.
@@ -203,7 +251,42 @@ struct TaskWorkView: View {
         } else if item.needsAnswer {
             TaskReplyCard(item: item, tray: tray) // R20 A4: Merlin's question, its choices and the owner's reply field
         } else if item.phase == .asking {
-            Text("Merlin asks in a dialog on your screen.").font(Font.geist(12.5)).foregroundStyle(Ink.onVariant)
+            Text("Merlin asks in a dialog on your screen.").font(Font.geist(12)).foregroundStyle(Ink.onVariant)
+        }
+    }
+
+    static func label(_ open: TaskHeldOpen) -> String {
+        switch open {
+        case .draft: return "Open draft"
+        case .page: return "Open page"
+        case .folder: return "Show folder"
+        }
+    }
+
+    /// The owner's click on a held open (B1, case 3): only here does Mail, the browser or Finder come to the front.
+    static func perform(_ open: TaskHeldOpen) {
+        switch open {
+        case .draft:
+            guard let mail = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.mail") else { return }
+            NSWorkspace.shared.openApplication(at: mail, configuration: NSWorkspace.OpenConfiguration(), completionHandler: nil)
+        case .page(let url):
+            guard let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http" else { return }
+            NSWorkspace.shared.open(url)
+        case .folder(let url):
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+        }
+    }
+
+    static func copy(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+
+    /// The pill's wash: the state colour, faint.
+    static func wash(_ phase: TaskTray.Phase) -> Color {
+        switch phase {
+        case .asking, .done, .failed: return tint(phase).opacity(0.14)
+        default: return Ink.high.opacity(0.6)
         }
     }
 
@@ -259,16 +342,25 @@ private struct TaskReplyCard: View {
     @State private var words = ""
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Merlin asks").font(Font.geist(11.5, .medium)).foregroundStyle(AgentArcStyle.amber)
-            Text(item.job.result ?? item.job.step).font(Font.geist(13)).foregroundStyle(Ink.onSurface)
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("Merlin asks").font(Font.geist(12, .medium)).foregroundStyle(AgentArcStyle.amber)
+                Spacer(minLength: 8)
+                // R20 B (carry-over): the visible way out; it ends the wait the same as the typed reply "cancel".
+                Button { tray.dismissQuestion(item.id) } label: {
+                    Text("Dismiss").font(Font.geist(12, .medium)).foregroundStyle(Ink.onVariant)
+                }
+                .buttonStyle(AgentPressStyle()).focusable(false)
+                .help("End Merlin's question")
+            }
+            Text(item.job.result ?? item.job.step).font(Font.geist(14)).foregroundStyle(Ink.onSurface)
                 .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
             if let choices = item.job.choices, !choices.isEmpty {
                 HStack(spacing: 8) {
                     ForEach(Array(choices.prefix(AgentRequest.maxChoices).enumerated()), id: \.offset) { _, label in
                         Button { tray.reply(item.id, label, picked: true) } label: {
                             Text(label).font(Font.geist(12, .medium)).lineLimit(1)
-                                .padding(.horizontal, 10).padding(.vertical, 4)
+                                .padding(.horizontal, 12).padding(.vertical, 4)
                                 .background(Ink.high, in: Capsule())
                         }
                         .buttonStyle(AgentPressStyle()).foregroundStyle(Ink.onSurface)
@@ -278,7 +370,7 @@ private struct TaskReplyCard: View {
             }
             HStack(spacing: 8) {
                 TextField("Your reply", text: $words)
-                    .textFieldStyle(.roundedBorder).font(Font.geist(12.5))
+                    .textFieldStyle(.roundedBorder).font(Font.geist(12))
                     .onSubmit(send)
                 Button(action: send) {
                     Text("Send").font(Font.geist(12, .medium)).padding(.horizontal, 12).padding(.vertical, 4)
@@ -289,8 +381,10 @@ private struct TaskReplyCard: View {
                 .disabled(words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
-        .padding(12)
-        .background(Ink.low, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .padding(14)
+        .background(Ink.container, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
+            .strokeBorder(AgentArcStyle.amber.opacity(0.55), lineWidth: 1)) // R20 B4: the asking card's amber edge
     }
 
     private func send() {
@@ -315,26 +409,81 @@ private struct TaskArrival: ViewModifier {
     }
 }
 
-/// The steps, oldest first, the current one last; a new one slides in and the list follows it.
+/// The steps as a timeline, oldest first: a 6 pt dot and a thin line; a finished step has a small check, the current
+/// one the arc. A new one slides in 6 pt and the list follows it. R20 B4: after the end they fold into "N steps".
 private struct TaskStepsList: View {
     let job: AgentJobView
     let active: Bool
+    var folded = false
+    let arc: AgentArcModel
+    @State private var open = false
+
+    /// The step lines; a question that waits for the owner is in its own card, so not again as the last step.
+    private var steps: [String] {
+        var all = job.steps ?? (job.step.isEmpty ? [] : [job.step])
+        if job.needsAnswer == true, !active, all.last == (job.result ?? job.step) { all.removeLast() }
+        return all
+    }
 
     var body: some View {
-        let steps = job.steps ?? (job.step.isEmpty ? [] : [job.step])
-        ScrollViewReader { reader in
-            VStack(alignment: .leading, spacing: 6) {
-                ForEach(Array(steps.enumerated()), id: \.offset) { i, line in
-                    Text(line).font(Font.geist(12.5)).foregroundStyle(i == steps.count - 1 && active ? Ink.onSurface : Ink.onVariant)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .transition(Motion.reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 6)))
-                        .id(i)
+        let steps = steps
+        if folded {
+            if !steps.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    Button {
+                        if Motion.still || Motion.reduceMotion { open.toggle() } else { withAnimation(.snappy(duration: 0.25)) { open.toggle() } }
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
+                                .rotationEffect(.degrees(open ? 90 : 0))
+                            Text(steps.count == 1 ? "1 step" : "\(steps.count) steps").font(Font.geist(12, .medium))
+                        }
+                        .foregroundStyle(Ink.onVariant).contentShape(Rectangle())
+                    }
+                    .buttonStyle(AgentPressStyle()).focusable(false)
+                    if open { timeline(steps).transition(.opacity) }
                 }
             }
-            .animation(Motion.still ? nil : .snappy(duration: 0.25), value: steps.count)
-            .onChange(of: steps.count) { _, n in
-                guard n > 0 else { return }
-                if Motion.still { reader.scrollTo(n - 1) } else { withAnimation(.snappy(duration: 0.25)) { reader.scrollTo(n - 1) } }
+        } else {
+            ScrollViewReader { reader in
+                timeline(steps)
+                    .animation(Motion.still ? nil : .snappy(duration: 0.25), value: steps.count)
+                    .onChange(of: steps.count) { _, n in
+                        guard n > 0 else { return }
+                        if Motion.still { reader.scrollTo(n - 1) } else { withAnimation(.snappy(duration: 0.25)) { reader.scrollTo(n - 1) } }
+                    }
+            }
+        }
+    }
+
+    private func timeline(_ steps: [String]) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(steps.enumerated()), id: \.offset) { i, line in
+                let current = i == steps.count - 1 && active
+                HStack(alignment: .top, spacing: 8) {
+                    ZStack {
+                        if current {
+                            AgentArcView(model: arc, palette: .standard, size: 12)
+                        } else if i < steps.count - 1 || job.state == .done || job.needsAnswer == true {
+                            Image(systemName: "checkmark").font(.system(size: 7, weight: .bold)).foregroundStyle(Ink.onVariant)
+                        } else {
+                            Circle().fill(Ink.onVariant).frame(width: 6, height: 6)
+                        }
+                    }
+                    .frame(width: 12, height: 16)
+                    Text(line).font(Font.geist(12)).foregroundStyle(current ? Ink.onSurface : Ink.onVariant)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 1).padding(.bottom, i < steps.count - 1 ? 12 : 0)
+                }
+                .background(alignment: .topLeading) {
+                    // The thin line from this step's mark down to the next one.
+                    if i < steps.count - 1 {
+                        Rectangle().fill(Ink.outline.opacity(0.3)).frame(width: 1)
+                            .padding(.top, 17).padding(.bottom, -1).padding(.leading, 5.5)
+                    }
+                }
+                .transition(Motion.reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 6)))
+                .id(i)
             }
         }
     }
@@ -434,7 +583,7 @@ private struct TaskRoutinesDisclosure: View {
             DisclosureGroup(isExpanded: $open) {
                 TaskRoutinesList(schedules: schedules).padding(.top, 6)
             } label: {
-                Text("Routines (\(schedules.schedules.count))").font(Font.geist(12.5, .medium)).foregroundStyle(Ink.onSurface)
+                Text("Routines (\(schedules.schedules.count))").font(Font.geist(12, .medium)).foregroundStyle(Ink.onSurface)
             }
         }
     }
@@ -470,23 +619,65 @@ private struct TaskRoutinesList: View {
             ForEach(schedules.schedules) { s in
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(alignment: .top, spacing: 8) {
-                        Text(s.task).font(Font.geist(12.5, .medium)).foregroundStyle(s.active ? Ink.onSurface : Ink.onVariant)
+                        Text(s.task).font(Font.geist(12, .medium)).foregroundStyle(s.active ? Ink.onSurface : Ink.onVariant)
                             .lineLimit(2).help(s.task)
                         Spacer(minLength: 4)
                         Button { withAnimation(AgentMotion.arriveOrFade) { _ = schedules.cancel(s.id) } } label: {
-                            Text(s.active ? "Cancel" : "Remove").font(Font.geist(11, .medium)).padding(.horizontal, 8).padding(.vertical, 3)
+                            Text(s.active ? "Cancel" : "Remove").font(Font.geist(12, .medium)).padding(.horizontal, 8).padding(.vertical, 3)
                                 .background(Ink.high, in: Capsule())
                         }
                         .buttonStyle(AgentPressStyle()).foregroundStyle(Ink.onSurface)
                         .focusable(false)
                         .help(s.active ? "Stop this routine" : "Remove it from the list")
                     }
-                    Text(s.when.label()).font(Font.geist(11)).foregroundStyle(Ink.onVariant).lineLimit(2)
+                    Text(s.when.label()).font(Font.geist(12)).foregroundStyle(Ink.onVariant).lineLimit(2)
                 }
                 .padding(9)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(Ink.high.opacity(0.45), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
+        }
+    }
+}
+
+// MARK: - Round 20 (B4): pictures of the work window with a fixture task (no model, no send, no store)
+
+extension TaskWorkView {
+    /// `--taskshots <dir>`: the work window for a fixture task in three states (running, needs you, done), light, at
+    /// the window's size. The tray is a fresh one with no source: nothing reads or writes Merlin's data.
+    @MainActor static func renderShots(to dir: URL) {
+        Motion.still = true // every effect at its final frame: the picture never waits for a clock
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let tray = TaskTray(source: nil)
+        let task = "Find the cheapest train to Leeds on Friday and draft an email to probe@example.com"
+        let steps = ["Searching the web for Friday trains to Leeds", "Reading the timetable page", "Comparing the fares"]
+        let running = tray.beginRun(task: task, stop: {})
+        steps.forEach { tray.runStep(running, $0) }
+        let asking = tray.beginRun(task: task, stop: {})
+        steps.prefix(2).forEach { tray.runStep(asking, $0) }
+        tray.endRun(asking, .asking("Which train time suits you on Friday?", ["07:10", "09:40", "12:05"]))
+        let done = tray.beginRun(task: task, stop: {})
+        (steps + ["Writing the draft in Mail"]).forEach { tray.runStep(done, $0) }
+        tray.runHeld(done, .draft)
+        tray.runHeld(done, .page(URL(string: "https://example.com/trains")!))
+        tray.endRun(done, .done("Done: The 09:40 train is the cheapest at 34 pounds. The draft to probe@example.com is in Mail, not sent."))
+        for (name, id) in [("running", running), ("needs-you", asking), ("done", done)] {
+            let size = TaskWorkWindow.size
+            let host = NSHostingView(rootView: TaskWorkView(id: id, tray: tray, bots: nil)
+                .frame(width: size.width, height: size.height))
+            host.frame = NSRect(origin: .zero, size: size)
+            host.appearance = NSAppearance(named: .aqua)
+            let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+            window.appearance = host.appearance
+            window.contentView = host
+            host.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.8))
+            let out = dir.appendingPathComponent("work-window-\(name).png")
+            if let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
+                host.cacheDisplay(in: host.bounds, to: rep)
+                try? rep.representation(using: .png, properties: [:])?.write(to: out)
+            }
+            print("TASKSHOT \(out.path)")
         }
     }
 }

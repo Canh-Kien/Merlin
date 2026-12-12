@@ -43,6 +43,8 @@ struct SystemBackend {
     /// Automation of an app by bundle id, checked without a prompt.
     var automation: (String) -> SystemAccess
     var home: URL
+    /// Round 20 (B2): opens the address without bringing the browser to the front. Nil (a test stand-in): `openURL`.
+    var openURLBehind: ((URL) -> AgentToolResult)? = nil
 
     static let live = SystemBackend(
         volume: { a, l in SystemTools.guarded { SystemTools.liveVolume(a, l) } },
@@ -66,7 +68,8 @@ struct SystemBackend {
         isPackage: { u in NSWorkspace.shared.isFilePackage(atPath: u.path) },
         screenAccess: { SystemTools.liveOff ? false : ScreenCapture.hasPermission },
         automation: { b in SystemTools.liveOff ? .denied : SystemTools.liveAutomation(b) },
-        home: FileManager.default.homeDirectoryForCurrentUser)
+        home: FileManager.default.homeDirectoryForCurrentUser,
+        openURLBehind: { u in SystemTools.guarded { SystemTools.liveOpen(u, activates: false) } })
 }
 
 enum SystemTools {
@@ -391,10 +394,16 @@ enum SystemTools {
     }
 
     /// In the default browser, never in another app that claims the address.
-    static func liveOpen(_ url: URL) -> AgentToolResult {
+    /// Round 20 (B2): `activates` false keeps the browser behind the owner's work, the fallback open too.
+    static func liveOpen(_ url: URL, activates: Bool = true) -> AgentToolResult {
         let ok: Bool = onMain {
-            guard let browser = NSWorkspace.shared.urlForApplication(toOpen: URL(string: "https://example.com")!) else { return NSWorkspace.shared.open(url) }
-            NSWorkspace.shared.open([url], withApplicationAt: browser, configuration: NSWorkspace.OpenConfiguration())
+            let config = NSWorkspace.OpenConfiguration()
+            config.activates = activates
+            guard let browser = NSWorkspace.shared.urlForApplication(toOpen: URL(string: "https://example.com")!) else {
+                NSWorkspace.shared.open(url, configuration: config, completionHandler: nil)
+                return true
+            }
+            NSWorkspace.shared.open([url], withApplicationAt: browser, configuration: config)
             return true
         }
         return AgentToolResult(text: ok ? "Opened \(url.host ?? "the page") in the browser." : "The browser didn't open it.", isError: !ok)

@@ -98,7 +98,6 @@ enum MailTools {
           send m
           return "Sent."
         end if
-        activate
         return "The draft is open in Mail."
       end tell
     end run

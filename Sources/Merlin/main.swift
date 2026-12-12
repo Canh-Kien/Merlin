@@ -131,6 +131,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         // Round 20 (A4, F5): the work window's reply field and choice buttons answer a circle's question.
         TaskTray.live()?.onReply = { [weak self] id, words, picked in self?.replyFromWindow(id, words, picked: picked) }
+        TaskTray.live()?.onDismiss = { [weak self] id in self?.dismissFromWindow(id) } // R20 B: the card's Dismiss = "cancel"
         // A request typed in a blank chat goes to the same agent loop; its lines show where the chat was.
         AgentLoop.typedHook = { [weak self] text, spot, box in
             guard let self else { return }
@@ -422,7 +423,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         waitingAnswers[id] = nil
         TaskTray.live()?.endAsking(id, Self.endedQuestionLine)
     }
-    static let endedQuestionLine = "You ended Merlin's question."
+    static let endedQuestionLine = TaskTray.endedQuestionLine
+
+    /// R20 B (carry-over): the work window's Dismiss: the same end as a typed "cancel" (`replyFromWindow`), no Toast.
+    private func dismissFromWindow(_ id: UUID) {
+        if pendingTask?.trayID == id { pendingTask = nil }
+        guard let p = waitingAnswers[id] else {
+            TaskTray.live()?.endAsking(id, Self.endedQuestionLine)
+            return
+        }
+        endWaiting(p)
+    }
 
     /// Round 20 (A4, F5): the work window's reply to a circle's question (no time limit). A picked label is model
     /// text: it goes in the run text, marked, never in the own words.
@@ -492,6 +503,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             // A dialog of this run opens or closes: the circle waits or works (never after the run ended).
             tools.onAsk = { asking in DispatchQueue.main.async { TaskTray.live()?.runAsking(trayID, asking) } }
+            // R20 B2: an open the front rule held back goes to the circle's work window as a button.
+            tools.onHeldOpen = { open in DispatchQueue.main.async { TaskTray.live()?.runHeld(trayID, open) } }
         }
         if let ownWords { tools.userWords = ownWords } // F1.3: a joined run's prompt holds Merlin's question; the user's words do not
         tools.saveNote = AgentPool.liveSaveNote
@@ -503,21 +516,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                    pool: { [weak self] in self?.agents }, onOther: step)
         step(AgentLoop.onItLine) // Round 17: the line names who took the task (the default agent, Merlin)
         spokenLoops[key] = loop
+        // Round 20 (B3): a task run's focus log: the front app at the start, after each tool and at the end.
+        if trayID != nil, let log = TaskFocusLog.live() { tools.focusLog = log; log.mark("start") }
         // Round 19 build 5, C5: the PAST TASKS block for the owner's own words: data in the user message only.
         let past = MainActor.assumeIsolated { TaskMemory.live?.pastTasks(for: ownWords ?? text, origin: .user) }
         loop.run(text, tools: tools, profile: profile, roster: AgentBots.shared.flatMap { AgentBots.roster($0.bots) },
                  chatSoFar: chatSoFar, pastTasks: past) { [weak self] outcome in
             var armedQuestion: String? // R20 A1: the question an answer path waits for, set by the branches below
-            defer { if let trayID { TaskTray.live()?.endRun(trayID, TaskTray.runEnd(outcome, stopped: loop.lastStopped, declined: tools.declined, armed: armedQuestion != nil, shown: armedQuestion, unclear: round >= AgentRequest.maxAskRounds)) } } // never behind self
+            // R20 B (carry-over): the run asked back (armed or not) and the question it asked; an unarmed one is stopped.
+            var askedBack = false
+            var askedQuestion: String?
+            defer { if let trayID { TaskTray.live()?.endRun(trayID, TaskTray.runEnd(outcome, stopped: loop.lastStopped, declined: tools.declined, armed: armedQuestion != nil, shown: armedQuestion ?? askedQuestion, unclear: round >= AgentRequest.maxAskRounds, askedBack: askedBack)) } } // never behind self
             // Round 19 build 5, C5: the run's one task-memory record, at this one end point, after the branch below has
             // said whether the run asked back. A question, an ASK: end or a hand-off the pool took records nothing here.
-            var askedBack = false
             defer {
                 let run = AgentLoop.taskRun(outcome, words: ownWords ?? text, chat: onEvent != nil, typed: !spokenToast,
                                             profile: profile, tools: tools, stopped: loop.lastStopped, askedBack: askedBack)
                 if let run { MainActor.assumeIsolated { _ = TaskMemory.live?.record(run) } }
             }
             self?.spokenLoops[key] = nil
+            tools.focusLog?.mark("end") // R20 B3
             if let self, !loop.isRunning { // Round 18, W3: every finished spoken run goes on the spoken meter (not a refused second one)
                 self.spokenSpend.add(SpokenLimits.charge(cost: loop.lastCostUSD,
                                                          estimate: loop.liveCostUSD, review: tools.reviewSpentUSD))
@@ -534,6 +552,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                                         toolsOK: tools.okCalls, web: tools.marks.web, stopped: loop.lastStopped,
                                                         toolNames: tools.toolNames) // R20 A4 (F4): read tools may run first
                     askedBack = shown.awaitAnswer || AgentRequest.spokenAsk(line) != nil // M2-R 1: an ASK: end asks back, armed or not
+                    if askedBack { askedQuestion = shown.line }
                     if shown.awaitAnswer && round >= AgentRequest.maxAskRounds {
                         shown.line = TaskEnd.unclearNote + "." // R20 A4: a third question ends the task
                     } else if shown.awaitAnswer,
@@ -553,10 +572,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     // makes the next press its answer; a full answer never waits.
                     // S2b: a chat hand-off's question is answered in its chat, never by the next press (no follow-up from it).
                     // C5: only a question whose next press answers it asks back (that follow-up records); a chat hand-off records once.
-                    if onEvent == nil, round < AgentRequest.maxAskRounds,
+                    // R20 B (carry-over): a wide question at the last round asks back too (stopped, unclear), never done.
+                    if onEvent == nil,
                        AgentRequest.wideAwaitsAnswer(line: line, toolCalls: tools.steps, web: tools.marks.web, stopped: loop.lastStopped) {
                         askedBack = true
-                        if self.askedFollowUp(text, spoken: followUp, wide: true, question: line, words: ownWords ?? text,
+                        askedQuestion = line
+                        if round < AgentRequest.maxAskRounds, self.askedFollowUp(text, spoken: followUp, wide: true, question: line, words: ownWords ?? text,
                                               round: round + 1, trayID: trayID, typed: typed) { armedQuestion = line }
                     }
                     return last(line, false)
@@ -564,6 +585,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let shown = AgentRequest.afterDone(line, request: text, context: self.commands.actionContext,
                                                    toolsOK: tools.okCalls, stopped: loop.lastStopped) // Repair A2-2
                 askedBack = shown.awaitAnswer || AgentRequest.spokenAsk(line) != nil // M2-R 1: an ASK: end asks back, armed or not
+                if askedBack { askedQuestion = shown.line }
                 if shown.awaitAnswer, round < AgentRequest.maxAskRounds,
                    self.askedFollowUp(text, spoken: followUp, question: shown.line, words: ownWords ?? text, round: round + 1,
                                       trayID: trayID, typed: typed) { armedQuestion = shown.line }
@@ -575,6 +597,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 switch AgentRequest.afterQuestion(text, context: self.commands.actionContext) {
                 case .ask(let line):
                     if let onQuestion { return onQuestion() } // S2b: a chat hand-off's question goes back to its chat
+                    askedBack = true // R20 B (carry-over): a bare order's question; not armed, the circle is stopped
+                    askedQuestion = line
                     if round < AgentRequest.maxAskRounds,
                        self.askedFollowUp(text, spoken: followUp, question: line,
                                           model: profile.spoken ? ModelChoice(rawValue: profile.model) : nil, // S2b: joins spoken again
@@ -819,6 +843,11 @@ if let i = arguments.firstIndex(of: "--assistantcheck"), i + 1 < arguments.count
 }
 if let i = arguments.firstIndex(of: "--livecheck"), i + 1 < arguments.count { MainActor.assumeIsolated { LiveCheck.run(directory: arguments[i + 1]) } }
 if let i = arguments.firstIndex(of: "--settingsshots"), arguments.indices.contains(i + 1) { MainActor.assumeIsolated { LibrarySettingsView.renderShots(to: URL(fileURLWithPath: arguments[i + 1])); LibrarySettingsView.renderShortcutShots(to: URL(fileURLWithPath: arguments[i + 1])) }; exit(0) }
+// Round 20 (B3): the focus probe (stand-in setup, nothing sent) and the focus watch; both write only into <dir>.
+if let i = arguments.firstIndex(of: "--focusprobe"), let dir = argument(after: i) { FocusProbe.run(directory: URL(fileURLWithPath: dir)) }
+if let i = arguments.firstIndex(of: "--focuswatch"), let dir = argument(after: i) {
+    FocusProbe.watch(directory: URL(fileURLWithPath: dir), seconds: arguments.indices.contains(i + 2) ? Double(arguments[i + 2]) ?? 20 : 20)
+}
 if arguments.contains("--agenttest") {
     if arguments.contains("asks") { FeatureTests.askLiveTest() } // Round 20 A6: the two ask lists
     FeatureTests.agentLiveTest()
@@ -876,6 +905,7 @@ if let i = arguments.firstIndex(of: "--uishots"), i + 1 < arguments.count { Main
 if let i = arguments.firstIndex(of: "--edgeglasscheck"), i + 1 < arguments.count { MainActor.assumeIsolated { FeatureTests.edgeGlassCheck(directory: arguments[i + 1]) } }
 if let i = arguments.firstIndex(of: "--chromeshots"), i + 1 < arguments.count { MainActor.assumeIsolated { ChromeShots.run(directory: arguments[i + 1]) } }
 if let i = arguments.firstIndex(of: "--orbshots"), i + 1 < arguments.count { MainActor.assumeIsolated { ThinkingOrb.renderShots(to: URL(fileURLWithPath: arguments[i + 1], isDirectory: true)) } }
+if let i = arguments.firstIndex(of: "--taskshots"), i + 1 < arguments.count { MainActor.assumeIsolated { TaskWorkView.renderShots(to: URL(fileURLWithPath: arguments[i + 1], isDirectory: true)) }; exit(0) } // R20 B4
 if let i = arguments.firstIndex(of: "--glyphshots"), i + 1 < arguments.count { MainActor.assumeIsolated { GlyphGallery.renderShots(to: URL(fileURLWithPath: arguments[i + 1], isDirectory: true)); exit(0) } }
 if let i = arguments.firstIndex(of: "--sectorshots"), i + 1 < arguments.count { MainActor.assumeIsolated { SectorEditorView.renderShots(to: URL(fileURLWithPath: arguments[i + 1], isDirectory: true)); exit(0) } }
 if let i = arguments.firstIndex(of: "--libdemo") {

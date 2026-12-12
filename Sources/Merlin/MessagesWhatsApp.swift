@@ -64,7 +64,7 @@ enum WhatsAppTools {
 
     static func liveConfirm(_ name: String, _ shown: String, _ text: String, _ warning: String?, agent: String?) -> Bool {
         AgentDialog.ask(AgentQuestion(title: AgentDialog.sendTitle(text, to: name, app: "WhatsApp"),
-                                      detail: "To: \(name)" + (name == shown ? "" : ", \(shown)") + "\n\n\(text)\n\nWhatsApp opens with this text ready. Press Return there to send it.",
+                                      detail: "To: \(name)" + (name == shown ? "" : ", \(shown)") + "\n\n\(text)\n\nWhatsApp opens with this text ready. Press Return there to send it.\nWhatsApp comes to the front.",
                                       warning: warning, yes: "Open WhatsApp", no: "Don't send", agent: agent))
     }
 }

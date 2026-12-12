@@ -170,6 +170,12 @@ final class AgentTools {
     private(set) var cards: [AgentCard] = []
     /// Called with each new card, on the tool's thread (the pool moves it to the main queue).
     var onCard: ((AgentCard) -> Void)?
+    /// Round 20 (B3): the run's focus log (the app's task runs only): read after each tool call.
+    var focusLog: TaskFocusLog?
+    /// Round 20 (B2): an open the front rule held back (a draft, a page, a folder), for the work window's buttons.
+    var onHeldOpen: ((TaskHeldOpen) -> Void)?
+    /// Round 20 (B1): the words the front rule reads: the owner's own words of a user run; none for any other run.
+    var frontWords: String? { mayActOnMac ? ownWords : nil } // a hand-off or group run's request is model text
     static let maxCards = 6
 
     private(set) var steps = 0
@@ -737,6 +743,7 @@ final class AgentTools {
         }
         okLock.unlock()
         var r = AgentHold.unattended(origin.isUnattended) { callTool(name, args) }
+        focusLog?.mark(name) // R20 B3: a front change after this tool writes one line
         if !r.isError { makeCards(name, args, r.text); okLock.lock(); okCount += 1; okLock.unlock() }
         if let cutNote, !r.isError { r = AgentToolResult(text: cutNote + "\n" + r.text, isError: false) }
         return r
@@ -807,10 +814,10 @@ final class AgentTools {
             guard let s = SystemTools.whole(m * 60, limit: ActionCommand.maxSeconds) else { return nil }
             return (1...ActionCommand.maxSeconds).contains(s) ? s : nil
         }
-        func act(_ a: Action, _ status: String) -> AgentToolResult {
+        func act(_ a: Action, _ status: String, activates: Bool = true) -> AgentToolResult {
             let out = onMain { () -> ActionRunner.Outcome in
                 onStep?(status)
-                return runner.run(a)
+                return runner.run(a, activates: activates)
             }
             return AgentToolResult(text: out.line, isError: !out.ok)
         }
@@ -835,7 +842,12 @@ final class AgentTools {
         case "cancel_schedule": return cancelSchedule(str("id"))
         case "dock_add": return act(Action(type: "dock_add", title: str("app")), "Adding \(str("app")) to the dock")
         case "dock_remove": return act(Action(type: "dock_remove", title: str("app")), "Removing \(str("app")) from the dock")
-        case "app_open": return act(Action(type: "app_open", title: str("app")), "Opening \(str("app"))")
+        case "app_open":
+            // R20 B2: the app opens behind the owner's work unless the owner's own words ask to open it (B1, case 1).
+            let a = runner.resolved(Action(type: "app_open", title: str("app")))
+            let front = FrontRule.allows(words: frontWords, names: [a.title ?? str("app")])
+            let r = act(a, "Opening \(str("app"))", activates: front)
+            return front || r.isError ? r : AgentToolResult(text: r.text + (r.text.hasSuffix(".") ? "" : ".") + " It opened behind the user's work.", isError: false)
         case "app_quit":
             // S2b: the runner's quit alert is a yes dialog too: it waits for the same turn (the alert is unchanged).
             inDialog = true // the clock stays paused while the run waits for its turn
@@ -1080,12 +1092,28 @@ final class AgentTools {
                 let r = confirmed({ sys.confirm(q) }, no: "The user said don't open \(host).") { AgentToolResult(text: "", isError: false) }
                 if r.isError { return r }
             }
+            // R20 B2: behind the owner's work unless the owner's own words ask to open this site (B1, case 1).
+            guard FrontRule.allows(words: frontWords, names: FrontRule.names(host: host)) else {
+                let r = run("Opening \(url.host ?? "the page")") { (sys.openURLBehind ?? sys.openURL)(url) }
+                if !r.isError { onHeldOpen?(.page(url)) }
+                return r
+            }
             return run("Opening \(url.host ?? "the page")") { sys.openURL(url) }
         case "open_folder":
+            // R20 B2: Finder shows it only when the owner's own words ask to see it (B1, case 1); else the path, and
+            // the work window offers "Show folder" (case 3).
+            func reveal(_ u: URL, name: String) -> AgentToolResult {
+                guard FrontRule.allows(words: frontWords, names: [name, u.lastPathComponent]) else {
+                    onHeldOpen?(.folder(u))
+                    return AgentToolResult(text: "It is at \(u.path). Not shown in Finder: the user did not ask to see it"
+                                           + (onHeldOpen == nil ? "." : " (the task window has Show folder)."), isError: false)
+                }
+                return run("Showing \(name) in Finder") { sys.reveal(u) }
+            }
             let f = str("folder").lowercased(), raw = str("path")
             if !f.isEmpty {
                 guard let u = SystemTools.folder(f, home: sys.home) else { return fail("folder must be downloads, desktop, documents, home, applications or pictures.") }
-                return run("Showing \(SystemTools.label(f)) in Finder") { sys.reveal(u) }
+                return reveal(u, name: SystemTools.label(f))
             }
             guard !raw.isEmpty else { return fail("open_folder needs folder or path.") }
             let expanded = raw == "~" ? sys.home.path : raw.hasPrefix("~/") ? sys.home.path + raw.dropFirst(1) : raw
@@ -1098,7 +1126,7 @@ final class AgentTools {
                 return fail("That is an app or a bundle: open_folder shows folders and files only and never opens an app.")
             }
             guard sys.exists(u).exists else { return fail("There is no file or folder at that path.") }
-            return run("Showing \(u.lastPathComponent) in Finder") { sys.reveal(u) }
+            return reveal(u, name: u.lastPathComponent)
         default:
             return filesFolder(args)
         }
@@ -1816,7 +1844,9 @@ final class AgentTools {
         let draft = MailDraft(to: list, subject: subject, body: body)
         guard send else {
             onMain { onStep?("Writing a draft in Mail") }
-            return mail.compose(draft, false)
+            let r = mail.compose(draft, false)
+            if !r.isError { onHeldOpen?(.draft) } // R20 B2: Mail stays behind; the work window has Open draft
+            return r
         }
         guard !list.isEmpty else { return AgentToolResult(text: "An email to send needs an address.", isError: true) }
         let stranger = MailTools.notInRequest(list, request: ownWords).filter { !knownRecipients.contains($0) }
@@ -1827,6 +1857,7 @@ final class AgentTools {
         guard !cancelled else { return AgentToolResult(text: "This request was stopped before the yes came.", isError: true) }
         guard yes else {
             let kept = mail.compose(draft, false)
+            if !kept.isError { onHeldOpen?(.draft) }
             return AgentToolResult(text: "The user said don't send. Do not send it another way. " + (kept.isError ? kept.text : "The draft is open in Mail."), isError: true)
         }
         onMain { onStep?("Sending the email") }
@@ -1999,11 +2030,22 @@ final class AgentTools {
     }
 
     /// The live yes/no for a script: the plain line, then the script itself, so a misleading summary can be seen.
+    /// Round 20 (B2): the script drives the screen: it activates an app, uses System Events, types or clicks, or
+    /// opens something without `-g` (the open that stays behind).
+    static func usesScreen(_ source: String) -> Bool {
+        let t = source.lowercased()
+        if ["activate", "system events", "keystroke", "click"].contains(where: t.contains) { return true }
+        return t.contains("open ") && !t.contains(" -g")
+    }
+    static let screenLine = "This step uses your screen."
+
     static func liveConfirmScript(_ line: String, _ source: String) -> Bool {
         let s = AgentQuestion.split(line)
         var title = s.title.trimmingCharacters(in: .whitespacesAndNewlines)
         if !title.hasSuffix("?") { title = title.trimmingCharacters(in: CharacterSet(charactersIn: ".!")) + "?" }
-        return AgentDialog.ask(AgentQuestion(title: title, detail: "Merlin wrote a script for this. It runs only if you click Run.",
+        // R20 B2: one more line in the same dialog when the script drives the screen (`usesScreen`).
+        let screen = usesScreen(source) ? "\n" + screenLine : ""
+        return AgentDialog.ask(AgentQuestion(title: title, detail: "Merlin wrote a script for this. It runs only if you click Run." + screen,
                                              details: source, yes: "Run", no: "Don't run", agent: s.agent))
     }
 }

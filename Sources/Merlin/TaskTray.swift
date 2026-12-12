@@ -186,17 +186,42 @@ final class TaskTray: ObservableObject {
         onReply?(id, t, picked)
     }
 
+    /// R20 B (carry-over): the question card's Dismiss button. It ends the wait exactly as a typed "cancel" does (the
+    /// app's `onDismiss`: the kept question goes, the circle shows stopped); no words go on the reply path.
+    var onDismiss: ((UUID) -> Void)?
+    static let endedQuestionLine = "You ended Merlin's question."
+    func dismissQuestion(_ id: UUID) {
+        dispatchPrecondition(condition: .onQueue(.main))
+        guard items.contains(where: { $0.id == id && $0.needsAnswer }) else { return }
+        guard let onDismiss else { return endAsking(id, Self.endedQuestionLine) }
+        onDismiss(id)
+    }
+
+    /// Round 20 (B2): the opens a run held back (Open draft, Open page, Show folder in its work window), at most 3.
+    @Published private(set) var held: [UUID: [TaskHeldOpen]] = [:]
+    func runHeld(_ id: UUID, _ open: TaskHeldOpen) {
+        dispatchPrecondition(condition: .onQueue(.main))
+        guard items.contains(where: { $0.id == id }) else { return }
+        var list = held[id] ?? []
+        guard !list.contains(open), list.count < 3 else { return }
+        list.append(open)
+        held[id] = list
+    }
+
     /// The ids of the circles that wait for the owner's answer.
     var answerIDs: [UUID] { items.filter(\.needsAnswer).map(\.id) }
 
     /// The run's outcome as a tray end (pure). Round 20 (A1): through `TaskEnd.kind`, the one end truth that the task
     /// memory uses too. `armed`: the answer path waits for this question (A4); `shown`: the line the owner saw (the
     /// code-written question of a bare order, or the ASK: line without its mark); `unclear`: a third question.
+    /// `askedBack`: the run ended on Merlin's question (the ASK: mark, a wide question or a bare order's question);
+    /// with no armed answer path the end is stopped with the asked or unclear note, never done (carry-over, R20 B).
     static func runEnd(_ outcome: AgentLoop.Outcome, stopped: Bool, declined: Bool = false, armed: Bool = false,
-                       shown: String? = nil, unclear: Bool = false) -> RunEnd {
-        let kind = TaskEnd.kind(outcome, stopped: stopped, declined: declined, armed: armed)
+                       shown: String? = nil, unclear: Bool = false, askedBack: Bool = false) -> RunEnd {
+        let kind = TaskEnd.kind(outcome, stopped: stopped, declined: declined, armed: armed, askedBack: askedBack)
         switch outcome {
         case .question:
+            if kind == .stopped { return .stopped(TaskEnd.askNote(shown ?? "", unclear: unclear)) }
             guard kind == .asking, let shown else { return .done("Continued as a question to you.") }
             let a = AgentRequest.askChoices(shown)
             return .asking(a.question, a.choices)
@@ -210,7 +235,8 @@ final class TaskTray: ObservableObject {
                 let a = AgentRequest.askChoices(shown ?? AgentRequest.spokenAsk(line) ?? line)
                 return .asking(a.question, a.choices)
             case .stopped:
-                guard let q = AgentRequest.spokenAsk(line) else { return .stopped(line) }
+                let plainAsk = askedBack && !stopped && !line.hasPrefix("Stopped:") ? (shown ?? line) : nil
+                guard let q = AgentRequest.spokenAsk(line) ?? plainAsk else { return .stopped(line) }
                 return .stopped(TaskEnd.askNote(q, unclear: unclear))
             }
         }
@@ -309,21 +335,24 @@ final class TaskTray: ObservableObject {
 /// - `failed`: an error end.
 /// - `asking`: an ASK: end (or the code-written question of a bare order) whose answer path is armed, or a dialog open.
 /// - `declined`: a yes dialog of this run got no yes (`AgentTools.declined`, set by code, never from model text).
-/// - `done`: everything else. Order: failed, stopped, asking, declined, an unarmed ASK:, done.
+/// - `done`: everything else. Order: failed, stopped, asking, declined, an unarmed ASK: or question, done.
 enum TaskEnd {
     enum Kind: Equatable { case done, asking, declined, stopped, failed }
 
     static let askedNote = "Merlin asked a question"
     static let unclearNote = "Merlin could not get a clear order"
 
-    static func kind(_ outcome: AgentLoop.Outcome, stopped: Bool, declined: Bool, armed: Bool, dialogOpen: Bool = false) -> Kind {
+    /// `askedBack`: the run asked back with or without the ASK: mark (a wide question, a bare order's question); not
+    /// armed, it is stopped like an unarmed ASK: end.
+    static func kind(_ outcome: AgentLoop.Outcome, stopped: Bool, declined: Bool, armed: Bool, dialogOpen: Bool = false,
+                     askedBack: Bool = false) -> Kind {
         if dialogOpen { return .asking }
         switch outcome {
         case .failed: return .failed
-        case .question: return armed ? .asking : .done
+        case .question: return armed ? .asking : (askedBack ? .stopped : .done)
         case .done(let line):
             if stopped || line.hasPrefix("Stopped:") { return .stopped }
-            let ask = AgentRequest.spokenAsk(line) != nil
+            let ask = AgentRequest.spokenAsk(line) != nil || askedBack
             if armed { return .asking }
             if declined { return .declined }
             return ask ? .stopped : .done
