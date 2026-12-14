@@ -850,6 +850,7 @@ if let i = arguments.firstIndex(of: "--focuswatch"), let dir = argument(after: i
 }
 if arguments.contains("--agenttest") {
     if arguments.contains("asks") { FeatureTests.askLiveTest() } // Round 20 A6: the two ask lists
+    if arguments.contains("typed") { FeatureTests.typedLiveTest() } // Round 21 R21-A: the typed blank-box list
     FeatureTests.agentLiveTest()
 }
 if arguments.contains("--workertest") { FeatureTests.workerLiveTest() }

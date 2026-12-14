@@ -55,6 +55,7 @@ enum Prompts {
         if webSearch {
             rules += [
                 "Accuracy matters more than speed. If the answer depends on specific facts, versions, numbers, names, recent events, or anything you aren't sure about, use web search to check before answering. Skip searching for simple concept explanations you're confident about.",
+                "For facts that change (prices, fares, times, opening hours, the weather, news), search first, then answer with the source; never say you can't see live data before a search.",
                 noNarrateRule,
                 sourcesRule,
             ]

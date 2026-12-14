@@ -209,11 +209,48 @@ enum AgentRequest {
         }
     }
 
+    /// Round 21 (R21-A): words that start as an order after any polite opener: an order verb first, "you should/could/
+    /// can/must <order verb>", or "I would like you to <order verb>" (the shapes `verdict` reads).
+    static func startsAsOrder(_ text: String) -> Bool {
+        let all = ActionCommand.normalize(text).split(separator: " ").map(String.init)
+        let words = core(text).split(separator: " ").map(String.init)
+        guard let first = words.first else { return false }
+        if orderVerbs.contains(first) { return true }
+        if first == "you", words.count > 2, ["should", "could", "can", "must"].contains(words[1]), orderVerbs.contains(words[2]) { return true }
+        let likeYou = ["i", "would", "like", "you", "to"]
+        return all.starts(with: likeYou) && all.count > likeYou.count && orderVerbs.contains(all[likeYou.count])
+    }
+
+    /// Round 21 (R21-A, item 2): the longest order `verdict` still reads (above it: talk, as before).
+    static let longOrderWords = 2 * maxWords
+    /// A long order: no chat open, one line (several lines are a paste), at most `longOrderWords` words, and it starts
+    /// as an order (`startsAsOrder`).
+    static func longOrder(_ text: String, chatOpen: Bool) -> Bool {
+        guard !chatOpen, !text.contains(where: \.isNewline) else { return false }
+        return core(text).split(separator: " ").count <= longOrderWords && startsAsOrder(text)
+    }
+
+    /// Round 21 (R21-A, item 1): typed words in a blank box that go to the spoken run as voice sends them, past
+    /// `looksLikeRequest`: one line (several lines are a paste), not sure talk, and a sure order (`.act`), or undecided
+    /// words that start as an order (`startsAsOrder`) or ask a question ("when is my next class"). A bare topic
+    /// ("photosynthesis"), a statement ("I don't get this") or a paste stays a chat.
+    static func typedOrder(_ text: String, context: ActionContext) -> Bool {
+        guard !text.contains(where: \.isNewline) else { return false }
+        switch verdict(text, context: context) {
+        case .act: return true
+        case .talk: return false
+        case .undecided: return startsAsOrder(text) || asksQuestion(text)
+        }
+    }
+
     static func verdict(_ text: String, chatOpen: Bool = false, context: ActionContext = ActionContext()) -> Verdict {
         let all = ActionCommand.normalize(text).split(separator: " ").map(String.init)
         let words = core(text).split(separator: " ").map(String.init)
         guard let first = words.first else { return .talk }
-        guard words.count <= maxWords else { return .talk } // long words: a chat, as before
+        // Long words: a chat, as before. Round 21 (R21-A, item 2): except one line (no paste of several lines), with no
+        // chat open, of at most `longOrderWords` words, that starts as an order (`startsAsOrder`): it goes on to the checks
+        // below, so talk and maths verbs still give talk.
+        guard words.count <= maxWords || longOrder(text, chatOpen: chatOpen) else { return .talk }
         if notAnOrder(words) { return .talk } // Round 19 (S2): "don't set …", "should I set a timer", "what does … mean"
         let macThing = words.contains(where: macThings.contains)
         let thing = macThing || words.contains(where: toolNouns.contains) || namesAppOrRoutine(words, context: context)
@@ -372,7 +409,7 @@ enum AgentRequest {
 
     /// The spoken run's model, local, no model call. Round 20 (A5): an order that acts (`looksLikeRequest`, or the act
     /// verdict) runs on Sonnet (`--effort medium`, `spokenEffort`); a fact question and sure talk keep Haiku; the
-    /// undecided middle keeps Sonnet (`--effort low`).
+    /// undecided middle keeps Sonnet (`--effort low` for a question, Round 21: `medium` for the rest).
     static func spokenModel(_ text: String, context: ActionContext, chatOpen: Bool = false) -> ModelChoice {
         if looksLikeRequest(text, context: context) { return .sonnet }
         if looksLikeQuickQuestion(text) { return .haiku }
@@ -380,11 +417,13 @@ enum AgentRequest {
     }
 
     /// Round 20 (A5): the `--effort` of a spoken run: "medium" for an order that acts, "low" for the undecided middle on
-    /// Sonnet, none on Haiku.
+    /// Sonnet, none on Haiku. Round 21 (R21-A): an undecided order that is not a question gets "medium" too.
     static let actingEffort = "medium"
     static func spokenEffort(_ text: String, context: ActionContext, chatOpen: Bool = false) -> String? {
         guard spokenModel(text, context: context, chatOpen: chatOpen) == .sonnet else { return nil }
-        let acts = looksLikeRequest(text, context: context) || verdict(text, chatOpen: chatOpen, context: context) == .act
+        // Round 21 (R21-A, item 3): undecided words that are not a question are an order to work on: the acting effort.
+        let v = verdict(text, chatOpen: chatOpen, context: context)
+        let acts = looksLikeRequest(text, context: context) || v == .act || (v == .undecided && !asksQuestion(text))
         return acts ? actingEffort : "low"
     }
 
@@ -646,7 +685,8 @@ enum AgentRequest {
             return looksLikeRequest(text, context: context) && verdict(text, chatOpen: true, context: context) == .act ? .agent : .chat
         }
         if VoiceNote.parse(text) != nil { return .note }
-        return looksLikeRequest(text, context: context) || agentNamed ? .agent : .chat
+        // Round 21 (R21-A, item 1): typed and spoken agree: an order that is not sure talk goes to the spoken run too.
+        return looksLikeRequest(text, context: context) || agentNamed || typedOrder(text, context: context) ? .agent : .chat
     }
 
     /// True when the words ask Merlin to do something on this Mac (then they go to the loop, not to a chat).
@@ -1105,6 +1145,13 @@ final class AgentLoop {
     - No, a question or talk (a fact, trivia, a definition, an explanation, a greeting, a feeling, an opinion): use no \
     Merlin tool. Answer in plain text, in at most 3 short sentences, in ONE paragraph with no blank line. For facts that \
     change (news, scores, prices, people) or that you are not sure of, use WebSearch first, at most two searches.
+    - An order to find, look up, compare or check something in the world (prices, fares, times, places, products, \
+    opening hours, the weather) is a task, not talk: use WebSearch first (at most three searches), then reply with \
+    what you found and end with "(source: <site name>)". Never reply "I can't see ..." or "I can't check ..." before \
+    a search. A single lookup or a compare of two things is yours to do: not a long job, no start_agent. If the search \
+    does not give the live value (a fare for one date), say what you found, name the site that has it, and offer to \
+    open that page (do not open it). The intent check still comes first: a missing WHO, WHERE, WHAT or WHICH (a train \
+    with no start station) is the ASK: question to the user, never a guess.
     - Never reply QUESTION. Never refuse to answer a plain question.
     - Never act when the words do not ask for an action. Words that only talk about a thing ("my music is loud", "I \
     hate dark mode") are talk unless they ask you to change it.
