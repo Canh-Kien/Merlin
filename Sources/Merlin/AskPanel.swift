@@ -1128,14 +1128,18 @@ final class AskPanelController {
     private func handOff() {
         let words = handoffWords, mayAct = handoffMayAct
         handoffMayAct = false
-        guard mayAct else {
+        // R22-S: the one decision (`ChatHandoff.decide`); the entry harness calls the same one.
+        switch ChatHandoff.decide(words: words, mayAct: mayAct, context: CommandRunner.shared?.actionContext,
+                                  hook: AgentLoop.chatHook != nil, earlier: max(0, model.turns.count - 1)) {
+        case .notOwnWords:
             model.settleNewestTurn(ChatHandoff.notOwnWordsLine)
             phase = .done
             onUpdate?()
             return
+        case .reAsk: return reAsk(words)
+        case .run: break
         }
-        guard let runner = CommandRunner.shared, let hook = AgentLoop.chatHook,
-              AgentRequest.chatHandoffActs(words, context: runner.actionContext) else { return reAsk(words) }
+        guard let hook = AgentLoop.chatHook else { return reAsk(words) }
         let chat = ChatHandoff.chatSoFar(model.earlierExchanges())
         let turnID = model.settleNewestTurn(AgentLoop.onItLine)
         phase = .done
@@ -2106,6 +2110,19 @@ enum ChatHandoff {
     /// A chat that may hand off: blank, no region picture, video or document, not Local, with the runner and the hook.
     static func sessionOK(blank: Bool, regionImage: Bool, video: Bool, document: Bool, local: Bool, runner: Bool, hook: Bool) -> Bool {
         blank && !regionImage && !video && !document && !local && runner && hook
+    }
+
+    /// R22-S: the hand-off decision after the token (`handOff` and the entry harness both call it). A message that may
+    /// not act gets `notOwnWordsLine`; with no runner or hook, or words the order veto refuses, the chat answers them
+    /// (`reAsk`); else the run.
+    enum Decision: Equatable { case notOwnWords, reAsk, run }
+    /// R22-S (addition 1): `earlier`: the chat's turns before this message. Only a chat with earlier turns uses the open
+    /// chat's veto (as before); a chat's first message gets the blank box's verdict. The token and notAnOrder checks stay.
+    static func decide(words: String, mayAct: Bool, context: ActionContext?, hook: Bool, earlier: Int = 1) -> Decision {
+        guard mayAct else { return .notOwnWords }
+        guard let context, hook,
+              AgentRequest.chatHandoffActs(words, context: context, chatOpen: earlier > 0) else { return .reAsk }
+        return .run
     }
 
     /// A message that may act: the user's own typed or spoken words, with no picture added, and not a fixed chip.

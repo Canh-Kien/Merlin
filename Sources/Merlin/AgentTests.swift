@@ -9149,7 +9149,7 @@ extension FeatureTests {
         check("r17a1 D: two fragments are joined", join("to call Mum in 20 minutes") == "can you set a reminder for me — to call Mum in 20 minutes"
               && join("in 20 minutes") == "can you set a reminder for me — in 20 minutes")
         check("r17a1 D: too late is not joined", AgentRequest.followUpTask(pending: reminder, asked: t0, answer: "in 20 minutes",
-              now: t0.addingTimeInterval(200), context: ctx) == nil)
+              now: t0.addingTimeInterval(400), context: ctx) == nil) // R22-S p6: the window is 300 s (this row used 200 s)
         // (E, F, G) the pending step.
         let p = AgentRequest.Pending(text: reminder, at: t0)
         check("r17a1 E/F: set only when the question was shown on a spoken run",
@@ -9446,10 +9446,10 @@ extension FeatureTests {
               && AgentRequest.pending(nil, after: .asked("x", t0, shown: false, wide: true)) == nil)
         let joined = AgentRequest.followUpTask(pending: "can you do this for me", asked: t0, answer: "the essay on my desktop",
                                                now: t0.addingTimeInterval(20), context: ctx)
-        check("r18w1: the answer within 90 s joins the whole sentence (and runs wide again): \(joined ?? "nil")",
+        check("r18w1: the answer within the window (R22-S: 300 s) joins the whole sentence (and runs wide again): \(joined ?? "nil")",
               joined == "can you do this for me — the essay on my desktop"
               && AgentRequest.followUpTask(pending: "can you do this for me", asked: t0, answer: "the essay on my desktop",
-                                           now: t0.addingTimeInterval(95), context: ctx) == nil
+                                           now: t0.addingTimeInterval(305), context: ctx) == nil
               && AgentRequest.followUpTask(pending: "can you do this for me", asked: t0, answer: "open Safari",
                                            now: t0.addingTimeInterval(5), context: ctx) == nil)
         let ask = "Which folder?"
@@ -10865,7 +10865,9 @@ extension FeatureTests {
               && !AgentRequest.chatHandoffActs("don't open Safari", context: ctx)
               && AgentRequest.chatHandoffActs("start a timer for 10 minutes", context: ctx))
         check("r19s2b chat-b: the guard runs before the hook, and a refused guard re-asks the chat",
-              panel.contains("AgentRequest.chatHandoffActs(words, context: runner.actionContext) else { return reAsk(words) }")
+              // R22-S: the guard is now in ChatHandoff.decide (handOff and the entry harness call it); was the inline guard.
+              panel.contains("AgentRequest.chatHandoffActs(words, context: context, chatOpen: earlier > 0) else { return .reAsk }")
+              && panel.contains("        case .reAsk: return reAsk(words)\n        case .run: break\n        }\n        guard let hook = AgentLoop.chatHook")
               && panel.contains("handoffGate = HandoffGate() // passed: no token detection for this turn") && panel.contains("startWatchdog()\n        session?.send(ChatHandoff.reAskPrefix + words"))
         // The error turn of a failed hand-off.
         let box = AskModel(selection: Selection(text: "", appName: "Notes", context: ContextBox(resolved: nil), pid: 0, mouse: .zero), footnote: "")
@@ -10925,7 +10927,9 @@ extension FeatureTests {
               main.contains("ownWords: words, spokenToast: !typed") && count(runBody, "userAuthored: ownWords == nil)") == 2
               && sent.own.isEmpty && sent.other == [joined]
               && !ChatHandoff.mayAct(userAuthored: false, attachments: 0, prompt: joined)
-              && panel.contains("guard mayAct else {\n            model.settleNewestTurn(ChatHandoff.notOwnWordsLine)"))
+              // R22-S: via ChatHandoff.decide (was "guard mayAct else {" in handOff).
+              && panel.contains("guard mayAct else { return .notOwnWords }")
+              && panel.contains("case .notOwnWords:\n            model.settleNewestTurn(ChatHandoff.notOwnWordsLine)"))
         // (b) No call passes true with joined text: true only on the raw spoken paths, never in runAgent.
         let rawPaths = ["private func spokenRun(", "private func spokenTalk(", "private func quickAnswer(", "private func flushSpoken("]
         let rawTrue = rawPaths.map { name in
@@ -11019,7 +11023,7 @@ extension FeatureTests {
         // The profile.
         let son = AgentLoop.Profile.spoken(.sonnet), hai = AgentLoop.Profile.spoken(.haiku, tools: false)
         check("r19s2b: the spoken profile: 10 min, no money cap, WebSearch, Sonnet at low effort, Haiku with no effort",
-              son.spoken && son.timeLimit == AgentLoop.taskTimeLimit && son.budgetUSD == nil && son.webTools == ["WebSearch"]
+              son.spoken && son.timeLimit == AgentLoop.taskTimeLimit && son.budgetUSD == nil && son.webTools == ["WebSearch", "WebFetch"] // R22-S p3
               && son.effort == "low" && son.merlinTools && son.steps == AgentTools.wideStepCap && !son.wide
               && hai.effort == nil && !hai.merlinTools && hai.tokenCap == 200_000 && hai.model == "haiku")
         // The arguments: the ASK: rules, no QUESTION rule, no money flag even with the switch on.
@@ -11028,7 +11032,7 @@ extension FeatureTests {
         let ap = a.firstIndex(of: "--system-prompt").map { a[$0 + 1] } ?? ""
         let t = a.firstIndex(of: "--tools").map { a[$0 + 1] } ?? ""
         check("r19s2b: spoken arguments have --effort low, no --max-budget-usd, WebSearch, the ASK: rules and no QUESTION rule",
-              a.contains("--effort") && a.contains("low") && !a.contains("--max-budget-usd") && t == "WebSearch"
+              a.contains("--effort") && a.contains("low") && !a.contains("--max-budget-usd") && t == "WebSearch,WebFetch" // R22-S p3
               && ap.contains("Never reply QUESTION") && ap.contains("ASK: Which folder should I tidy?") && ap.contains("reply ASK: and the question which song")
               && !ap.contains("reply exactly QUESTION") && !ap.contains("still gets QUESTION") && !ap.contains("reply with the question itself")
               && a.last == "REQUEST: email my tutor about the essay")

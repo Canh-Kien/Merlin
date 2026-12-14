@@ -346,10 +346,10 @@ struct TaskCircle: View {
         AgentArcModel.of(phase: job.arcPhase, endedAt: job.ended, now: now, live: live, reduceMotion: Motion.reduceMotion, small: true)
     }
 
-    /// R22-L: the hover label's x offset from the slot's trailing edge: it ends 4 pt left of the token (pure, so the
+    /// R22-L: the hover label's x offset from the slot's trailing edge: it ends 8 pt left of the token (pure, so the
     /// tests follow the size).
     static func labelOffset(slot: CGFloat = AgentArcStyle.stripCircle, token: CGFloat = AgentArcStyle.stripToken) -> CGFloat {
-        -((slot + token) / 2 + 4)
+        -((slot + token) / 2 + 8)
     }
 
     var body: some View {

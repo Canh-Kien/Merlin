@@ -146,7 +146,7 @@ extension FeatureTests {
               joinedID == wid && joinedTask.contains("text tom I'm late") && joinedTask.contains("Tom Reed")
               && !joinedWords.contains("Which Tom") && joinedWords.contains("Tom Reed")
               && AgentRequest.typedAnswer("Tom Reed", pending: nil, waiting: [waiting, waiting], context: ctx) == nil
-              && AgentRequest.typedAnswer("Tom Reed", pending: nil, waiting: [waiting], now: Date().addingTimeInterval(200), context: ctx) == nil
+              && AgentRequest.typedAnswer("Tom Reed", pending: nil, waiting: [waiting], now: Date().addingTimeInterval(400), context: ctx) == nil // R22-S p6: 300 s window (was 200)
               && AgentRequest.typedAnswer("cancel", pending: nil, waiting: [waiting], context: ctx) == .endWait(waiting)
               && main.contains("AgentLoop.typedAnswerHook = {") && main.contains("resume: p.trayID, round: p.round"))
         let panel = (try? String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("AskPanel.swift"),

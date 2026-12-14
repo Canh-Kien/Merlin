@@ -200,13 +200,15 @@ struct TaskWorkView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(job.name).font(Font.geist(14, .semibold)).foregroundStyle(Ink.onSurface).lineLimit(1)
                     Text(Self.reason(job, phase: item.phase))
-                        .font(item.phase == .failed ? .system(size: 12, design: .monospaced) : Font.geist(12))
+                        .font(Font.geist(12))
                         .foregroundStyle(Ink.onVariant).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                 }
             }
-            // The reason line already carries a fault's error and a stop's reason.
-            if !line.isEmpty && line != Self.word(item.phase) && item.phase != .failed && item.phase != .stopped {
-                Text(line).font(Font.geist(14)).lineSpacing(2).foregroundStyle(Ink.onSurface)
+            // R22-L2: the reason line carries a fault's first line and a stop's reason; the body adds what it does not.
+            if let body = Self.body(phase: item.phase, line: line) {
+                Text(body)
+                    .font(item.phase == .failed ? .system(size: 12, design: .monospaced) : Font.geist(14)).lineSpacing(2)
+                    .foregroundStyle(Ink.onSurface)
                     .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
             }
             ForEach(job.cards ?? []) { card in AgentCardView(card: card, open: nil) }
@@ -301,6 +303,27 @@ struct TaskWorkView: View {
     /// R22-L: the result card's one reason line, in words (pure): "Done in 2 min 14 s", "Fault: <error text>",
     /// "Declined by you", "Stopped by you", "Stopped at the 10-minute limit". A stop for another reason (a token or
     /// money limit, an ended question) shows its own line; a limit stop never says "by you".
+    /// R22-L2: the text under the header on the result card, or nil. A stop shows its partial result with the leading
+    /// "Stopped: <reason>. " cut off (the reason line already says it). A fault shows the whole error (raw, monospaced)
+    /// only when it is longer than the reason line. Any other phase shows its text as before.
+    static func body(phase: TaskTray.Phase, line: String) -> String? {
+        let text = line.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.isEmpty || text == word(phase) { return nil }
+        switch phase {
+        case .stopped:
+            guard text.hasPrefix("Stopped: ") else { return text }
+            guard let dot = text.range(of: ". ") else { return nil }
+            let rest = text[dot.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
+            return rest.isEmpty ? nil : rest
+        case .failed:
+            var error = text
+            for prefix in ["Failed: ", "Error: "] where error.hasPrefix(prefix) { error = String(error.dropFirst(prefix.count)) }
+            return error == AgentPool.firstLine(error) ? nil : error
+        default:
+            return text
+        }
+    }
+
     static func reason(_ job: AgentJobView, phase: TaskTray.Phase) -> String {
         let full = (job.result ?? job.step).trimmingCharacters(in: .whitespacesAndNewlines)
         let first = full.isEmpty ? "" : AgentPool.firstLine(full)
@@ -338,11 +361,14 @@ private struct TaskReplyCard: View {
     let item: TaskTray.Item
     @ObservedObject var tray: TaskTray
     @State private var words = ""
+    @Environment(\.colorScheme) private var scheme
+    /// R22-L2: the ask role colour as text, moved until it holds 4.5:1 on the card.
+    private var askText: NSColor { TaskTokenPalette(dark: scheme == .dark).text(.ask) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("Merlin asks").font(Font.geist(12, .medium)).foregroundStyle(AgentArcStyle.amber)
+                Text("Merlin asks").font(Font.geist(12, .medium)).foregroundStyle(Color(nsColor: askText))
                 Spacer(minLength: 8)
                 // R20 B (carry-over): the visible way out; it ends the wait the same as the typed reply "cancel".
                 Button { tray.dismissQuestion(item.id) } label: {
@@ -382,7 +408,7 @@ private struct TaskReplyCard: View {
         .padding(14)
         .background(Ink.container, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
-            .strokeBorder(AgentArcStyle.amber.opacity(0.55), lineWidth: 1)) // R20 B4: the asking card's amber edge
+            .strokeBorder(Color(nsColor: TaskTokenPalette(dark: scheme == .dark).role(.ask)), lineWidth: 1)) // R22-L2: the ask role colour
     }
 
     private func send() {

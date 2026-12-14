@@ -240,7 +240,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if route == .ask, pendingPicture == nil, !pointAsk.isActive, !pointCapturing,
                let joined = AgentRequest.followUpTask(pending: pending.text, asked: pending.at, answer: text, context: commands.actionContext,
                                                       namesAgent: AgentBots.shared?.route(text) != nil, chatOpen: dock.hasOpenChat,
-                                                      question: pending.question) {
+                                                      question: pending.question, waiting: pending.trayID != nil) { // R22-S p6
                 // The question goes to the model only: the user's own words (recipients, hosts) stay task + answers.
                 // R20 A4: the answer continues the same circle; the joined run may ask once more (`maxAskRounds`).
                 return answerRun(pending, task: joined, words: AgentRequest.answerWords(pending, answer: text), typed: false) { [weak self] line in
@@ -476,6 +476,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                           spokenToast: Bool = true, chatSoFar: String? = nil, onQuestion: (() -> Void)? = nil,
                           onEvent: ((AgentLoop.ChatTaskEvent) -> Void)? = nil, resume: UUID? = nil, round: Int = 0,
                           report: @escaping (String) -> Void) {
+        let profile = Settings.shared.localMode ? AgentLoop.Profile.local(profile) : profile // R22-S (p3): Local: no page read
         // S2b chat hand-off: with `onEvent`, every line goes there once (a step, or the last line as done or failed);
         // without it, `report` gets the same strings as before.
         let step: (String) -> Void = { line in if let onEvent { onEvent(.step(line)) } else { report(line) } }
@@ -497,15 +498,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // S2b: up to 3 spoken or typed runs at once; a fourth says so in one line.
         guard spokenLoops.count < Self.maxSpokenRuns else { return last(Self.spokenRunsFullLine, true) }
         let loop = AgentLoop(), key = ObjectIdentifier(loop)
-        // Round 19 S3: a spoken or typed run gets a circle in the task strip (a chat hand-off has its own chat: none).
+        // Round 19 S3: a spoken or typed run gets a circle in the task strip. Round 22 (R22-S, S1b): a chat hand-off gets
+        // one too (labelled with the owner's own words); its chat still gets every line (`onEvent`).
         // The circle's Stop asks this loop to stop, as the loop's own stop does; `endRun` removes it.
         // R20 A4 (F5): an answer to Merlin's question continues the SAME circle (its steps go on), when it is still there.
         if let resume { waitingAnswers[resume] = nil } // here, after every early return: a refused run keeps its question
         let resumed = resume.flatMap { id in
             TaskTray.live()?.resumeRun(id, stop: { [weak loop] in loop?.stop(force: false, reason: "you stopped it") }) == true ? id : nil
         }
-        let trayID = onEvent == nil
-            ? resumed ?? TaskTray.live()?.beginRun(task: text, stop: { [weak loop] in loop?.stop(force: false, reason: "you stopped it") }) : nil
+        let trayID = resumed ?? TaskTray.live()?.beginRun(task: onEvent == nil ? text : ownWords ?? text,
+                                                          stop: { [weak loop] in loop?.stop(force: false, reason: "you stopped it") })
         let tools = harness?.makeTools(runner) ?? AgentTools(runner: runner, confirmScript: AgentTools.liveConfirmScript)
         let typed = !spokenToast && onEvent == nil // R20 A4 (F3): a typed run's question waits for typed words
         tools.onStep = { line in step(line + "…") }
@@ -541,7 +543,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // R20 B (carry-over): the run asked back (armed or not) and the question it asked; an unarmed one is stopped.
             var askedBack = false
             var askedQuestion: String?
-            defer { if let trayID { TaskTray.live()?.endRun(trayID, TaskTray.runEnd(outcome, stopped: loop.lastStopped, declined: tools.declined, armed: armedQuestion != nil, shown: armedQuestion ?? askedQuestion, unclear: round >= AgentRequest.maxAskRounds, askedBack: askedBack)) } } // never behind self
+            defer { if let trayID { TaskTray.live()?.endRun(trayID, TaskTray.runEnd(outcome, stopped: loop.lastStopped, declined: tools.declined, armed: armedQuestion != nil, steps: tools.steps, okCalls: tools.okCalls, web: tools.webCalls > 0, shown: armedQuestion ?? askedQuestion, unclear: round >= AgentRequest.maxAskRounds, askedBack: askedBack)) } } // never behind self
+
+            // R22-S (p7): the run tried tools and none worked: the inline line says so, as the circle does (failed).
+            func allFailed(_ line: String) -> Bool {
+                !askedBack && TaskEnd.kind(.done(line), stopped: loop.lastStopped, declined: tools.declined, armed: false,
+                                           steps: tools.steps, okCalls: tools.okCalls, web: tools.webCalls > 0) == .failed
+            }
+
             // Round 19 build 5, C5: the run's one task-memory record, at this one end point, after the branch below has
             // said whether the run asked back. A question, an ASK: end or a hand-off the pool took records nothing here.
             defer {
@@ -576,7 +585,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         armedQuestion = shown.line
                     }
                     shown.line = AgentRequest.askChoices(shown.line).question // the choices show in the circle's window
-                    guard spokenToast else { return last(shown.line, false) }
+                    let fault = allFailed(line)
+                    if fault { shown.line = TaskEnd.faultLine(shown.line) }
+                    guard spokenToast else { return last(shown.line, fault) }
                     let words = shown.line.split(separator: " ").count
                     Toast.show(shown.line, near: NSRect(x: mouse.x, y: mouse.y, width: 1, height: 1), seconds: min(20, 3 + Double(words) / 3))
                     if words <= 12 { report(shown.line) }
@@ -594,17 +605,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         askedQuestion = line
                         if round < AgentRequest.maxAskRounds, self.askedFollowUp(text, spoken: followUp, wide: true, question: line, words: ownWords ?? text,
                                               round: round + 1, trayID: trayID, typed: typed) { armedQuestion = line }
+                    } else if onEvent != nil, let trayID,
+                              AgentRequest.wideAwaitsAnswer(line: line, toolCalls: tools.steps, web: tools.marks.web, stopped: loop.lastStopped) {
+                        // R22-S (S1b): a hand-off's question waits in its circle (typed words in a blank box or the work
+                        // window answer it; never the next press); its chat still shows the line.
+                        askedBack = true
+                        askedQuestion = line
+                        if round < AgentRequest.maxAskRounds, self.askedFollowUp(text, spoken: false, wide: true, question: line, words: ownWords ?? text,
+                                              round: round + 1, trayID: trayID, typed: false) { armedQuestion = line }
                     }
+                    if allFailed(line) { return last(TaskEnd.faultLine(line), true) }
                     return last(line, false)
                 }
-                let shown = AgentRequest.afterDone(line, request: text, context: self.commands.actionContext,
+                let shown = AgentRequest.afterDone(
+line, request: text, context: self.commands.actionContext,
                                                    toolsOK: tools.okCalls, stopped: loop.lastStopped) // Repair A2-2
                 askedBack = shown.awaitAnswer || AgentRequest.spokenAsk(line) != nil // M2-R 1: an ASK: end asks back, armed or not
                 if askedBack { askedQuestion = shown.line }
                 if shown.awaitAnswer, round < AgentRequest.maxAskRounds,
                    self.askedFollowUp(text, spoken: followUp, question: shown.line, words: ownWords ?? text, round: round + 1,
                                       trayID: trayID, typed: typed) { armedQuestion = shown.line }
-                last(shown.line, false)
+                allFailed(line) ? last(TaskEnd.faultLine(shown.line), true) : last(shown.line, false)
             case .failed(let line): last(line, true)
             case .question:
                 // Repair A1 (B): a chat as before, except a bare request, which gets the one follow-up question.

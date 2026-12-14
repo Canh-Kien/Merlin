@@ -217,8 +217,10 @@ final class TaskTray: ObservableObject {
     /// `askedBack`: the run ended on Merlin's question (the ASK: mark, a wide question or a bare order's question);
     /// with no armed answer path the end is stopped with the asked or unclear note, never done (carry-over, R20 B).
     static func runEnd(_ outcome: AgentLoop.Outcome, stopped: Bool, declined: Bool = false, armed: Bool = false,
+                       steps: Int = 0, okCalls: Int = 0, web: Bool = false,
                        shown: String? = nil, unclear: Bool = false, askedBack: Bool = false) -> RunEnd {
-        let kind = TaskEnd.kind(outcome, stopped: stopped, declined: declined, armed: armed, askedBack: askedBack)
+        let kind = TaskEnd.kind(outcome, stopped: stopped, declined: declined, armed: armed, askedBack: askedBack,
+                                steps: steps, okCalls: okCalls, web: web)
         switch outcome {
         case .question:
             if kind == .stopped { return .stopped(TaskEnd.askNote(shown ?? "", unclear: unclear)) }
@@ -229,7 +231,7 @@ final class TaskTray: ObservableObject {
         case .done(let line):
             switch kind {
             case .done: return .done(line)
-            case .failed: return .failed(line)
+            case .failed: return .failed(TaskEnd.faultLine(line)) // R22-S p7: every tool it tried failed
             case .declined: return .declined(line)
             case .asking:
                 let a = AgentRequest.askChoices(shown ?? AgentRequest.spokenAsk(line) ?? line)
@@ -341,7 +343,8 @@ final class TaskTray: ObservableObject {
 /// - `failed`: an error end.
 /// - `asking`: an ASK: end (or the code-written question of a bare order) whose answer path is armed, or a dialog open.
 /// - `declined`: a yes dialog of this run got no yes (`AgentTools.declined`, set by code, never from model text).
-/// - `done`: everything else. Order: failed, stopped, asking, declined, an unarmed ASK: or question, done.
+/// - `done`: everything else. Order: failed, stopped, asking, declined, an unarmed ASK: or question, R22-S (p7): tools
+///   tried and none worked (`steps` > 0, `okCalls` 0, no web call) is failed, done.
 enum TaskEnd {
     enum Kind: Equatable { case done, asking, declined, stopped, failed }
 
@@ -351,7 +354,7 @@ enum TaskEnd {
     /// `askedBack`: the run asked back with or without the ASK: mark (a wide question, a bare order's question); not
     /// armed, it is stopped like an unarmed ASK: end.
     static func kind(_ outcome: AgentLoop.Outcome, stopped: Bool, declined: Bool, armed: Bool, dialogOpen: Bool = false,
-                     askedBack: Bool = false) -> Kind {
+                     askedBack: Bool = false, steps: Int = 0, okCalls: Int = 0, web: Bool = false) -> Kind {
         if dialogOpen { return .asking }
         switch outcome {
         case .failed: return .failed
@@ -361,9 +364,14 @@ enum TaskEnd {
             let ask = AgentRequest.spokenAsk(line) != nil || askedBack
             if armed { return .asking }
             if declined { return .declined }
-            return ask ? .stopped : .done
+            if ask { return .stopped }
+            return steps > 0 && okCalls == 0 && !web ? .failed : .done
         }
     }
+
+    /// Round 22 (R22-S, p7): the line of a run whose every tool failed (the run's own line after the fixed start).
+    static let faultStart = "Merlin could not do it: "
+    static func faultLine(_ line: String) -> String { line.hasPrefix(faultStart) ? line : faultStart + line }
 
     /// The circle's line for an ASK: end that no answer can reach: the note, then the question.
     static func askNote(_ question: String, unclear: Bool = false) -> String {

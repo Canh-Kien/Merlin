@@ -170,12 +170,13 @@ extension FeatureTests {
         func at(_ s: String) -> String.Index? { body.range(of: s)?.lowerBound }
         let cap = at("guard spokenLoops.count < Self.maxSpokenRuns"), gate = at("SpokenLimits.gate(wide: profile.wide")
         let route = at("bots.route(text)"), loop = at("let loop = AgentLoop(), key = ObjectIdentifier(loop)")
-        let begin = at("TaskTray.live()?.beginRun(task: text, stop: { [weak loop] in loop?.stop(force: false, reason: \"you stopped it\") })")
+        let begin = at("TaskTray.live()?.beginRun(task: onEvent == nil ? text : ownWords ?? text,") // R22-S S1b: a hand-off is labelled with the owner's words
         let onStep = at("tools.onStep = { line in step(line + \"…\") }"), run = at("loop.run(text, tools: tools")
         let ordered = [route, gate, cap, loop, begin, onStep, run].compactMap { $0 }
         check("tray wiring: the loop and its circle come after the route, the spend gate and the runs cap, before the steps and the run",
               ordered.count == 7 && ordered == ordered.sorted())
-        check("tray wiring: a chat hand-off gets no circle", body.contains("let trayID = onEvent == nil"))
+        check("tray wiring: a chat hand-off gets a circle too (R22-S S1b; this row checked that it got none)",
+              body.contains("let trayID = resumed ?? TaskTray.live()?.beginRun(task: onEvent == nil ? text : ownWords ?? text,"))
         check("tray wiring: steps and dialogs reach the circle on the main queue",
               body.contains("DispatchQueue.main.async { TaskTray.live()?.runStep(trayID, line) }")
               && body.contains("tools.onAsk = { asking in DispatchQueue.main.async { TaskTray.live()?.runAsking(trayID, asking) } }"))
@@ -187,7 +188,7 @@ extension FeatureTests {
               lines.count > 4 && lines[0].hasPrefix("            var armedQuestion: String?")
               && lines[2] == "            var askedBack = false" && lines[3] == "            var askedQuestion: String?"
               && lines.prefix(4).allSatisfy { !$0.contains("defer") }
-              && lines[4].hasPrefix("            defer { if let trayID { TaskTray.live()?.endRun(trayID, TaskTray.runEnd(outcome, stopped: loop.lastStopped, declined: tools.declined, armed: armedQuestion != nil, shown: armedQuestion ?? askedQuestion"))
+              && lines[4].hasPrefix("            defer { if let trayID { TaskTray.live()?.endRun(trayID, TaskTray.runEnd(outcome, stopped: loop.lastStopped, declined: tools.declined, armed: armedQuestion != nil, steps: tools.steps, okCalls: tools.okCalls, web: tools.webCalls > 0, shown: armedQuestion ?? askedQuestion")) // R22-S p7: the run's counts (was: armed, then shown)
     }
 
     /// The work window (commit 4): its held card is the old card's copy, and it has no other path to a yes.

@@ -86,7 +86,7 @@ extension FeatureTests {
         let args = AgentLoop.arguments(request: train, port: 1, token: "t", model: "sonnet", profile: p)
         check("r21a: the typed train order's run gets that prompt, WebSearch only and no new tool",
               (args.firstIndex(of: "--system-prompt").map { args[$0 + 1] } ?? "").contains("is a task, not talk: use WebSearch first")
-              && args.firstIndex(of: "--tools").map { args[$0 + 1] } == "WebSearch")
+              && args.firstIndex(of: "--tools").map { args[$0 + 1] } == "WebSearch,WebFetch") // R22-S p3: WebFetch joins
         // Item 6: the plain chat has WebSearch when the web switch is on: the same line there, and not without the web.
         check("r21a: the chat prompt with the web says to search first for facts that change; without the web it does not",
               Prompts.system(webSearch: true).contains("search first, then answer with the source")

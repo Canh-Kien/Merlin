@@ -99,6 +99,8 @@ struct TaskTokenPalette {
     /// that holds 3:1 here holds it on the plate too. Dark mode: the plate (the dark surfaces are no darker).
     var backdrop: NSColor { dark ? plate : Self.hex(0xE4E5E9) }
     func role(_ role: TaskTokenDrawing.Role) -> NSColor { Self.legible(Self.legible(raw(role), on: backdrop), on: plate) }
+    /// R22-L2: a role colour as small text: it holds 4.5:1 on the card and pill backdrop (and so on the plate).
+    func text(_ role: TaskTokenDrawing.Role) -> NSColor { Self.legible(self.role(role), on: backdrop, minimum: 4.5) }
     func color(_ r: TaskTokenDrawing.Role) -> Color { Color(nsColor: role(r)) }
     var inkColor: Color { Color(nsColor: ink) }
     var plateColor: Color { Color(nsColor: plate) }

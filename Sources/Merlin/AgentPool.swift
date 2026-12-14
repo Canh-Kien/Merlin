@@ -557,7 +557,7 @@ final class AgentPool: ObservableObject {
             $0.started = Date()
         }
         var jobProfile = profile
-        jobProfile.effort = opts.effort.flatMap { AgentBot.efforts.contains($0) ? $0 : nil }
+        jobProfile.effort = opts.effort.flatMap { AgentBot.efforts.contains($0) ? $0 : nil } ?? profile.effort // R22-S: the worker's medium
         if profile.budgetUSD != nil { jobProfile.budgetUSD = budget }
         if let cap = opts.timeCap { jobProfile.timeLimit = min(jobProfile.timeLimit, cap) }
         if let parent {

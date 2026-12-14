@@ -31,6 +31,9 @@ final class AgentTools {
     let trackTitle: (String) -> String?
     /// The tool-call cap for this run (the quick loop: `stepCap`; an agent: more).
     var maxSteps = AgentTools.stepCap
+    /// Round 22 (R22-S, p3): the web calls (WebSearch, WebFetch) one run may make; nil: no cap (a worker). Set per run.
+    var maxWebCalls: Int? = nil
+    static let webCallCap = 8
     /// Saves text into a note: (note name, text) → a status line. Nil: no `note_save` tool.
     var saveNote: ((String, String) -> String)?
     /// Called with true when a yes/no dialog of this run opens, false when it closes (an agent's row shows "waiting").
@@ -147,6 +150,9 @@ final class AgentTools {
     private let okLock = NSLock()
     private var okCount = 0
     var okCalls: Int { okLock.lock(); defer { okLock.unlock() }; return okCount }
+    /// Round 22 (R22-S, p7): the web calls (WebSearch, WebFetch) the gate let through in THIS run (seeded marks do not count).
+    private var webCount = 0
+    var webCalls: Int { okLock.lock(); defer { okLock.unlock() }; return webCount }
     /// Round 19 build 5, C4a: the names of the tools this run called, each once in order (a failed or refused call
     /// too), for the task memory's result rule. Under `okLock` (`call` runs on the tool thread). Past `maxToolNames`
     /// names one "…" stands for the rest, so a name never goes unseen (it is on no allow-list).
@@ -1274,6 +1280,9 @@ final class AgentTools {
 
     private func webGateCheck(_ tool: String, _ input: [String: Any]) -> (allow: Bool, reason: String) {
         guard !cancelled else { return (false, "This request was stopped.") }
+        if let cap = maxWebCalls, webCalls >= cap { // R22-S (p3): a bound in code, not only in the prompt
+            return (false, "Web limit reached (\(cap) web calls). Stop searching and tell the user what you found.")
+        }
         if usedPersonal {
             let what = tool == "WebFetch" ? "open this address:\n\n\(input["url"] as? String ?? "(no address)")"
                                           : "search the web for:\n\n\(input["query"] as? String ?? "(no words)")"
@@ -1288,6 +1297,7 @@ final class AgentTools {
             addCard(AgentCard(kind: "link", title: host.hasPrefix("www.") ? String(host.dropFirst(4)) : host, subtitle: "Web page", detail: s, url: s))
         }
         usedWeb = true
+        okLock.lock(); webCount += 1; okLock.unlock()
         return (true, "")
     }
 

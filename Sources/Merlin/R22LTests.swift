@@ -44,10 +44,10 @@ extension FeatureTests {
               && (0..<hit3.count).allSatisfy { TaskStrip.hitIndex(NSPoint(x: hit3[$0].midX, y: hit3[$0].midY), rects: hit3) == $0 })
 
         // 3. The label sits off the token by a gap that follows the size.
-        check("r22l 3: the label offset is -48 at the 48 slot and 40 token",
-              abs(TaskCircle.labelOffset() - -48) < 0.001)
-        check("r22l 3b: the label offset follows the size (60 slot, 50 token gives -59)",
-              abs(TaskCircle.labelOffset(slot: 60, token: 50) - -59) < 0.001)
+        check("r22l 3: the label offset is -52 at the 48 slot and 40 token (gap 8 pt, was 4; the design changed)",
+              abs(TaskCircle.labelOffset() - -52) < 0.001)
+        check("r22l 3b: the label offset follows the size (60 slot, 50 token gives -63)",
+              abs(TaskCircle.labelOffset(slot: 60, token: 50) - -63) < 0.001)
 
         // 4. Pens and tracks by size; the running token keeps the arc model, plain, at the token pen.
         let G = TaskTokenGeometry.self
@@ -66,6 +66,13 @@ extension FeatureTests {
                   roles.allSatisfy { TaskTokenPalette.contrast(p.role($0), p.plate) >= 3 })
             check("r22l 5b (\(dark ? "dark" : "light")): every role colour also holds 3:1 on the card and pill backdrop",
                   roles.allSatisfy { TaskTokenPalette.contrast(p.role($0), p.backdrop) >= 3 })
+        }
+
+        // 5c. "Merlin asks" text: the ask role colour, moved until it holds 4.5:1 on the card (R22-L2).
+        for dark in [false, true] {
+            let p = TaskTokenPalette(dark: dark)
+            check("r22l 5c (\(dark ? "dark" : "light")): the Merlin asks label holds 4.5:1 on the card backdrop and the plate",
+                  TaskTokenPalette.contrast(p.text(.ask), p.backdrop) >= 4.5 && TaskTokenPalette.contrast(p.text(.ask), p.plate) >= 4.5)
         }
 
         // 6. The reason lines, in words.
@@ -96,6 +103,17 @@ extension FeatureTests {
         fault.result = "Error: the page did not load"
         check("r22l 6h: a fault drops an \"Error: \" prefix before it adds \"Fault: \"",
               TaskWorkView.reason(fault, phase: .failed) == "Fault: the page did not load")
+
+        // 6i. The result card body (R22-L2).
+        var stopBody = TaskWorkView.fixtureJob(.stopped, now: now)
+        stopBody.result = "Stopped: it took over 10 min. Found 3 of 5 sources so far."
+        check("r22l 6i: a stop's card body cuts off the leading \"Stopped: <reason>. \" and keeps the partial result",
+              TaskWorkView.body(phase: .stopped, line: stopBody.result ?? "") == "Found 3 of 5 sources so far."
+              && TaskWorkView.body(phase: .stopped, line: "Stopped: you stopped it.") == nil)
+        let longError = "Error: the page did not load\nstatus 503 after 3 tries\nhost slow.example"
+        check("r22l 6j: a fault's card body shows the full error when it is longer than the reason line, and none when it is not",
+              TaskWorkView.body(phase: .failed, line: longError) == "the page did not load\nstatus 503 after 3 tries\nhost slow.example"
+              && TaskWorkView.body(phase: .failed, line: "Error: the page did not load") == nil)
 
         // 7. The pill words.
         check("r22l 7: the pill words are Queued, Running, Needs your answer, Done, Fault, Declined, Stopped",

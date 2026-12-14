@@ -614,6 +614,12 @@ enum SelfTest {
             print(failures == 0 ? "UNITTEST PASS" : "UNITTEST FAIL (\(failures))")
             exit(failures == 0 ? 0 : 1)
         }
+        // Round 22 order R22-S: `--unittest --r22s` runs only its rows.
+        if CommandLine.arguments.contains("--r22s") {
+            MainActor.assumeIsolated { FeatureTests.r22sChecks(check) }
+            print(failures == 0 ? "UNITTEST PASS" : "UNITTEST FAIL (\(failures))")
+            exit(failures == 0 ? 0 : 1)
+        }
         // Round 21 order R21-A: `--unittest --r21a` runs only its rows (typed and spoken routes agree).
         if CommandLine.arguments.contains("--r21a") {
             MainActor.assumeIsolated { FeatureTests.r21aChecks(check) }
