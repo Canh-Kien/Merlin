@@ -430,9 +430,9 @@ extension FeatureTests {
             check("arc: a task's arc phase: queued -> queued (static), working -> running, waiting, done, failed, stopped -> idle",
                   job(.queued).arcPhase == .queued && job(.working).arcPhase == .running && job(.waiting).arcPhase == .waiting
                   && job(.done).arcPhase == .done && job(.failed).arcPhase == .failed && job(.stopped).arcPhase == .idle)
-            check("arc: the tunables (1.4 s, 3.2 s, trim 0.28, line 2.5/2, glow 6 at 0.55, strip circle 30, spacing 8, the dock ring at size + 7)",
+            check("arc: the tunables (1.4 s, 3.2 s, trim 0.28, line 2.5/2, glow 6 at 0.55, strip circle 48 (R22-L slot), spacing 8, the dock ring at size + 7)",
                   S.period == 1.4 && S.waitPeriod == 3.2 && S.arcLength == 0.28 && S.lineWidth == 2.5 && S.stripLineWidth == 2
-                  && S.glowRadius == 6 && S.glowOpacity == 0.55 && S.stripCircle == 30 && S.stripSpacing == 8 && 2 * S.gap == 7
+                  && S.glowRadius == 6 && S.glowOpacity == 0.55 && S.stripCircle == 48 && S.stripSpacing == 8 && 2 * S.gap == 7
                   && S.glowRadius < 20)
             let dockSrc = (try? String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent()
                 .appendingPathComponent("EdgeAgents.swift"), encoding: .utf8)) ?? ""

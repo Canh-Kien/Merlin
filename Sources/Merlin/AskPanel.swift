@@ -1061,9 +1061,6 @@ final class AskPanelController {
         let hasTurns = !model.turns.isEmpty
         let blocked = !selection.isBlank || model.video != nil || docIndex != nil || !model.attachments.isEmpty
         let local = effectiveLocalMode || plan?.isLocal == true || model.engine.isLocal
-        let path = AgentRequest.typedPath(text, context: runner.actionContext, sheets: runner.library.sheets.map(\.name),
-                                          hasTurns: hasTurns, blocked: blocked, local: local,
-                                          agentNamed: !hasTurns && AgentBots.shared?.route(text) != nil)
         let spot = panel.frame
         let at = NSRect(x: spot.minX + 12, y: spot.maxY - 4, width: 1, height: 1)
         // Where the result line shows: a toast where the closed blank box was, or a finished turn in this box.
@@ -1076,6 +1073,19 @@ final class AskPanelController {
             self.touch()
             self.onUpdate?()
         }
+        return Self.typedEntry(text, runner: runner, hasTurns: hasTurns, blocked: blocked, local: local, at: at, show: show,
+                               close: { [weak self] in self?.close() })
+    }
+
+    /// Round 22 (R22-H): the decision part of `runTypedCommand` (the one code path; the instance method only gathers the
+    /// box's state). Internal so the entry harness (`--agenttest entry`) starts here with a blank box's values. `note`:
+    /// the note writer (`VoiceNote.live` in the app; a stand-in in the harness).
+    static func typedEntry(_ text: String, runner: CommandRunner, hasTurns: Bool, blocked: Bool, local: Bool, at: NSRect,
+                           show: @escaping (String) -> Void, close: () -> Void,
+                           note: @escaping (String) async -> String? = VoiceNote.live) -> Bool {
+        let path = AgentRequest.typedPath(text, context: runner.actionContext, sheets: runner.library.sheets.map(\.name),
+                                          hasTurns: hasTurns, blocked: blocked, local: local,
+                                          agentNamed: !hasTurns && AgentBots.shared?.route(text) != nil)
         // Round 20 (A4, F3): while Merlin's question waits, words typed in a blank box may be its answer (or end the wait).
         // A fixed command or a note command goes its own way (as a spoken one does).
         let answerable: Bool = { if case .rule = path { return false }; if case .note = path { return false }; return true }()
@@ -1098,7 +1108,7 @@ final class AskPanelController {
             close()
             Toast.show("Writing the note…", near: at)
             Task {
-                let line = await VoiceNote.live(text) ?? "I couldn't write that note."
+                let line = await note(text) ?? "I couldn't write that note."
                 await MainActor.run { Toast.show(line, near: at) }
             }
             return true

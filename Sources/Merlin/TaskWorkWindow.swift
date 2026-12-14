@@ -165,29 +165,15 @@ struct TaskWorkView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
-    /// R20 B4: the task's words (two lines at most) and one state pill: a wash of the state colour, its icon, its word
-    /// and the elapsed time.
+    /// R20 B4: the task's words (two lines at most) and one state pill. R22-L: the pill holds the 14 pt task token and
+    /// the state label (`TaskStatePill`); the elapsed time sits beside it.
     private func header(_ item: TaskTray.Item, arc: AgentArcModel) -> some View {
         let job = item.job
         return VStack(alignment: .leading, spacing: 8) {
             Text(job.task).font(Font.geist(18, .semibold)).foregroundStyle(Ink.onSurface)
                 .lineLimit(2).truncationMode(.tail).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 8) {
-                ZStack {
-                    if item.phase == .done {
-                        TaskDoneSeal(size: 14, checkSize: 7, settled: job.ended) // R20 A2: the strip's green seal
-                    } else if item.phase == .asking {
-                        // R20-C: a solid amber circle with a white "?", as clear as the Done pill's green check.
-                        Circle().fill(AgentArcStyle.amber).frame(width: 14, height: 14)
-                        Image(systemName: "questionmark").font(.system(size: 8, weight: .heavy)).foregroundStyle(Color.white)
-                    } else {
-                        AgentArcView(model: arc, palette: .standard, size: 12)
-                        Image(systemName: Self.symbol(item.phase)).font(.system(size: 8, weight: .bold))
-                            .foregroundStyle(Self.tint(item.phase))
-                    }
-                }
-                .frame(width: 16, height: 16)
-                Text(Self.word(item.phase)).font(Font.geist(12, .medium)).foregroundStyle(Self.wordTint(item.phase))
+                TaskStatePill(phase: item.phase, arc: item.phase == .running ? arc : nil)
                 // The elapsed clock ticks once a second only while the task is active.
                 if item.isActive {
                     TimelineView(.periodic(from: .now, by: 1)) { ctx in
@@ -197,29 +183,29 @@ struct TaskWorkView: View {
                     Text(job.elapsedText()).font(Font.geist(12).monospacedDigit()).foregroundStyle(Ink.onVariant)
                 }
             }
-            .padding(.leading, 4).padding(.trailing, 12).padding(.vertical, 4)
-            .background(Self.wash(item.phase), in: Capsule())
         }
     }
 
-    /// R20 B4: the end of the task in one card: the seal (or the state's icon), the state word, the result, its cards
-    /// and one row of actions. The held opens (B2) are buttons here: the owner's click is case (3) of the front rule.
+    /// R20 B4: the end of the task in one card: the result, its cards and one row of actions. The held opens (B2) are
+    /// buttons here: the owner's click is case (3) of the front rule. R22-L: the header is the 28 pt task token, the
+    /// task's title and one reason line in words; a neutral body with a hairline, no coloured stripe.
     private func resultCard(_ item: TaskTray.Item) -> some View {
         let job = item.job
         let full = job.result ?? job.step
         let line = item.phase == .done && full.hasPrefix("Done: ") ? String(full.dropFirst(6)) : full
         let held = tray.held[id] ?? []
         return VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 8) {
-                if item.phase == .done {
-                    TaskDoneSeal(size: 20, checkSize: 10, settled: job.ended)
-                } else {
-                    Image(systemName: Self.symbol(item.phase)).font(.system(size: 12, weight: .bold))
-                        .foregroundStyle(Self.tint(item.phase)).frame(width: 20, height: 20)
+            HStack(alignment: .center, spacing: 10) {
+                TaskToken(phase: item.phase, size: 28)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(job.name).font(Font.geist(14, .semibold)).foregroundStyle(Ink.onSurface).lineLimit(1)
+                    Text(Self.reason(job, phase: item.phase))
+                        .font(item.phase == .failed ? .system(size: 12, design: .monospaced) : Font.geist(12))
+                        .foregroundStyle(Ink.onVariant).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                 }
-                Text(Self.word(item.phase)).font(Font.geist(14, .semibold)).foregroundStyle(Ink.onSurface)
             }
-            if !line.isEmpty && line != Self.word(item.phase) {
+            // The reason line already carries a fault's error and a stop's reason.
+            if !line.isEmpty && line != Self.word(item.phase) && item.phase != .failed && item.phase != .stopped {
                 Text(line).font(Font.geist(14)).lineSpacing(2).foregroundStyle(Ink.onSurface)
                     .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
             }
@@ -236,7 +222,8 @@ struct TaskWorkView: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Ink.container, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .background(Ink.container, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Ink.edge, lineWidth: 0.5))
     }
 
     private func action(_ title: String, _ run: @escaping () -> Void) -> some View {
@@ -286,14 +273,6 @@ struct TaskWorkView: View {
         NSPasteboard.general.setString(text, forType: .string)
     }
 
-    /// The pill's wash: the state colour, faint.
-    static func wash(_ phase: TaskTray.Phase) -> Color {
-        switch phase {
-        case .asking, .done, .failed: return tint(phase).opacity(0.14)
-        default: return Ink.high.opacity(0.6)
-        }
-    }
-
     static func word(_ phase: TaskTray.Phase) -> String {
         switch phase {
         case .queued: return "Waiting for a free agent"
@@ -306,33 +285,48 @@ struct TaskWorkView: View {
         }
     }
 
-    static func symbol(_ phase: TaskTray.Phase) -> String {
+    /// R22-L: the state pill's label.
+    static func pillLabel(_ phase: TaskTray.Phase) -> String {
         switch phase {
-        case .queued: return "clock"
-        case .running: return "ellipsis"
-        case .asking: return "questionmark"
-        case .done: return "checkmark"
-        case .declined: return "xmark"
-        case .failed: return "exclamationmark"
-        case .stopped: return "stop.fill"
+        case .queued: return "Queued"
+        case .running: return "Running"
+        case .asking: return "Needs your answer"
+        case .done: return "Done"
+        case .failed: return "Fault"
+        case .declined: return "Declined"
+        case .stopped: return "Stopped"
         }
     }
 
-    static func tint(_ phase: TaskTray.Phase) -> Color {
+    /// R22-L: the result card's one reason line, in words (pure): "Done in 2 min 14 s", "Fault: <error text>",
+    /// "Declined by you", "Stopped by you", "Stopped at the 10-minute limit". A stop for another reason (a token or
+    /// money limit, an ended question) shows its own line; a limit stop never says "by you".
+    static func reason(_ job: AgentJobView, phase: TaskTray.Phase) -> String {
+        let full = (job.result ?? job.step).trimmingCharacters(in: .whitespacesAndNewlines)
+        let first = full.isEmpty ? "" : AgentPool.firstLine(full)
         switch phase {
-        case .asking: return AgentArcStyle.amber
-        case .failed: return AgentArcStyle.failRed
-        case .done: return AgentArcStyle.doneGreen
-        case .declined: return AgentArcStyle.endGrey
-        default: return Ink.onVariant
-        }
-    }
-
-    /// R20 A2: the header's state word takes the state colour where it has one (needs you, done, failed).
-    static func wordTint(_ phase: TaskTray.Phase) -> Color {
-        switch phase {
-        case .asking, .done, .failed: return tint(phase)
-        default: return Ink.onVariant
+        case .done:
+            guard let started = job.started, let ended = job.ended else { return "Done" }
+            let s = max(0, Int(ended.timeIntervalSince(started).rounded()))
+            if s < 60 { return "Done in \(s) s" }
+            if s < 3600 { return s % 60 == 0 ? "Done in \(s / 60) min" : "Done in \(s / 60) min \(s % 60) s" }
+            return "Done in \(s / 3600) h \(s % 3600 / 60) min"
+        case .failed:
+            var error = first
+            for prefix in ["Failed: ", "Error: "] where error.hasPrefix(prefix) { error = String(error.dropFirst(prefix.count)) }
+            return error.isEmpty ? "Fault" : "Fault: " + error
+        case .declined:
+            return "Declined by you"
+        case .stopped:
+            let low = full.lowercased()
+            if let r = low.range(of: #"took over (\d+) (min|s)\b"#, options: .regularExpression) {
+                let parts = low[r].split(separator: " ")
+                if parts.count >= 4 { return "Stopped at the \(parts[2])-\(parts[3] == "min" ? "minute" : "second") limit" }
+            }
+            if full.isEmpty || low.contains("you stopped it") || low.hasPrefix("stopped before it started") { return "Stopped by you" }
+            return first
+        case .queued, .running, .asking:
+            return pillLabel(phase)
         }
     }
 }
@@ -683,5 +677,6 @@ extension TaskWorkView {
             }
             print("TASKSHOT \(out.path)")
         }
+        renderTokenShots(to: dir) // R22-L: the token sheet (light, dark) and the four ends of the work window
     }
 }

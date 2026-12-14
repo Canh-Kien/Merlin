@@ -5,8 +5,8 @@ import SwiftUI
 // The task strip (Round 19 S3): a row of small circles at the top right of the dock's screen, one per task in the tray.
 // The cog on the dock (or the ambient orb) opens it; it stays until the cog is clicked again, or it closes when the
 // last circle is clicked away. A click on a circle only opens that task's work window.
-// The ambient orb: while one task or more is active, the strip shows by itself, collapsed to one 30 pt arc orb at the
-// top right; it hides when no task is active, and on a full-screen Space.
+// The ambient orb: while one task or more is active, the strip shows by itself, collapsed to one arc orb at the
+// top right (R22-L: a 36 pt orb in the 48 pt slot); it hides when no task is active, and on a full-screen Space.
 // The panel never takes the keyboard and never activates Merlin (a non-activating panel that cannot be key).
 // Motion: the circle arrival follows motion.dev's "Transitions" spring (type "spring", default bounce 0.25; its own
 // example is visualDuration 0.5, bounce 0.25): a 0.35 s spring with bounce 0.25, from scale 0.9 and opacity 0 (never
@@ -281,6 +281,8 @@ struct TaskStripView: View {
     let onRoutines: () -> Void
     let onOrb: () -> Void
     private let palette = DockPalette.standard
+    @Environment(\.colorScheme) private var scheme
+    private var tokenColors: TaskTokenPalette { TaskTokenPalette(dark: scheme == .dark, accent: palette.accent) }
 
     var body: some View {
         // Arcs move only while the panel shows (and never in the pictures).
@@ -288,9 +290,11 @@ struct TaskStripView: View {
         VStack(alignment: .trailing, spacing: AgentArcStyle.stripSpacing) {
             if strip.expanded {
                 if tray.items.isEmpty {
-                    Text("No tasks.").font(.geist(12)).foregroundStyle(palette.inkColor.opacity(0.75))
-                        .frame(width: TaskStrip.emptyWidth, height: AgentArcStyle.stripCircle)
-                        .background(Capsule().fill(palette.baseDarkColor.opacity(0.9)))
+                    // R22-L: the capsule keeps the token's height on the plate; the row keeps the slot's height.
+                    Text("No tasks.").font(.geist(12)).foregroundStyle(tokenColors.inkColor.opacity(0.75))
+                        .frame(width: TaskStrip.emptyWidth, height: AgentArcStyle.stripToken)
+                        .background(Capsule().fill(tokenColors.plateColor.opacity(0.96)))
+                        .frame(height: AgentArcStyle.stripCircle)
                 } else {
                     ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
                         HStack(spacing: AgentArcStyle.stripSpacing) {
@@ -326,7 +330,8 @@ struct TaskStripView: View {
     }
 }
 
-/// One task's circle: its arc, a mark, the phase rim, and its hover label on the left. A click opens its window.
+/// One task's circle (Round 22, R22-L): its token on the dock plate in a 48 pt slot, and its hover label on the left.
+/// A click opens its window.
 struct TaskCircle: View {
     let item: TaskTray.Item
     let palette: DockPalette
@@ -341,32 +346,28 @@ struct TaskCircle: View {
         AgentArcModel.of(phase: job.arcPhase, endedAt: job.ended, now: now, live: live, reduceMotion: Motion.reduceMotion, small: true)
     }
 
+    /// R22-L: the hover label's x offset from the slot's trailing edge: it ends 4 pt left of the token (pure, so the
+    /// tests follow the size).
+    static func labelOffset(slot: CGFloat = AgentArcStyle.stripCircle, token: CGFloat = AgentArcStyle.stripToken) -> CGFloat {
+        -((slot + token) / 2 + 4)
+    }
+
     var body: some View {
-        let d = AgentArcStyle.stripCircle
+        let slot = AgentArcStyle.stripCircle, d = AgentArcStyle.stripToken
         Button(action: action) {
-            ZStack {
-                if item.phase == .done {
-                    TaskDoneSeal(size: d, checkSize: 13, settled: item.job.ended)
-                } else {
-                    Circle().fill(palette.baseDarkColor.opacity(0.9))
-                    Circle().strokeBorder(rim, lineWidth: 1.5)
-                    mark
-                }
-            }
-            .frame(width: d, height: d)
-            .overlay(alignment: .topTrailing) {
-                if item.needsAnswer { TaskNeedsDot().offset(x: 1, y: -1) }
-            }
-            .scaleEffect(hovering && !Motion.reduceMotion ? 1.06 : 1)
-            .contentShape(Circle())
+            TaskToken(phase: item.phase, size: d, initials: Self.initials(item.job.name),
+                      arc: item.phase == .running ? Self.arc(item.job, live: live) : nil, accent: palette.accent)
+                .frame(width: slot, height: slot)
+                .background(TaskTokenPlate(size: slot))
+                .scaleEffect(hovering && !Motion.reduceMotion ? 1.06 : 1)
+                .contentShape(Circle())
         }
         .buttonStyle(EdgePressStyle(scale: 0.94))
         .focusable(false)
-        .background(AgentArcView(model: Self.arc(item.job, live: live), palette: palette, size: d))
         .overlay(alignment: .trailing) {
             if hovering && !Motion.still {
                 EdgeAgentLabel(job: item.job, bot: nil, palette: palette)
-                    .offset(x: -(d + 4))
+                    .offset(x: Self.labelOffset())
                     .allowsHitTesting(false)
                     .transition(.opacity)
             }
@@ -377,99 +378,20 @@ struct TaskCircle: View {
         .help(TaskWorkView.word(item.phase) + ": " + item.job.task) // R20 A2: the state word, then the task words
     }
 
-    private var rim: Color {
-        switch item.phase {
-        case .queued, .running: return palette.accentColor.opacity(item.phase == .queued ? 0.4 : 0.8)
-        case .asking: return AgentArcStyle.amber
-        case .done: return AgentArcStyle.doneGreen
-        case .failed: return AgentArcStyle.failRed
-        case .declined: return AgentArcStyle.endGrey
-        case .stopped: return palette.inkColor.opacity(0.4)
-        }
-    }
-
-    @ViewBuilder private var mark: some View {
-        switch item.phase {
-        case .queued, .running:
-            Text(Self.initials(item.job.name)).font(.geist(11, .semibold)).foregroundStyle(palette.inkColor)
-        default:
-            Image(systemName: TaskWorkView.symbol(item.phase)).font(.system(size: 11, weight: .bold)).foregroundStyle(rim)
-        }
-    }
-
     /// One or two letters of the task's name ("Price ceilings sources" -> "PC").
     static func initials(_ name: String) -> String {
         String(name.split(separator: " ").prefix(2).compactMap(\.first)).uppercased()
     }
 }
 
-/// Round 20 (A2): the done seal: a solid green disc that scales 0.9 to 1 with a soft spring, and a white check that
-/// draws itself (a path trim 0 to 1, 0.35 s ease-out). Reduce Motion and the pictures: the end state at once.
-struct TaskDoneSeal: View {
-    let size: CGFloat
-    let checkSize: CGFloat
-    /// The end time: a new end draws again.
-    var settled: Date?
-    @State private var drawn: CGFloat = 0
-    @State private var grown = false
-
-    static var animates: Bool { !Motion.reduceMotion && !Motion.still }
-
-    var body: some View {
-        ZStack {
-            Circle().fill(AgentArcStyle.doneGreen)
-            TaskCheckShape()
-                .trim(from: 0, to: Self.animates ? drawn : 1)
-                .stroke(Color.white, style: StrokeStyle(lineWidth: max(1.6, checkSize * 0.17), lineCap: .round, lineJoin: .round))
-                .frame(width: checkSize, height: checkSize * 0.8)
-        }
-        .frame(width: size, height: size)
-        .scaleEffect(Self.animates && !grown ? 0.9 : 1)
-        .onAppear(perform: play)
-        .onChange(of: settled) { _, _ in play() }
-    }
-
-    private func play() {
-        guard Self.animates else { drawn = 1; grown = true; return }
-        drawn = 0
-        grown = false
-        withAnimation(.spring(duration: 0.4, bounce: 0.2)) { grown = true }
-        withAnimation(.easeOut(duration: 0.35)) { drawn = 1 }
-    }
-}
-
-/// A check mark as a path (a symbol cannot be trimmed): short stroke down, long stroke up.
-struct TaskCheckShape: Shape {
-    func path(in r: CGRect) -> Path {
-        var p = Path()
-        p.move(to: CGPoint(x: r.minX, y: r.minY + r.height * 0.55))
-        p.addLine(to: CGPoint(x: r.minX + r.width * 0.36, y: r.maxY))
-        p.addLine(to: CGPoint(x: r.maxX, y: r.minY))
-        return p
-    }
-}
-
-/// Round 20 (A2): the 7 pt amber dot of a circle that needs the owner: a slow 2 s pulse; Reduce Motion: still.
-struct TaskNeedsDot: View {
-    @State private var low = false
-    var body: some View {
-        Circle().fill(AgentArcStyle.amber)
-            .frame(width: 7, height: 7)
-            .opacity(low ? 0.35 : 1)
-            .onAppear {
-                guard TaskDoneSeal.animates else { return }
-                withAnimation(.easeInOut(duration: 1).repeatForever(autoreverses: true)) { low = true }
-            }
-            .allowsHitTesting(false)
-    }
-}
-
-/// The ambient orb: one 30 pt arc orb while tasks are active (the count inside). A click opens the strip.
+/// The ambient orb (R22-L: 36 pt, the token's pen): one arc orb while tasks are active (the count inside), on the dock
+/// plate in the first slot. A click opens the strip.
 struct TaskOrb: View {
     let items: [TaskTray.Item]
     let palette: DockPalette
     let live: Bool
     let action: () -> Void
+    @Environment(\.colorScheme) private var scheme
 
     /// The orb's arc: waiting beats running; nothing active gives no arc.
     static func arc(_ items: [TaskTray.Item], live: Bool) -> AgentArcModel {
@@ -481,20 +403,24 @@ struct TaskOrb: View {
     }
 
     var body: some View {
-        let d = AgentArcStyle.stripCircle
+        let slot = AgentArcStyle.stripCircle, d = AgentArcStyle.orbSize, g = TaskTokenGeometry.self
         let active = items.filter(\.isActive).count
+        let colors = TaskTokenPalette(dark: scheme == .dark, accent: palette.accent)
+        let model = Self.arc(items, live: live)
         Button(action: action) {
             ZStack {
-                Circle().fill(palette.baseDarkColor.opacity(0.9))
-                Circle().strokeBorder(palette.accentColor.opacity(0.6), lineWidth: 1.5)
-                Text("\(active)").font(.geist(11, .semibold)).monospacedDigit().foregroundStyle(palette.inkColor)
+                TaskTokenPlate(size: d + 8)
+                TokenArc(from: 0, to: 1).stroke(colors.inkColor.opacity(0.18), lineWidth: g.track(d)).frame(width: d, height: d)
+                AgentArcView(model: model.token(pen: g.pen(d)), palette: palette, size: d, ringDiameter: 2 * g.ring * d,
+                             tint: colors.color(model.tint == .amber ? .ask : .run))
+                Circle().fill(colors.inkColor.opacity(0.08)).frame(width: 2 * g.core * d, height: 2 * g.core * d)
+                Text("\(active)").font(.system(size: 12, weight: .semibold)).monospacedDigit().foregroundStyle(colors.inkColor)
             }
-            .frame(width: d, height: d)
+            .frame(width: slot, height: slot)
             .contentShape(Circle())
         }
         .buttonStyle(EdgePressStyle(scale: 0.94))
         .focusable(false)
-        .background(AgentArcView(model: Self.arc(items, live: live), palette: palette, size: d))
         .accessibilityLabel("Tasks: \(active) working. Show them")
     }
 }
@@ -506,14 +432,16 @@ private struct TaskRoutinesPill: View {
     let action: () -> Void
     /// R7: the laid-out width, for the strip's solid parts.
     var onWidth: (CGFloat) -> Void = { _ in }
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         let n = schedules.schedules.count
+        let colors = TaskTokenPalette(dark: scheme == .dark) // R22-L: the tokens' plate, light or dark
         if n > 0 {
             Button(action: action) {
-                Text("Routines (\(n))").font(.geist(11, .medium)).foregroundStyle(palette.inkColor)
+                Text("Routines (\(n))").font(.geist(11, .medium)).foregroundStyle(colors.inkColor)
                     .padding(.horizontal, 10).frame(height: TaskStrip.pillHeight)
-                    .background(Capsule().fill(palette.baseDarkColor.opacity(0.9)))
+                    .background(Capsule().fill(colors.plateColor.opacity(0.96)))
                     .overlay(Capsule().strokeBorder(palette.hairlineColor, lineWidth: 1))
                     .contentShape(Capsule())
             }

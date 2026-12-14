@@ -37,7 +37,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// A spoken command came while pointing: the picture that comes next is not asked about (no chat opens).
     private var dropComingPicture = false
     /// "Open microeconomics note", "show my chats": commands that act and open no chat (spoken here, typed in a blank chat).
-    private lazy var commands = CommandRunner.live(dock: dock)
+    private lazy var commands = harness?.commands ?? CommandRunner.live(dock: dock)
     /// S2b: one `AgentLoop` per spoken or typed run, up to `maxSpokenRuns` at once (apart from the pool's 3). Each
     /// run's finish reads its own captured loop, never a shared one.
     private var spokenLoops: [ObjectIdentifier: AgentLoop] = [:]
@@ -46,7 +46,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Quick answers (a spoken fact question): their own loop, so a running command never blocks one.
     private let answerer = AgentLoop()
     /// Round 18, W3: the spoken loops' own day meter (never the agents' `AgentSpend`).
-    private let spokenSpend = SpokenSpend()
+    private lazy var spokenSpend = harness?.spokenSpend ?? SpokenSpend()
+    /// Round 22 (R22-H): nil in the app. The entry harness (`--agenttest entry`) gives fixture commands, a spend meter in
+    /// its own defaults suite and stand-in tools; the run code is the same.
+    private let harness: TaskRunHarness?
+
+    init(harness: TaskRunHarness? = nil) {
+        self.harness = harness
+        super.init()
+    }
     /// Merlin agents: up to 3 at once, a queue of 5, $1.00 a task and $3.00 a day. Each dialog names its agent.
     private(set) lazy var agents = AgentPool(
         makeTools: { [weak self] name in
@@ -108,51 +116,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         TaskStrip.shared.start() // the ambient orb shows by itself while a task is active
         if MerlinUITest.isOn() { DispatchQueue.main.async { TaskStrip.shared.toggle(on: nil) } } // a UI-test copy opens it once at launch
         LibraryAssistant.actionHook = commands.actions
-        // Round 20 (A4, F3): typed words while Merlin's question waits: the answer (the follow-up run in the same circle)
-        // or the end of the wait. Called before the typed path, so the answer itself never clears the question.
-        AgentLoop.typedAnswerHook = { [weak self] text, spot, box in
-            guard let self else { return false }
-            let waiting = TaskTray.live().map { tray in tray.answerIDs.compactMap { self.waitingAnswers[$0] } } ?? []
-            guard let answer = AgentRequest.typedAnswer(text, pending: self.pendingTask, waiting: waiting, context: self.commands.actionContext,
-                                                        namesAgent: AgentBots.shared?.route(text) != nil) else { return false }
-            let report: (String) -> Void = { line in
-                if let box { return box(line) }
-                Toast.show(line, near: NSRect(x: spot.x, y: spot.y, width: 1, height: 1))
-            }
-            self.pendingTask = nil
-            switch answer {
-            case .endWait(let p):
-                self.endWaiting(p)
-                report(AgentRequest.endWaitLine)
-            case .join(let p, let task, let words):
-                self.answerRun(p, task: task, words: words, typed: true, report: report)
-            }
-            return true
-        }
-        // Round 20 (A4, F5): the work window's reply field and choice buttons answer a circle's question.
-        TaskTray.live()?.onReply = { [weak self] id, words, picked in self?.replyFromWindow(id, words, picked: picked) }
-        TaskTray.live()?.onDismiss = { [weak self] id in self?.dismissFromWindow(id) } // R20 B: the card's Dismiss = "cancel"
-        // A request typed in a blank chat goes to the same agent loop; its lines show where the chat was.
-        AgentLoop.typedHook = { [weak self] text, spot, box in
-            guard let self else { return }
-            self.pendingTask = AgentRequest.pending(self.pendingTask, after: .typedCommand) // Repair A1 (E, G)
-            // S2b: the spoken run's profile too (it acts or answers; sure talk gets no Merlin tool). The box or a Toast shows every line.
-            self.runAgent(text, followUp: false, profile: AgentRequest.spokenProfile(text, context: self.commands.actionContext),
-                          spokenToast: false) { line in
-                if let box { return box(line) } // Round 19 (S2): typed in a box with turns: the line shows in that box
-                Toast.show(line, near: NSRect(x: spot.x, y: spot.y, width: 1, height: 1))
-            }
-        }
-        // S2b chat hand-off: an order sent in a chat runs here with the user's own words; the chat so far is only data.
-        // Every line goes back to that chat's turn as an event; a question goes back to the chat, never to a new one.
-        AgentLoop.chatHook = { [weak self] request, words, chat, spot, report in
-            guard let self else { return }
-            self.pendingTask = AgentRequest.pending(self.pendingTask, after: .typedCommand)
-            self.runAgent(request, followUp: false, profile: .wide, ownWords: words, spokenToast: false, chatSoFar: chat,
-                          onQuestion: { report(.question) }, onEvent: report) { line in
-                Toast.show(line, near: spot) // not used: onEvent gets every line
-            }
-        }
+        installTaskHooks()
         // Timers and reminders: banners show while Merlin is in front too; one that ends while Merlin runs also says so here.
         NotificationPresenter.install()
         TimerStore.shared.onFinish = { [weak self] t in
@@ -365,6 +329,56 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// Round 22 (R22-H): the task hooks (typed answer, typed run, chat hand-off) and the work window's reply and Dismiss.
+    /// Called once at launch; the entry harness calls it on its own fixture delegate (the same closures).
+    func installTaskHooks() {
+        // Round 20 (A4, F3): typed words while Merlin's question waits: the answer (the follow-up run in the same circle)
+        // or the end of the wait. Called before the typed path, so the answer itself never clears the question.
+        AgentLoop.typedAnswerHook = { [weak self] text, spot, box in
+            guard let self else { return false }
+            let waiting = TaskTray.live().map { tray in tray.answerIDs.compactMap { self.waitingAnswers[$0] } } ?? []
+            guard let answer = AgentRequest.typedAnswer(text, pending: self.pendingTask, waiting: waiting, context: self.commands.actionContext,
+                                                        namesAgent: AgentBots.shared?.route(text) != nil) else { return false }
+            let report: (String) -> Void = { line in
+                if let box { return box(line) }
+                Toast.show(line, near: NSRect(x: spot.x, y: spot.y, width: 1, height: 1))
+            }
+            self.pendingTask = nil
+            switch answer {
+            case .endWait(let p):
+                self.endWaiting(p)
+                report(AgentRequest.endWaitLine)
+            case .join(let p, let task, let words):
+                self.answerRun(p, task: task, words: words, typed: true, report: report)
+            }
+            return true
+        }
+        // Round 20 (A4, F5): the work window's reply field and choice buttons answer a circle's question.
+        TaskTray.live()?.onReply = { [weak self] id, words, picked in self?.replyFromWindow(id, words, picked: picked) }
+        TaskTray.live()?.onDismiss = { [weak self] id in self?.dismissFromWindow(id) } // R20 B: the card's Dismiss = "cancel"
+        // A request typed in a blank chat goes to the same agent loop; its lines show where the chat was.
+        AgentLoop.typedHook = { [weak self] text, spot, box in
+            guard let self else { return }
+            self.pendingTask = AgentRequest.pending(self.pendingTask, after: .typedCommand) // Repair A1 (E, G)
+            // S2b: the spoken run's profile too (it acts or answers; sure talk gets no Merlin tool). The box or a Toast shows every line.
+            self.runAgent(text, followUp: false, profile: AgentRequest.spokenProfile(text, context: self.commands.actionContext),
+                          spokenToast: false) { line in
+                if let box { return box(line) } // Round 19 (S2): typed in a box with turns: the line shows in that box
+                Toast.show(line, near: NSRect(x: spot.x, y: spot.y, width: 1, height: 1))
+            }
+        }
+        // S2b chat hand-off: an order sent in a chat runs here with the user's own words; the chat so far is only data.
+        // Every line goes back to that chat's turn as an event; a question goes back to the chat, never to a new one.
+        AgentLoop.chatHook = { [weak self] request, words, chat, spot, report in
+            guard let self else { return }
+            self.pendingTask = AgentRequest.pending(self.pendingTask, after: .typedCommand)
+            self.runAgent(request, followUp: false, profile: .wide, ownWords: words, spokenToast: false, chatSoFar: chat,
+                          onQuestion: { report(.question) }, onEvent: report) { line in
+                Toast.show(line, near: spot) // not used: onEvent gets every line
+            }
+        }
+    }
+
     /// Spoken talk: a short fact question with no chat open gets a quick answer; otherwise the words go with a
     /// point-to-ask picture, or to a chat (an open chat takes them as a follow-up).
     private func spokenTalk(_ text: String, quickOK: Bool = true) {
@@ -492,7 +506,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         let trayID = onEvent == nil
             ? resumed ?? TaskTray.live()?.beginRun(task: text, stop: { [weak loop] in loop?.stop(force: false, reason: "you stopped it") }) : nil
-        let tools = AgentTools(runner: runner, confirmScript: AgentTools.liveConfirmScript)
+        let tools = harness?.makeTools(runner) ?? AgentTools(runner: runner, confirmScript: AgentTools.liveConfirmScript)
         let typed = !spokenToast && onEvent == nil // R20 A4 (F3): a typed run's question waits for typed words
         tools.onStep = { line in step(line + "…") }
         if let trayID {
@@ -514,6 +528,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Round 17, slice C: `start_agent_to` may name a fitting existing agent. R1: the hand-off gets the user's own words.
         AgentBots.wireQuickHandoff(tools, text: text, ownWords: ownWords, bots: { AgentBots.shared },
                                    pool: { [weak self] in self?.agents }, onOther: step)
+        harness?.rewire(tools) // R22-H: the harness's stand-ins again (no real note, no pool job); nil in the app
         step(AgentLoop.onItLine) // Round 17: the line names who took the task (the default agent, Merlin)
         spokenLoops[key] = loop
         // Round 20 (B3): a task run's focus log: the front app at the start, after each tool and at the end.
@@ -649,6 +664,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// hand the words to Merlin's tools); a joined follow-up or any other text passes false.
     private func askSpoken(_ text: String, mouse: NSPoint = NSEvent.mouseLocation,
                            app: NSRunningApplication? = NSWorkspace.shared.frontmostApplication, userAuthored: Bool = false) {
+        if let chat = harness?.chat { return chat(text) } // R22-H: the harness records "to chat"; no chat opens
         guard let app else { return }
         SelectionReader.read(app: app, mouse: mouse, allowCopy: false) { [weak self] found in
             let selection = found ?? Selection(text: "", appName: app.localizedName ?? "your screen",
@@ -851,6 +867,7 @@ if let i = arguments.firstIndex(of: "--focuswatch"), let dir = argument(after: i
 if arguments.contains("--agenttest") {
     if arguments.contains("asks") { FeatureTests.askLiveTest() } // Round 20 A6: the two ask lists
     if arguments.contains("typed") { FeatureTests.typedLiveTest() } // Round 21 R21-A: the typed blank-box list
+    if arguments.contains("entry") { FeatureTests.entryLiveTest() } // Round 22 R22-H: typedEntry -> typedHook -> runAgent -> the tray
     FeatureTests.agentLiveTest()
 }
 if arguments.contains("--workertest") { FeatureTests.workerLiveTest() }

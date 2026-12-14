@@ -126,10 +126,11 @@ extension FeatureTests {
                   && FrontRule.names(host: "www.youtube.com") == ["youtube.com", "youtube"])
         }
 
-        // Item 8: the Needs you pill's mark is a solid amber circle with a white "?".
-        check("r20c 8: the Needs you pill shows a solid amber circle with a white question mark",
-              source("TaskWorkWindow.swift").contains("Circle().fill(AgentArcStyle.amber).frame(width: 14, height: 14)")
-              && source("TaskWorkWindow.swift").contains("Image(systemName: \"questionmark\").font(.system(size: 8, weight: .heavy)).foregroundStyle(Color.white)"))
+        // Item 8: the Needs you pill's mark is a clear amber question mark. R22-L: the 14 pt task token (asking B: an amber
+        // gap ring and a pen-drawn "?") replaces the amber circle with a stock "?" symbol.
+        check("r20c 8: the Needs you pill shows a clear amber question mark (R22-L: the asking task token)",
+              source("TaskWorkWindow.swift").contains("TaskStatePill(phase: item.phase, arc: item.phase == .running ? arc : nil)")
+              && TaskTokenDrawing.of(.asking).glyph == .question && TaskTokenDrawing.of(.asking).role == .ask)
 
         // Item 5: three tasks at once, 50 times, through the pool with a fake runner and a test task store (temp folder,
         // never the real store). Each run reads its words off main (TaskFacts), the pool records on main, and some runs

@@ -52,6 +52,7 @@ enum FeatureTests {
         MainActor.assumeIsolated { r20cChecks(check) }
         MainActor.assumeIsolated { r20dChecks(check) }
         MainActor.assumeIsolated { r21aChecks(check) }
+        MainActor.assumeIsolated { r22lChecks(check) }
         MainActor.assumeIsolated { edgeLensChecks(check) }
         MainActor.assumeIsolated { spotifyDockChecks(check) }
         MainActor.assumeIsolated { spotifySongsChecks(check) }

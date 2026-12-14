@@ -318,9 +318,12 @@ final class TaskTray: ObservableObject {
     // MARK: The app's tray
 
     private static var shared: TaskTray?
+    /// Round 22 (R22-H): a fixture tray for the entry harness (`--agenttest entry`); never set in the app.
+    static var fixture: TaskTray?
 
     /// The app's tray (made once, on main). Nil in the tests and pictures, the same as `DockAgents.live()`.
     static func live() -> TaskTray? {
+        if let fixture { return fixture } // R22-H: the entry harness's own tray (nil in the app)
         guard !DockAgents.harness, NSApp?.delegate is AppDelegate else { return nil }
         if let shared {
             if shared.source == nil, let pool = DockAgents.live() { shared.attach(pool) }

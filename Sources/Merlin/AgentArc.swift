@@ -49,9 +49,13 @@ enum AgentArcStyle {
     static let doneGreen = Color(red: 0.19, green: 0.62, blue: 0.40)
     /// Round 20 (A2): the declined and stopped grey.
     static let endGrey = Color(white: 0.62)
-    /// The top-right strip: circle size and the space between circles.
-    static let stripCircle: CGFloat = 30
+    /// The top-right strip: one circle's slot (its hit rect and its dock plate) and the space between slots.
+    /// Round 22 (R22-L): the slot is 48 pt (a 44 pt click target and more); the token inside it is `stripToken`.
+    static let stripCircle: CGFloat = 48
     static let stripSpacing: CGFloat = 8
+    /// Round 22 (R22-L): the task token's size in a slot, and the ambient orb's (it grows in step, 30 to 36 pt).
+    static let stripToken: CGFloat = 40
+    static let orbSize: CGFloat = 36
 }
 
 /// What one arc shows.
@@ -79,6 +83,8 @@ struct AgentArcModel: Equatable {
     var expires: Date? = nil
     /// Reduce Motion: one-shot rings only cross-fade.
     var reduceMotion = false
+    /// Round 22 (R22-L): the task token's arc: one plain colour, no gradient and no glow.
+    var plain = false
 
     /// The model for a phase. `live`: the view shows and may move (the dock is revealed, the pictures are off).
     /// `small`: a strip circle (thinner line, smaller glow, the same speed).
@@ -113,6 +119,17 @@ struct AgentArcModel: Equatable {
             m.tint = failed ? .red : .accent
             m.expires = endedAt.addingTimeInterval(length)
         }
+        return m
+    }
+
+    /// Round 22 (R22-L): the same model drawn as a task token's orbit: a 0.25 turn arc in the token's pen, plain (no
+    /// gradient, no glow). The phase, the clock, the speed and Reduce Motion stay as `of` gives them.
+    func token(pen: CGFloat) -> AgentArcModel {
+        var m = self
+        m.lineWidth = pen
+        m.glow = 0
+        m.trim = 0.25
+        m.plain = true
         return m
     }
 
@@ -160,9 +177,13 @@ struct AgentArcView: View {
     let model: AgentArcModel
     let palette: DockPalette
     let size: CGFloat
+    /// Round 22 (R22-L): the ring's own diameter (a task token draws its orbit on its ring line, not outside a button).
+    var ringDiameter: CGFloat? = nil
+    /// Round 22 (R22-L): the token's colour for its role (the accent with its lightness set for the plate).
+    var tint: Color? = nil
 
     var body: some View {
-        let d = size + 2 * AgentArcStyle.gap
+        let d = ringDiameter ?? size + 2 * AgentArcStyle.gap
         content(d)
             .frame(width: d, height: d)
             .allowsHitTesting(false)
@@ -170,6 +191,7 @@ struct AgentArcView: View {
     }
 
     private var color: Color {
+        if let tint { return tint }
         switch model.tint {
         case .accent: return palette.accentColor
         case .amber: return AgentArcStyle.amber
@@ -213,13 +235,20 @@ struct AgentArcView: View {
                 Circle().stroke(color.opacity(AgentArcStyle.stillOpacity), lineWidth: model.lineWidth)
                     .opacity(AgentArcStyle.breathLow + (1 - AgentArcStyle.breathLow) * b)
             }
-            Circle().trim(from: 0, to: model.trim)
-                .stroke(AngularGradient(colors: [color.opacity(0.25), color], center: .center,
-                                        startAngle: .degrees(0), endAngle: .degrees(360 * model.trim)),
-                        style: StrokeStyle(lineWidth: model.lineWidth, lineCap: .round))
-                .shadow(color: color.opacity(AgentArcStyle.glowOpacity), radius: model.glow)
-                .compositingGroup()
-                .rotationEffect(.degrees(turn * 360 - 90))
+            if model.plain {
+                // R22-L: the token's orbit: one colour, round caps, no gradient and no shadow.
+                Circle().trim(from: 0, to: model.trim)
+                    .stroke(color, style: StrokeStyle(lineWidth: model.lineWidth, lineCap: .round))
+                    .rotationEffect(.degrees(turn * 360 - 90))
+            } else {
+                Circle().trim(from: 0, to: model.trim)
+                    .stroke(AngularGradient(colors: [color.opacity(0.25), color], center: .center,
+                                            startAngle: .degrees(0), endAngle: .degrees(360 * model.trim)),
+                            style: StrokeStyle(lineWidth: model.lineWidth, lineCap: .round))
+                    .shadow(color: color.opacity(AgentArcStyle.glowOpacity), radius: model.glow)
+                    .compositingGroup()
+                    .rotationEffect(.degrees(turn * 360 - 90))
+            }
         }
     }
 }
