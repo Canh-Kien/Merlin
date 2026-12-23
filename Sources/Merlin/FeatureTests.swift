@@ -30,6 +30,7 @@ enum FeatureTests {
         chatStarChecks(check)
         MainActor.assumeIsolated { chatSizeChecks(check) }
         MainActor.assumeIsolated { toolChecks(check) }
+        MainActor.assumeIsolated { filmChecks(check) }
         themeChecks(check)
         sectorChecks(check)
         librarySettings(check)

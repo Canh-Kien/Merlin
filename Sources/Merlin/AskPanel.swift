@@ -359,6 +359,7 @@ final class AskPanelController {
     /// Flies a snapshot of the chat into its dock row. `landed` runs when it arrives.
     func minimize(into disc: NSRect, landed: @escaping () -> Void) {
         guard !closed, !isMinimized else { return }
+        MainActor.assumeIsolated { FilmPlayer.pause(in: self.panel) }
         isMinimized = true
         awaitingFirstLayout = false
         model.instantText = true
@@ -462,6 +463,7 @@ final class AskPanelController {
 
     func close() {
         guard !closed else { return }
+        MainActor.assumeIsolated { FilmPlayer.pause(in: self.panel) }
         closed = true
         if !movedToBinOnClose { nameOnClose() }
         stopDecay()
@@ -541,8 +543,8 @@ final class AskPanelController {
         let sector = Library.shared.chat(recordID)?.sector ?? model.sector ?? Sector.other
         var note = Note(title: String(title.prefix(80)), sector: sector, app: selection.appName, quote: libraryQuote,
                         question: turn.question, body: Answer.plainText(turn.answer, keepPictures: true), chatID: recordID)
-        // Practice questions stay covered in the notebook too.
-        if Answer.hasCovered(turn.answer) { note.markup = Answer.plainText(turn.answer, keepPictures: true, keepCovers: true) }
+        // Practice questions stay covered in the notebook too, and a video still plays.
+        if Answer.isLive(turn.answer) { note.markup = Answer.plainText(turn.answer, keepPictures: true, keepCovers: true) }
         Library.shared.add(note)
         if Settings.shared.mirrorNotes { Notebook.export(note) }
         saveToLibrary() // a kept answer's chat is kept too
@@ -974,7 +976,7 @@ final class AskPanelController {
 
     private func decayTick() {
         guard !inFlight, !awaitingFirstLayout, !closed else { return }
-        if choosingFile { return touch() }
+        if choosingFile || MainActor.assumeIsolated({ FilmPlayer.isWatched(in: panel) }) { return touch() }
         if placedTopLeft != nil { return } // you put it there; it stays until you click away
         let hovering = NSMouseInRect(NSEvent.mouseLocation, panel.frame, false)
         let composing = !model.attachments.isEmpty || readingFiles || (model.turns.isEmpty && !model.draft.isEmpty)
@@ -1003,7 +1005,8 @@ final class AskPanelController {
         // (Global monitors never see Merlin's own windows, like the dock.)
         if !Settings.shared.chatsStayOpen,
            let m = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown], handler: { [weak self] _ in
-            self?.dismissGesture()
+            guard let self, !MainActor.assumeIsolated({ FilmWindow.isOpen(from: self.panel) }) else { return } // its video fills the screen
+            self.dismissGesture()
         }) { monitors.append(m) }
 
         if let m = NSEvent.addLocalMonitorForEvents(matching: .keyDown, handler: { [weak self] event in

@@ -15,7 +15,7 @@ A macOS menu-bar helper for side questions about text on your screen. It asks Cl
 - **Pictures.** Ask for a drawing, a diagram or a chart. Claude writes it as SVG, and Askling shows the picture, with Copy, Save and Code. Claude cannot make photos.
 - **Photos, files and your Library.** The plus button adds a photo, a PDF, a Word file, a text file, or something from your Library to your question. Your Mac reads the file; its words or pictures go to Claude.
 - **Maths and tables.** Equations are typeset. Comparisons and definitions show as tables.
-- **Study tools.** Pick one with the grid button in the question box, or on the right of the full screen. *Research* searches online and links every fact. *Practice* writes exam questions, with diagrams, at Easy, Medium or Hard, and keeps each worked answer covered until you open it. *Simplify* says it again at Basic, Standard or Technical. *Mark my work* finds the line where you lose marks. Practice uses Opus, the others use Sonnet.
+- **Study tools.** Pick one with the grid button in the question box, or on the right of the full screen. *Research* searches online and links every fact. *Practice* writes exam questions, with diagrams, at Easy, Medium or Hard, and keeps each worked answer covered until you open it. *Simplify* says it again at Basic, Standard or Technical. *Mark my work* finds the line where you lose marks. *Explainer video* makes a short animated lesson that plays in the chat or on the full screen, with your Mac's voice and captions. Practice and videos use Opus, the others use Sonnet.
 - **Learn mode.** Turn it on in the plus menu. Answers follow the size of the question and highlight the key terms.
 - **Your rules.** Settings > Rules holds your Context and Rules. They go into every chat.
 

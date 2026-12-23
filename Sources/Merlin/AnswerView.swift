@@ -13,6 +13,8 @@ struct AnswerView: View {
                     MarkdownText(text: t.trimmingCharacters(in: .newlines), streaming: streaming)
                 case .covered(let t, let done):
                     CoveredAnswer(text: t, done: done)
+                case .film(let script, let done):
+                    FilmCard(script: script, done: done)
                 }
             }
         }

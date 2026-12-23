@@ -8,6 +8,8 @@ enum Answer {
         case text(String)
         /// The answer to a practice question: covered until you ask for it. `done` false: still being written.
         case covered(String, done: Bool)
+        /// The script of an explainer video (see `Film`).
+        case film(String, done: Bool)
     }
 
     /// What Claude says a chat is about, and which sector it belongs in.
@@ -63,24 +65,27 @@ enum Answer {
             if let open = opens.max(by: { $0.lowerBound < $1.lowerBound }) {
                 text = String(text[..<open.lowerBound])
             }
-            let halves = ["</answer>", "<answer>"].flatMap { tag in (2..<tag.count).reversed().map { String(tag.prefix($0)) } }
+            let halves = ["</answer>", "<answer>", "</film>", "<film>"].flatMap { tag in (2..<tag.count).reversed().map { String(tag.prefix($0)) } }
             for prefix in halves + ["<meta", "<met", "<me", "<m", "<hear", "<hea", "<he", "<h", "<"] where text.hasSuffix(prefix) {
                 text.removeLast(prefix.count)
                 break
             }
         }
         var pieces: [Piece] = []
-        // Practice questions carry their answers in <answer>…</answer>, on lines of their own. Inside a code block it is only code.
+        // Practice questions carry their answers in <answer>…</answer>, a video its script in <film>…</film>, on lines of
+        // their own. Inside a code block it is only code.
         let ns = text as NSString
         var from = 0, look = 0
         while let open = openTag.firstMatch(in: text, range: NSRange(location: look, length: ns.length - look)) {
             look = NSMaxRange(open.range)
             guard fence.numberOfMatches(in: text, range: NSRange(location: from, length: open.range.location - from)).isMultiple(of: 2) else { continue }
             appendText(ns.substring(with: NSRange(location: from, length: open.range.location - from)), to: &pieces)
-            let close = closeTag.firstMatch(in: text, range: NSRange(location: look, length: ns.length - look))
+            let isFilm = ns.substring(with: open.range(at: 1)).lowercased() == "film"
+            let close = (isFilm ? closeFilm : closeTag).firstMatch(in: text, range: NSRange(location: look, length: ns.length - look))
             let end = close?.range.location ?? ns.length
-            pieces.append(.covered(ns.substring(with: NSRange(location: look, length: end - look)).trimmingCharacters(in: .whitespacesAndNewlines),
-                                   done: !hidePartial || close != nil))
+            let inside = ns.substring(with: NSRange(location: look, length: end - look)).trimmingCharacters(in: .whitespacesAndNewlines)
+            let whole = !hidePartial || close != nil
+            pieces.append(isFilm ? .film(inside, done: whole) : .covered(inside, done: whole))
             from = close.map { NSMaxRange($0.range) } ?? ns.length
             look = from
         }
@@ -88,12 +93,18 @@ enum Answer {
         return pieces
     }
 
-    private static let openTag = try! NSRegularExpression(pattern: #"^[ \t]*<answer>"#, options: [.anchorsMatchLines, .caseInsensitive])
+    private static let openTag = try! NSRegularExpression(pattern: #"^[ \t]*<(answer|film)>"#, options: [.anchorsMatchLines, .caseInsensitive])
     private static let closeTag = try! NSRegularExpression(pattern: #"</answer\s*>"#, options: .caseInsensitive)
+    private static let closeFilm = try! NSRegularExpression(pattern: #"</film\s*>"#, options: .caseInsensitive)
     private static let fence = try! NSRegularExpression(pattern: #"^[ \t]*```"#, options: .anchorsMatchLines)
 
     static func hasCovered(_ answer: String) -> Bool {
         pieces(answer).contains { if case .covered = $0 { return true } else { return false } }
+    }
+
+    /// Something in it is more than words and pictures: a covered answer or a video.
+    static func isLive(_ answer: String) -> Bool {
+        pieces(answer).contains { if case .text = $0 { return false } else { return true } }
     }
 
     /// Stands over a worked answer in plain text.
@@ -116,6 +127,10 @@ enum Answer {
             case .covered(let t, _):
                 let inside = plainText(t, keepPictures: keepPictures)
                 return keepCovers ? "<answer>\n\(inside)\n</answer>" : "\(answerHeading)\n\n\(inside)"
+            case .film(let script, _):
+                if keepCovers { return "<film>\n\(script)\n</film>" }
+                let film = Film(script)
+                return "**Video: \(film.title)**\n\n\(film.spoken)"
             // Key-word marks are for the screen only; a table becomes readable lines ("Term: … Definition: …"), never pipes.
             case .text(let t):
                 func words(_ t: String) -> String { Highlights.strip(MarkdownTable.plainText(t)).trimmingCharacters(in: .whitespacesAndNewlines) }

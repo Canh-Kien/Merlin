@@ -4,8 +4,8 @@ extension FeatureTests {
     /// The study tools: which model and rules each one uses, its levels, how the chat turns it on, and the covered answers.
     @MainActor
     static func toolChecks(_ check: (String, Bool) -> Void) {
-        check("tools: practice questions use Opus, the others Sonnet",
-              StudyTool.practice.model == .opus && StudyTool.allCases.filter { $0 != .practice }.allSatisfy { $0.model == .sonnet })
+        check("tools: practice questions and videos use Opus, the others Sonnet",
+              StudyTool.practice.model == .opus && StudyTool.video.model == .opus && StudyTool.allCases.filter { $0 != .practice && $0 != .video }.allSatisfy { $0.model == .sonnet })
         check("tools: only Research searches when web search is off", StudyTool.allCases.filter { $0.web(setting: false) } == [.research]
               && StudyTool.allCases.allSatisfy { $0.web(setting: true) })
         check("tools: every level has its own rules", [StudyTool.practice, .simplify].allSatisfy { tool in Set((0..<3).map(tool.rule)).count == 3 })

@@ -149,6 +149,21 @@ enum UIShots {
                 fill(filled)
                 shot("tools-6-full", hostedSize: CGSize(width: 1440, height: 860),
                      panel(mode, radius: AskPanelController.cornerRadius, AskView(model: filled).frame(width: 1440, height: 860)))
+                // An explainer video: its title page, playing, and still being written.
+                for (name, answer, start) in [("film-1-title", "<film>\n\(FeatureTests.sampleFilm)\n{\"say\":\"The end.\"}\n</film>\nLook again at the square.", false),
+                                              ("film-2-playing", "<film>\n\(FeatureTests.sampleFilm)\n \n</film>", true), ("film-3-writing", "<film>\n" + FeatureTests.sampleFilm.prefix(420), false)] {
+                    let model = chatModel(.empty)
+                    model.pick(.video)
+                    model.turns = [AskModel.Turn(question: "Make a video that explains this.", answer: answer, done: name != "film-3-writing", tool: "Explainer video")]
+                    model.isStreaming = name == "film-3-writing"
+                    if start, case .film(let script, _)? = Answer.pieces(answer).first {
+                        let player = FilmCache.player(script)
+                        player.go(to: 2)
+                        player.jump(to: 6)
+                    }
+                    shot(name, hostedSize: CGSize(width: ChatSize.regular.width, height: 520),
+                         panel(mode, radius: AskPanelController.cornerRadius, AskView(model: model).frame(width: ChatSize.regular.width, height: 520)))
+                }
                 shot("tools-7-open", hostedSize: CGSize(width: 520, height: 260),
                      CoveredAnswer(text: ToolShots.worked, done: true, open: true).frame(width: 480).padding(20).background(Theme.card.color))
             }

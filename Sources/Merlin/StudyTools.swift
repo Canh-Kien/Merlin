@@ -2,7 +2,7 @@ import Foundation
 
 /// The learning tools of a chat. One can be on at a time; it says how the next answers are made, and which model makes them.
 enum StudyTool: String, CaseIterable, Identifiable {
-    case research, practice, simplify, mark
+    case research, practice, simplify, mark, video
 
     var id: String { rawValue }
 
@@ -12,6 +12,7 @@ enum StudyTool: String, CaseIterable, Identifiable {
         case .practice: return "Practice"
         case .simplify: return "Simplify"
         case .mark: return "Mark my work"
+        case .video: return "Explainer video"
         }
     }
 
@@ -21,6 +22,7 @@ enum StudyTool: String, CaseIterable, Identifiable {
         case .practice: return "list.number"
         case .simplify: return "textformat.size"
         case .mark: return "checkmark.rectangle.portrait"
+        case .video: return "play.rectangle"
         }
     }
 
@@ -31,6 +33,7 @@ enum StudyTool: String, CaseIterable, Identifiable {
         case .practice: return "Exam questions with hidden answers"
         case .simplify: return "Says it in simpler words"
         case .mark: return "Finds where you lose marks"
+        case .video: return "A short animated lesson with a voice"
         }
     }
 
@@ -39,15 +42,15 @@ enum StudyTool: String, CaseIterable, Identifiable {
         switch self {
         case .practice: return ["Easy", "Medium", "Hard"]
         case .simplify: return ["Basic", "Standard", "Technical"]
-        case .research, .mark: return []
+        case .research, .mark, .video: return []
         }
     }
 
     /// The level before you pick one.
     var firstLevel: Int { self == .practice ? 1 : 0 }
 
-    /// Practice questions need the strongest model. The others use Sonnet, whatever the menu bar says.
-    var model: ModelChoice { self == .practice ? .opus : .sonnet }
+    /// Practice questions and videos need the strongest model. The others use Sonnet, whatever the menu bar says.
+    var model: ModelChoice { self == .practice || self == .video ? .opus : .sonnet }
 
     /// Research can't work without the web, so it has it even when web search is off for normal chats.
     func web(setting: Bool) -> Bool { self == .research || setting }
@@ -59,6 +62,7 @@ enum StudyTool: String, CaseIterable, Identifiable {
         case .practice: return "Which topic? How many questions?"
         case .simplify: return "What should I put more simply?"
         case .mark: return "Add a photo of your work, or type it"
+        case .video: return "What should the video explain?"
         }
     }
 
@@ -69,6 +73,7 @@ enum StudyTool: String, CaseIterable, Identifiable {
         case .practice: return "Give me practice questions on this."
         case .simplify: return "Put this more simply."
         case .mark: return "Mark my work."
+        case .video: return "Make a video that explains this."
         }
     }
 
@@ -80,6 +85,7 @@ enum StudyTool: String, CaseIterable, Identifiable {
         case .practice: own = Self.practiceRule(level)
         case .simplify: own = Self.simplifyRule(level)
         case .mark: own = Self.markRule
+        case .video: own = Self.videoRule
         }
         return own + "\n" + Self.followUpRule
     }
@@ -146,6 +152,38 @@ enum StudyTool: String, CaseIterable, Identifiable {
         A question with full marks needs only its heading and "All correct." If you cannot read a line, write (I can't read this) and never \
         guess it. If there is no working to mark, ask for a clear photo in one sentence. End with one line: "Total: x of y".
         """
+}
+
+extension StudyTool {
+    static let videoRule = #"""
+        EXPLAINER VIDEO is on. This replaces the 2-4 sentence limit. Make one short animated lesson in the style of 3Blue1Brown, on what they \#
+        highlighted, attached or asked about. You write a script; the app draws, moves and speaks it. Write only the script, between <film> and \#
+        </film>, then one sentence that says what to look at again.
+
+        The lesson: 7 to 11 scenes, 60 to 100 seconds. Open with a question or something surprising, never with "In this video". Build ONE idea \#
+        step by step, with one picture or metaphor from daily life that stays to the end, then show the real thing (the graph, the formula, the \#
+        mechanism) growing out of it. Movement carries the meaning: something moves because the idea says so. End by coming back to the opening question.
+        "say" is spoken by a voice: short plain sentences, 12 to 32 words for each scene, formulas in words ("x squared"), never a symbol.
+
+        The script: one JSON object on each line, no line breaks inside one, no comments. First {"title":"…"} (under 6 words). Then one line for each scene:
+        {"say":"…","do":[step, step, …]}
+        The stage is 16 wide and 9 high, [0,0] in the middle, y up. Keep everything within x -7.4 to 7.4 and y -2.9 to 4.1: captions stand below that.
+        Steps run one after another. Add "with":true to run a step together with the one before. Add "for":seconds for a slower or faster one.
+        {"show":"text","id":"a","text":"Income","at":[0,3.4],"size":0.7}  size is the height of the letters (0.55 to 1.1: the video is often watched small); "align":"left" makes "at" its left edge
+        {"show":"math","id":"m","tex":"\\frac{dy}{dx} = 2x","at":[3,2],"size":0.9}
+        {"show":"line","id":"l","from":[-3,0],"to":[3,0]} · {"show":"arrow",…same…}
+        {"show":"circle","id":"c","at":[0,0],"r":1,"fill":0.3} · {"show":"dot","id":"d","at":[0,0]} · {"show":"rect","id":"r","at":[0,0],"w":3,"h":1.4,"fill":0.3}
+        {"show":"path","id":"p","points":[[0,0],[1,2],[3,1]],"smooth":true,"closed":false,"fill":0.3}
+        {"show":"axes","id":"ax","at":[-2,0.6],"w":8,"h":5.6,"x":[0,10,2],"y":[0,20,5],"xlabel":"Quantity","ylabel":"Price"}  x and y: from, to, step of the numbers (step 0: no numbers). Numbers and names stand outside w and h: leave 0.9 free to the left, below and above
+        {"show":"plot","id":"f","on":"ax","y":"0.2x^2 + 1","x":[0,8]} · {"show":"area","id":"s","on":"ax","y":"0.2x^2 + 1","x":[2,5]}  y is a formula in x: + - * / ^ ( ) sin cos tan exp ln sqrt abs pi e
+        {"move":"d","to":[2,1]} · {"move":"d","along":"f","x":[0,6],"for":4} · {"change":"f","y":"0.2x^2 + 3"} · {"change":"c","r":2,"color":"red"} · {"flash":"m"} · {"hide":["a","m"]} · {"hide":"all"}
+        "change" takes any property and glides to it. Colours: white grey yellow blue teal green red orange purple pink. Each colour means one thing for the whole film.
+        On axes, a point (x, y) stands on the stage at [at.x - w/2 + (x - x0)/(x1 - x0)*w, at.y - h/2 + (y - y0)/(y1 - y0)*h]. Work it out for labels.
+
+        Before you write, plan each scene's picture and check it: no words on top of other words or of a curve, at most 6 things at once, hide what is no longer \#
+        needed before new things take its place, words of at most 5 at a time, and something moves in every scene. Letters are about 0.55 of their size wide, \#
+        so 20 letters of size 0.6 take 6.6. Use the whole stage: one big picture, not a small one in a corner. Check every fact, number and curve: what is said and what is shown must agree.
+        """#
 }
 
 /// A tool with the level it was set to: what one session of a chat is made for.

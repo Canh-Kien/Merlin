@@ -538,6 +538,10 @@ enum LiveCheck {
         return rep.representation(using: .jpeg, properties: [.compressionFactor: 0.7])
     }
 
+    private static var videoTopic: String {
+        CommandLine.arguments.first { $0.hasPrefix("topic=") }.map { String($0.dropFirst(6)) } ?? "Why is the derivative of x squared 2x?"
+    }
+
     /// One real job for a study tool (only when `only=` names it, like `tool-practice`).
     private static func toolCase(_ tool: StudyTool) async {
         let name = "tool-\(tool.rawValue)"
@@ -547,6 +551,7 @@ enum LiveCheck {
         case .practice: ("A rise in income moves the demand curve for a normal good to the right.", "Two questions, one with a diagram.")
         case .simplify: ("Osmosis is the net movement of water molecules down a water potential gradient across a partially permeable membrane.", tool.emptyPrompt)
         case .mark: ("", tool.emptyPrompt)
+        case .video: ("", videoTopic)
         }
         let job = newChat(name, text: text, image: tool == .mark ? handwriting(work) : nil)
         job.chat.debugModel.toolLevel = { $0.firstLevel }
@@ -568,6 +573,17 @@ enum LiveCheck {
             check("\(name): 40-150 words (got \(words(a.shown)))", (40...150).contains(words(a.shown)))
         case .mark:
             check("\(name): it found the wrong line and the right answer", a.shown.contains("✗") && a.shown.contains("8"))
+        case .video:
+            for case .film(let script, _) in Answer.pieces(a.shown) {
+                write("\(name).film.txt", script)
+                let film = Film(script), lines = script.split(whereSeparator: \.isNewline).count
+                note("[\(name)] “\(film.title)”: \(film.beats.count) scenes, \(FilmControls.clock(film.length)), \(lines) lines")
+                check("\(name): every line of the script was read", film.beats.count + 1 == lines)
+                check("\(name): 6-13 scenes, 45-140 seconds", (6...13).contains(film.beats.count) && (45...140).contains(film.length))
+                check("\(name): frames drawn", FilmShots.sheet(film, to: out.appendingPathComponent(named(name + "-frames.png"))))
+            }
+            job.chat.debugSession?.stop()
+            return
         }
         render(name, question: question, answer: a.shown, footer: "\(tool.title) · \(job.models.last ?? "?")", dark: true)
         job.chat.debugSession?.stop()

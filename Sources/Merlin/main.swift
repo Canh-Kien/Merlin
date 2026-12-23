@@ -177,6 +177,8 @@ let arguments = CommandLine.arguments
 /// The word right after the flag at `arguments[i]`, if there is one.
 func argument(after i: Int) -> String? { arguments.indices.contains(i + 1) ? arguments[i + 1] : nil }
 if arguments.contains("--selftest") { SelfTest.claudeRoundTrip() }
+// --filmshots <script file> <dir>: every scene of a video script as pictures. Nothing on screen, no model call.
+if let i = arguments.firstIndex(of: "--filmshots"), i + 2 < arguments.count { MainActor.assumeIsolated { FilmShots.run(script: arguments[i + 1], to: arguments[i + 2]) } }
 if let i = arguments.firstIndex(of: "--livecheck"), i + 1 < arguments.count { MainActor.assumeIsolated { LiveCheck.run(directory: arguments[i + 1]) } }
 if let i = arguments.firstIndex(of: "--settingsshots"), arguments.indices.contains(i + 1) { MainActor.assumeIsolated { LibrarySettingsView.renderShots(to: URL(fileURLWithPath: arguments[i + 1])); LibrarySettingsView.renderShortcutShots(to: URL(fileURLWithPath: arguments[i + 1])) }; exit(0) }
 if arguments.contains("--unittest") { SelfTest.unitTests() }

@@ -32,6 +32,8 @@ final class LibraryPanel: NSPanel, NSWindowDelegate {
         return NSRect(x: x, y: top - h, width: w, height: h)
     }
 
+    func windowWillClose(_ notification: Notification) { FilmPlayer.pause(in: self) }
+
     /// Your resizing stops at `floor` (the hosting view no longer sets the window's limits; see `LibraryWindow.makePanel`).
     func windowWillResize(_ sender: NSWindow, to frameSize: NSSize) -> NSSize {
         NSSize(width: max(frameSize.width, Self.floor.width), height: max(frameSize.height, Self.floor.height))
@@ -70,6 +72,7 @@ final class LibraryWindow {
     /// ⌘⇧L: opens the Library, or puts it away if it's showing (its settings page too). Over the Bin it shows the Library again.
     func toggle() {
         if let window, window.isVisible, state.mode != .bin || state.page == .settings {
+            MainActor.assumeIsolated { FilmPlayer.pause(in: window) }
             window.orderOut(nil)
         } else {
             show()
