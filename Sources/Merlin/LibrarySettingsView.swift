@@ -13,30 +13,27 @@ enum LibrarySettingsHooks {
     static var sectorCount: () -> Int = { Library.shared.usedSectors.count }
 }
 
-// Colours are the real `Theme` tokens (REDESIGN-3-INSTRUMENT.md). Pictures resolve them under a drawing appearance (see renderShots).
-
-private struct LSShotKey: EnvironmentKey { static let defaultValue = false }
-
-extension EnvironmentValues {
-    /// True while drawing pictures: AppKit-backed controls don't render in ImageRenderer, so drawn look-alikes stand in.
-    fileprivate var lsShot: Bool {
-        get { self[LSShotKey.self] }
-        set { self[LSShotKey.self] = newValue }
-    }
-}
+// The page wears the chat card's look (CardStyle.swift): clear panes over the window's tint, card fills, pills and capsules.
+// It is dark in light mode too; pictures wrap it in `libraryLook` (see renderShots).
 
 extension Notification.Name {
-    /// Tests only: asks the Shortcuts section to "jump" to a row or start "record"ing one, as a click would.
+    /// Tests only: asks the page to "find" a setting, or its Shortcuts section to "jump" to a row or start "record"ing one, as a click would.
     static let merlinShortcutsPage = Notification.Name("merlin.shortcuts.page")
 }
 
 private struct LSActiveKey: EnvironmentKey { static let defaultValue = true }
+private struct LSMarkedKey: EnvironmentKey { static let defaultValue: String? = nil }
 
 extension EnvironmentValues {
     /// False while the page is kept hidden behind the Library: nothing on it may keep listening to the keyboard then.
     fileprivate var lsActive: Bool {
         get { self[LSActiveKey.self] }
         set { self[LSActiveKey.self] = newValue }
+    }
+    /// The setting "Find a setting" just opened: its row is lit for a moment.
+    fileprivate var lsMarked: String? {
+        get { self[LSMarkedKey.self] }
+        set { self[LSMarkedKey.self] = newValue }
     }
 }
 
@@ -50,14 +47,12 @@ struct LibrarySettingsData {
     var storage = LibraryUsage.StorageReport()
     var sectorCount = 0
     var folder = ""
-    var localMode = false
     var now = Date()
 
     static func live() -> LibrarySettingsData {
         let lib = Library.shared
         return LibrarySettingsData(entries: UsageLog.load(), storage: LibraryUsage.storage(of: lib),
-                                   sectorCount: LibrarySettingsHooks.sectorCount(), folder: lib.directory.path,
-                                   localMode: Settings.shared.localMode)
+                                   sectorCount: LibrarySettingsHooks.sectorCount(), folder: lib.directory.path)
     }
 }
 
@@ -65,42 +60,34 @@ struct LibrarySettingsData {
 
 struct LibrarySettingsView: View {
     enum Section: String, CaseIterable, Identifiable {
-        case general, appearance, assistant, rules, shortcuts, usage, storage, sectors, privacy
+        case general, appearance, rules, shortcuts, usage, storage, sectors, privacy
         var id: String { rawValue }
-        var title: String { rawValue.capitalized }
-        var symbol: String {
+        var title: String {
             switch self {
-            case .general: return "slider.horizontal.3"
-            case .appearance: return "paintpalette"
-            case .assistant: return "sparkles"
-            case .rules: return "text.bubble"
-            case .shortcuts: return "keyboard"
-            case .usage: return "chart.bar"
-            case .storage: return "internaldrive"
-            case .sectors: return "square.grid.2x2"
-            case .privacy: return "lock"
+            case .general: return "General"
+            case .appearance: return "Appearance"
+            case .rules: return "Answers"
+            case .shortcuts: return "Shortcuts"
+            case .usage: return "Usage"
+            case .storage, .privacy: return "Storage & privacy"
+            case .sectors: return "Sectors"
             }
         }
-        var blurb: String {
-            switch self {
-            case .general: return "How the Library looks and what it remembers."
-            case .appearance: return "Light or dark, and the colour Merlin uses for buttons, links and highlights."
-            case .assistant: return "Tell Merlin what to do with your Library."
-            case .rules: return "What Merlin knows about you, how it replies, how the Library Assistant works, and what it may never do. Saved on this Mac."
-            case .shortcuts: return "Every Merlin shortcut. Click Change, then press the keys you want. Red means two clash."
-            case .usage: return "What Merlin's own calls to Claude have used."
-            case .storage: return "What's on disk, and how long it stays."
-            case .sectors: return "The subjects your chats are filed under."
-            case .privacy: return "What is kept, where, and how to take it with you."
-            }
-        }
+        /// The page a section lands on: Privacy is part of Storage & privacy.
+        var shown: Section { self == .privacy ? .storage : self }
     }
+
+    /// The sidebar, in order.
+    static let sidebarGroups: [(title: String, sections: [Section])] = [
+        ("Merlin", [.general, .appearance, .rules, .shortcuts]),
+        ("Library", [.sectors, .storage, .usage]),
+    ]
 
     /// The section showing. Inside the Library window it lives in `LibraryState` (passed as `sectionBinding`); pictures keep their own.
     @State private var ownSection: Section
     private var sectionBinding: Binding<Section>?
     private var section: Section {
-        get { sectionBinding?.wrappedValue ?? ownSection }
+        get { (sectionBinding?.wrappedValue ?? ownSection).shown }
         nonmutating set { if let sectionBinding { sectionBinding.wrappedValue = newValue } else { ownSection = newValue } }
     }
     @State var data: LibrarySettingsData
@@ -115,37 +102,36 @@ struct LibrarySettingsView: View {
     /// The sectors the Sectors section edits (a throwaway one in pictures).
     var sectorStore: SectorStore = .shared
     var shot = false
-    var dark = false
     /// Where the Answers section reads and writes. Pictures pass a throwaway store, so your own text never lands in one.
     var answersStore: UserDefaults = .standard
 
-    @Environment(\.colorScheme) private var scheme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// A new accent redraws the page's contents (not the page itself, so the open section and its data stay).
     @ObservedObject private var themeStore = ThemeStore.shared
 
     @AppStorage("saveHistory") private var saveHistory = true
     @AppStorage("nameChatsOnClose") private var nameOnClose = true
     @AppStorage("deleteChatOnClose") private var deleteOnClose = false
-    @AppStorage(Settings.edgeDotKey) private var edgeDot = true
     @AppStorage("libraryDefaultView") private var defaultView = LibraryDefaultView.desk.rawValue
     @AppStorage("libraryRowDensity") private var density = LibraryRowDensity.comfortable.rawValue
     @AppStorage("libraryShowPreviews") private var previews = false
     @AppStorage("binAutoEmptyDays") private var binDays = 30
     @AppStorage("screenshotRetentionDays") private var shotDays = 0
 
-    @AppStorage(Settings.taskMemoryKey) private var taskMemoryOn = true
-    @State private var showingTaskMemory = false
+    /// "Find a setting": what is typed, and the row it opened.
+    @State private var query: String
+    @State private var marked: String?
+    @FocusState private var searchFocused: Bool
     @State private var confirmingBin = false
     @State private var confirmingDelete = false
     @State private var typed = ""
+    @FocusState private var deleteFocused: Bool
     @State private var message = ""
-    @Namespace private var navNS
 
     init(section: Section = .general, data: LibrarySettingsData? = nil, sectorStore: SectorStore = .shared, shot: Bool = false, dark: Bool = false,
          answersStore: UserDefaults = .standard, sectionBinding: Binding<Section>? = nil, opens: Int = 0, onBack: (() -> Void)? = nil,
-         active: Bool = true) {
+         active: Bool = true, query: String = "") {
         _ownSection = State(initialValue: sectionBinding?.wrappedValue ?? section)
+        _query = State(initialValue: query)
         self.sectionBinding = sectionBinding
         self.openedWith = data
         self.opens = opens
@@ -155,27 +141,40 @@ struct LibrarySettingsView: View {
         self.sectorStore = sectorStore
         _data = State(initialValue: data ?? LibrarySettingsData.live())
         self.shot = shot
-        self.dark = dark
     }
 
-    private var spring: Animation? { Motion.still ? nil : Motion.animation(Motion.smooth) }
     private var smallSpring: Animation? { Motion.still ? nil : Motion.animation(Motion.snappy) }
+    private var searching: Bool { !query.trimmingCharacters(in: .whitespaces).isEmpty }
 
     var body: some View {
         HStack(alignment: .top, spacing: 0) {
             sidebar()
-            Rectangle().fill(Theme.hairline.color).frame(width: 1).frame(maxHeight: .infinity)
+            Rectangle().fill(Theme.cardBorder.color).frame(width: 1).frame(maxHeight: .infinity)
             pane()
         }
         .id(themeStore.revision)
-        .frame(minWidth: embedded ? nil : 700, minHeight: embedded ? nil : (shot ? 560 : 460))
-        .background(Theme.canvas.color)
-        .environment(\.lsShot, shot)
-        .environment(\.lsActive, active)
-        .preferredColorScheme(shot ? (dark ? .dark : .light) : nil)
+        .frame(minWidth: embedded ? nil : 760, minHeight: embedded ? nil : (shot ? 560 : 460))
+        .environment(\.lsActive, active && !searchFocused) // typing in the search ends the recording of a shortcut, which would eat the keys
+        .environment(\.lsMarked, marked)
+        .preferredColorScheme(shot ? .dark : nil) // the card's look is dark in both modes
         // Only while showing: the page is kept hidden behind the Library between openings, and each opening brings fresh numbers.
         .onReceive(NotificationCenter.default.publisher(for: Library.changed)) { _ in if !shot && active { refresh() } }
-        .onChange(of: opens) { _, _ in if let openedWith { data = openedWith } } // opened again: today's numbers
+        .onChange(of: opens) { _, _ in
+            if let openedWith { data = openedWith } // opened again: today's numbers
+            leaveSearch()
+        }
+        .onChange(of: section) { _, _ in query = "" } // a deep link shows its section, not an old search
+        .onChange(of: active) { _, on in if !on { leaveSearch() } }
+        .onReceive(NotificationCenter.default.publisher(for: .merlinShortcutsPage)) { n in
+            // Tests only: the same call a click on a search result makes.
+            if let id = n.userInfo?["find"] as? String, let entry = SettingsIndex.all.first(where: { $0.id == id }) { open(entry) }
+        }
+    }
+
+    private func leaveSearch() {
+        query = ""
+        marked = nil
+        searchFocused = false
     }
 
     private func refresh() {
@@ -185,106 +184,168 @@ struct LibrarySettingsView: View {
         let count = LibrarySettingsHooks.sectorCount()
         let folder = lib.directory.path
         DispatchQueue.global(qos: .utility).async {
-            let fresh = LibrarySettingsData(entries: UsageLog.load(), storage: storage, sectorCount: count, folder: folder,
-                                            localMode: Settings.shared.localMode)
+            let fresh = LibrarySettingsData(entries: UsageLog.load(), storage: storage, sectorCount: count, folder: folder)
             DispatchQueue.main.async { data = fresh }
         }
     }
 
-    // MARK: Sidebar and pane
+    // MARK: Sidebar
 
+    // (No scroll view here: it is short enough for the smallest window, and the page's own is the only one.)
     private func sidebar() -> some View {
         VStack(alignment: .leading, spacing: 2) {
             if let onBack {
                 Color.clear.frame(height: 34) // the window's close, minimize and zoom buttons
-                LSBackButton(action: onBack).probe("settings-back").padding(.bottom, 8)
-            } else {
-                Text("Library").mLabelStyle()
-                    .padding(.horizontal, 12).padding(.top, 8).padding(.bottom, 8)
+                LSBackButton(action: onBack).probe("settings-back").padding(.bottom, 6)
             }
-            ForEach(Array(Section.allCases.filter { $0 != .assistant }.enumerated()), id: \.element.id) { _, s in
-                let on = s == section
-                Button {
-                    withAnimation(spring) { section = s }
-                } label: {
-                    HStack(spacing: 10) {
-                        Image(systemName: s.symbol)
-                            .font(.geist(12)).frame(width: 18)
-                            .foregroundStyle(on ? Theme.ink.color : Theme.inkSecondary.color)
-                        Text(s.title).font(.geist(13, on ? .medium : .regular)).foregroundStyle(on ? Theme.ink.color : Theme.inkSecondary.color)
-                        Spacer(minLength: 0)
-                    }
-                    .padding(.horizontal, 10).frame(height: 30)
-                    .background {
-                        if on {
-                            Theme.surfaceSelected.color
-                            .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous))
-                            .matchedGeometryEffect(id: "bar", in: navNS)
-                        }
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(LSPressStyle())
+            searchField()
+            ForEach(Self.sidebarGroups, id: \.title) { group in
+                Text(group.title).mLabelStyle()
+                    .padding(.horizontal, 10).padding(.top, 16).padding(.bottom, 4)
+                    .accessibilityAddTraits(.isHeader)
+                ForEach(group.sections) { s in sidebarRow(s) }
             }
             Spacer(minLength: 0)
-            Rectangle().fill(Theme.hairline.color).frame(height: 1).padding(.horizontal, 4).padding(.bottom, 6)
-            AssistantOrbButton(open: section == .assistant) { withAnimation(spring) { section = .assistant } }
-                .probe("settings-assistant-orb")
         }
-        .padding(.horizontal, 12).padding(.top, embedded ? 0 : 24).padding(.bottom, 24)
-        .frame(width: 192)
+        .padding(.horizontal, 12).padding(.top, embedded ? 0 : 24).padding(.bottom, 16)
+        .frame(width: 208)
         .frame(maxHeight: .infinity, alignment: .top)
-        .background(Theme.surface.color)
+        .background(Theme.cardHover.color)
     }
 
-    private func pane() -> some View {
-        ZStack {
-            Group {
-                if section == .assistant {
-                    LibraryAssistantView() // a chat that fills the pane, with its own header
-                        .probe("settings-assistant")
-                } else if section == .sectors {
-                    // The editor brings its own header and scrolling, so it fills the pane instead of sitting in a card.
-                    SectorEditorView(store: sectorStore)
-                } else {
-                    paneContent()
-                }
-            }
-            .id(section)
-            .transition(Motion.still || Motion.reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 6)))
+    private func sidebarRow(_ s: Section) -> some View {
+        let on = s == section && !searching
+        return Button {
+            query = ""
+            marked = nil
+            section = s
+        } label: {
+            Text(s.title).font(.geist(13, on ? .medium : .regular))
+                .foregroundStyle(on ? Theme.ink.color : Theme.inkSecondary.color)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 10).frame(height: 28)
+                .background(RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous)
+                    .fill(on ? Theme.cardSelected.color : Color.clear))
+                .contentShape(Rectangle())
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .clipped()
-        .animation(spring, value: section)
+        .buttonStyle(LSPressStyle())
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
+
+    private func searchField() -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass").font(.geist(11)).foregroundStyle(Theme.inkSecondary.color)
+                .accessibilityHidden(true)
+            TextField("", text: $query, prompt: Text("Find a setting").foregroundStyle(Theme.inkTertiary.color))
+                .textFieldStyle(.plain).font(.geist(12)).foregroundStyle(Theme.ink.color)
+                .focused($searchFocused)
+                .onSubmit { if let first = SettingsIndex.search(query).first { open(first) } }
+                .onKeyPress(.escape) {
+                    guard !query.isEmpty else { return .ignored } // empty: Esc goes back to the Library, as everywhere
+                    query = ""
+                    return .handled
+                }
+                .accessibilityLabel("Find a setting")
+            if !query.isEmpty {
+                Button { query = "" } label: {
+                    Image(systemName: "xmark").font(.geist(10, .medium)).foregroundStyle(Theme.inkSecondary.color)
+                        .frame(width: 18, height: 18).contentShape(Rectangle())
+                }
+                .buttonStyle(LSPressStyle())
+                .help("Clear the search")
+                .accessibilityLabel("Clear the search")
+            }
+        }
+        .padding(.leading, 10).padding(.trailing, 6).frame(height: 30)
+        .composerPill(focused: searchFocused)
+    }
+
+    private func open(_ entry: SettingEntry) {
+        section = entry.section
+        query = ""
+        searchFocused = false
+        marked = entry.id
+    }
+
+    // MARK: Pane
 
     @ViewBuilder
-    private func paneContent() -> some View {
-        let content = VStack(alignment: .leading, spacing: 24) {
-            VStack(alignment: .leading, spacing: 6) {
-                DecodeText(section.title).mDisplayStyle().foregroundStyle(Theme.ink.color).frame(minHeight: 34, alignment: .leading)
-                Text(section.blurb).font(.mUI).foregroundStyle(Theme.inkSecondary.color)
+    private func pane() -> some View {
+        Group {
+            if searching {
+                scrolling { results() }
+            } else if section == .sectors {
+                // The editor brings its own header and scrolling; it only gets the same centred column.
+                SectorEditorView(store: sectorStore)
+                    .frame(maxWidth: 632).padding(.top, 18)
+                    .frame(maxWidth: .infinity)
+            } else {
+                scrolling { page() }.id(section) // a new section starts at its top
             }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .clipped()
+    }
+
+    /// The centred column, scrolling, and bringing the row "Find a setting" opened into view.
+    private func scrolling<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        let column = content()
+            .frame(maxWidth: 600, alignment: .leading)
+            .padding(32)
+            .frame(maxWidth: .infinity)
+        return ScrollViewReader { proxy in
+            Group {
+                if shot && !embedded {
+                    column
+                } else { // (pictures of the page inside the window scroll too: the page must stay as tall as the window)
+                    ScrollView { column }
+                }
+            }
+            .task(id: marked) {
+                guard let id = marked, !searching else { return }
+                try? await Task.sleep(nanoseconds: 60_000_000) // the new section has to be laid out first
+                guard !Task.isCancelled else { return }
+                proxy.scrollTo(id, anchor: .center)
+                try? await Task.sleep(nanoseconds: 1_600_000_000)
+                guard !Task.isCancelled else { return }
+                withAnimation(LibMotion.small) { marked = nil }
+            }
+        }
+    }
+
+    private func pageTitle(_ text: String) -> some View {
+        Text(text).mDisplayStyle().foregroundStyle(Theme.ink.color).frame(minHeight: 34, alignment: .leading)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    private func page() -> some View {
+        VStack(alignment: .leading, spacing: 24) {
+            pageTitle(section.title)
             switch section {
             case .general: general()
             case .appearance: LSAppearance()
-            case .assistant: EmptyView()
             case .rules: LSRules(store: answersStore)
             case .shortcuts: LSShortcuts()
             case .usage: usage()
-            case .storage: storage()
+            case .storage, .privacy: storage()
             case .sectors: EmptyView()
-            case .privacy: privacy()
             }
         }
-        .frame(maxWidth: 560, alignment: .leading)
-        .padding(.horizontal, 36).padding(.vertical, 32)
-        .frame(maxWidth: .infinity, alignment: .leading)
+    }
 
-        if shot && !embedded {
-            content
-        } else { // (pictures of the page inside the window scroll too: the page must stay as tall as the window)
-            ScrollView { content }
+    private func results() -> some View {
+        let found = SettingsIndex.search(query)
+        return VStack(alignment: .leading, spacing: 24) {
+            pageTitle("Search")
+            if found.isEmpty {
+                Text("No setting matches that.").font(.geist(13)).foregroundStyle(Theme.inkSecondary.color)
+            } else {
+                LSGroup {
+                    ForEach(Array(found.enumerated()), id: \.element.id) { i, entry in
+                        LSResultRow(entry: entry, first: i == 0) { open(entry) }
+                    }
+                }
+            }
         }
     }
 
@@ -292,33 +353,30 @@ struct LibrarySettingsView: View {
 
     private func general() -> some View {
         VStack(alignment: .leading, spacing: 24) {
-            LSGroup {
-                LSRow("Save history", "Keep your chats in the Library on this Mac. Off means nothing is kept once a chat closes.") {
-                    LSSwitch(isOn: $saveHistory)
+            LSGroup("History") {
+                LSRow("saveHistory", "Keep chats in the Library. Off: nothing is kept after a chat closes.") {
+                    LSSwitch("Save history", isOn: $saveHistory)
                 }
-                LSRow("Name chats when they close", "After a longer chat, Claude gives it a better title and sector. Counts as a small call.") {
-                    LSSwitch(isOn: $nameOnClose)
+                LSRow("nameChatsOnClose", "Claude gives a longer chat a better title and sector. A small call.") {
+                    LSSwitch("Name chats when they close", isOn: $nameOnClose)
                 }
-                LSRow("Delete chat when I close it", "Clicking × on a chat moves it to the Bin, with an Undo for a few seconds. Starred chats stay. You can still bring it back from the Bin.") {
-                    LSSwitch(isOn: $deleteOnClose)
-                }
-                LSRow("Show a dot at the screen edge while Merlin works", "A small dot at the middle of the right screen edge: it breathes while a chat works and stays when an answer is ready. Point there to see your chats and notes.") {
-                    LSSwitch(isOn: $edgeDot)
+                LSRow("deleteChatOnClose", "× on a chat moves it to the Bin, with Undo. Starred chats stay.") {
+                    LSSwitch("Delete chat when I close it", isOn: $deleteOnClose)
                 }
             }
-            LSGroup {
-                LSRow("Open on", "What you see when the Library opens.") {
-                    LSChoice(options: LibraryDefaultView.allCases.map { ($0.rawValue, $0.title) }, selection: $defaultView, width: 220)
+            LSGroup("Library") {
+                LSRow("libraryDefaultView", "What you see when the Library opens.") {
+                    LSChoice(options: [(LibraryDefaultView.all.rawValue, "All items"),
+                                       (LibraryDefaultView.last.rawValue, LibraryDefaultView.last.title)],
+                             selection: Binding(get: { SettingsIndex.openOn(defaultView) }, set: { defaultView = $0 }), width: 210)
                 }
-                LSRow("Row density", "How much room each chat in the list gets.") {
-                    LSChoice(options: LibraryRowDensity.allCases.map { ($0.rawValue, $0.title) }, selection: $density, width: 190)
+                LSRow("libraryRowDensity", "How big the cards are.") {
+                    LSChoice(options: LibraryRowDensity.allCases.map { ($0.rawValue, $0.title) }, selection: $density, width: 210)
                 }
-                LSRow("Show answer previews", "A one-line start of the answer under each title.") {
-                    LSSwitch(isOn: $previews)
+                LSRow("libraryShowPreviews", "A line of the answer under each title.") {
+                    LSSwitch("Show previews", isOn: $previews)
                 }
             }
-            LSVoice()
-            LSSpotifyKey()
         }
     }
 
@@ -331,70 +389,73 @@ struct LibrarySettingsView: View {
         let split = LibraryUsage.split(data.entries, from: monthStart)
         let local = LibraryUsage.localSavings(data.entries, from: monthStart)
         return VStack(alignment: .leading, spacing: 24) {
-            HStack(alignment: .top, spacing: 12) {
-                LSPeriodCard(title: "This week", totals: periods.week)
-                LSPeriodCard(title: "This month", totals: periods.month)
+            LSBlock("Totals", note: "Merlin's own calls only. Cost is at API prices; a Claude plan does not bill per token.") {
+                HStack(alignment: .top, spacing: 12) {
+                    LSPeriodCard(title: "This week", totals: periods.week)
+                    LSPeriodCard(title: "This month", totals: periods.month)
+                }
             }
-            .help("Merlin's own calls to Claude only. claude.ai chats, Claude Code and anything else aren't counted, so this isn't your plan's total.")
+            .modifier(LSMark("usagePeriods"))
 
-            LSGroupTitle("Tokens per day, last 14 days").help("Cost is at API prices, for comparison. On a Claude plan you aren't billed per token. Cached input is counted in full.")
-            LSBarChart(days: days).padding(16).lsCard()
+            LSBlock("Tokens per day, last 14 days") {
+                LSBarChart(days: days).padding(16).lsCard()
+            }
+            .modifier(LSMark("usageDays"))
 
-            LSGroupTitle("This month: answers and upkeep")
+            LSBlock("This month: chats and upkeep", note: "Upkeep is naming, filing and sector descriptions.") {
             VStack(alignment: .leading, spacing: 14) {
                 LSSplitBar(answers: split.answers.tokens, upkeep: split.housekeeping.tokens)
                 HStack(alignment: .top, spacing: 12) {
                     LSSplitLegend(color: Theme.ink.color, title: "Your chats", totals: split.answers,
                                   note: "\(split.answers.calls) answers")
                     LSSplitLegend(color: Theme.inkTertiary.color, title: "Library upkeep", totals: split.housekeeping,
-                                  note: "naming, filing, sector descriptions")
+                                  note: "\(split.housekeeping.calls) small calls")
                 }
             }
             .padding(16).lsCard()
+            }
+            .modifier(LSMark("usageSplit"))
 
-            LSGroupTitle("Local mode")
-            LSGroup {
-                if local.answers > 0 || local.saved > 0 {
-                    LSRow("Answered on this Mac", "Used none of your Claude tokens.") { LSNumber("\(local.answers)") }
-                    LSRow("Estimated tokens saved", "An estimate, not a measurement: about \(local.percent)% of what this month's answers would have used.") {
-                        LSNumber(LibraryUsage.compact(local.saved))
+            if local.answers > 0 || local.saved > 0 {
+                LSGroup("Tokens saved") {
+                    if local.answers > 0 {
+                        LSRow(title: "Answered on this Mac", "By the Local mode of an older version.") { LSNumber("\(local.answers)") }
                     }
-                } else {
-                    LSRow(data.localMode ? "Nothing answered locally yet" : "Local mode is off",
-                          data.localMode ? "Quick questions and short summaries will be answered on this Mac." : "Turn it on from the menu bar to answer quick questions on this Mac and save Claude tokens.") {
-                        EmptyView()
+                    LSRow(title: "Estimated tokens saved", "An estimate: about \(local.percent)% of this month's answers.") {
+                        LSNumber(LibraryUsage.compact(local.saved))
                     }
                 }
             }
         }
     }
 
-    // MARK: Storage
+    // MARK: Storage & privacy
 
     private func storage() -> some View {
         let bin = data.storage[.bin]
         let binItems = data.storage.binItems
+        let notes = "Documents/\(Notebook.folder.lastPathComponent)"
         return VStack(alignment: .leading, spacing: 24) {
-            LSGroup {
-                ForEach(LibraryUsage.Kind.allCases) { kind in
-                    let s = data.storage[kind]
-                    LSRow(kind.title, "\(s.files) \(s.files == 1 ? "file" : "files")") {
-                        LSNumber(LibraryUsage.bytes(s.bytes))
-                    }
+            LSGroup("Clean up") {
+                LSRow("screenshotDays", "Older ones are deleted for good. Chats stay.") {
+                    LSChoice(options: [("30", "30 days"), ("90", "90 days"), ("365", "1 year"), ("0", "Forever")],
+                             selection: Binding(get: { String(shotDays) }, set: { shotDays = Int($0) ?? 0 }), width: 290)
                 }
-                LSRow("Total", "In \(data.folder.isEmpty ? "the Library folder" : abbreviated(data.folder))") {
-                    LSNumber(LibraryUsage.bytes(data.storage.total), bold: true)
+                LSRow("binDays", "Deleted things wait in the Bin this long.") {
+                    LSChoice(options: [("7", "7 days"), ("30", "30 days"), ("90", "90 days"), ("0", "Never")],
+                             selection: Binding(get: { String(binDays) }, set: { binDays = Int($0) ?? 30 }), width: 290)
                 }
             }
-            LSGroup {
-                LSRow("Library folder", "Where chats and notes are kept, as small JSON files.") {
-                    LSButton("Reveal folder") { NSWorkspace.shared.open(Library.shared.directory) }
+            LSGroup("On this Mac") {
+                LSStorageUse(report: data.storage)
+                LSRow("folder", data.folder.isEmpty ? "Chats and notes, as small JSON files." : abbreviated(data.folder)) {
+                    LSButton("Reveal") { NSWorkspace.shared.open(Library.shared.directory) }
                 }
-                LSRow("Bin", binDays > 0 ? "Deleted chats, notes and screenshots wait here for \(binDays) days, then go for good." : "Deleted things wait here until you empty it.") {
+                LSRow("openBin", "See and restore what you deleted.") {
                     LSButton("Open Bin") { LibraryWindow.shared.show(mode: .bin) }
                 }
                 if confirmingBin {
-                    LSRow("Empty the Bin?", "\(binItems) \(binItems == 1 ? "item goes" : "items go") for good. This can't be undone.") {
+                    LSRow(title: "Empty the Bin?", "\(binItems) \(binItems == 1 ? "item goes" : "items go") for good. This can't be undone.") {
                         HStack(spacing: 8) {
                             LSButton("Cancel") { withAnimation(smallSpring) { confirmingBin = false } }
                             LSButton("Empty Bin", role: .destructive) {
@@ -406,49 +467,27 @@ struct LibrarySettingsView: View {
                     }
                     .transition(.opacity)
                 } else {
-                    LSRow("Empty Bin now", binItems == 0 ? "The Bin is empty." : "Delete everything in the Bin for good (\(LibraryUsage.bytes(bin.bytes))).") {
+                    LSRow("emptyBin", binItems == 0 ? "The Bin is empty." : "Deletes it all for good (\(LibraryUsage.bytes(bin.bytes))).") {
                         LSButton("Empty Bin…", enabled: binItems > 0) { withAnimation(smallSpring) { confirmingBin = true } }
                     }
                     .transition(.opacity)
                 }
-                LSRow("Empty the Bin automatically", "Items you delete wait in the Bin this long first.") {
-                    LSChoice(options: [("7", "7 days"), ("30", "30 days"), ("90", "90 days"), ("0", "Never")],
-                             selection: Binding(get: { String(binDays) }, set: { binDays = Int($0) ?? 30}), width: 290)
-                }
-                LSRow("Keep screenshots for", "Screenshots older than this are deleted for good, picture and all. Chats stay.") {
-                    LSChoice(options: [("30", "30 days"), ("90", "90 days"), ("365", "1 year"), ("0", "Forever")],
-                             selection: Binding(get: { String(shotDays) }, set: { shotDays = Int($0) ?? 0}), width: 290)
-                }
             }
-        }
-    }
-
-    private func abbreviated(_ path: String) -> String { (path as NSString).abbreviatingWithTildeInPath }
-
-    // MARK: Privacy
-
-    private func privacy() -> some View {
-        VStack(alignment: .leading, spacing: 24) {
-            LSGroup {
-                LSRow("What is stored", "Chats and notes as JSON files in \(data.folder.isEmpty ? "Application Support/Merlin/Library" : abbreviated(data.folder)). Screenshots and the Bin sit beside them. A usage count (numbers and labels, never your text) is kept in usage.jsonl next to it.") { EmptyView() }
-                // Round 19 build 5, C7: the task memory: on or off, and its list to see, fix and delete.
-                LSRow("Task memory", TaskMemoryCopy.about) {
-                    HStack(spacing: 10) {
-                        LSButton(showingTaskMemory ? "Hide" : "Show") { withAnimation(smallSpring) { showingTaskMemory.toggle() } }
-                        LSSwitch(isOn: $taskMemoryOn)
-                    }
-                }
-                if showingTaskMemory { TaskMemoryPanel().transition(.opacity) }
-                LSRow("What leaves this Mac", "The text you highlight and what you ask go to Claude to be answered, through the Claude command line tool. With Local mode on, quick questions stay on this Mac. With the Groq Whisper voice engine on, the audio of what you say goes to Groq to be turned into text. Merlin has no server and no analytics.") { EmptyView() }
-                LSRow("Notes as Markdown", "Kept notes are also written to Documents/\(Notebook.folder.lastPathComponent), outside the Library. They are your files.") { EmptyView() }
-            }
-            LSGroup {
-                LSRow("Export library", "Every chat and note, to a file you choose.") {
+            LSGroup("Your data") {
+                LSRow("stored", "Chats, notes, screenshots and the Bin. A usage count holds none of your text.") { EmptyView() }
+                LSRow("leaves", "To Claude: what you highlight and the text around it, the app's name, what you type or attach, your Answers text, chats that get a name, and your screen when Screen Context is on. Merlin has no server.") { EmptyView() }
+                LSRow("markdown", "Kept notes are also written to \(notes). Those files are yours.") { EmptyView() }
+                LSRow("export", "Every chat and note, to a file you choose.") {
                     HStack(spacing: 8) {
                         LSButton("JSON…") { exportLibrary(zip: false) }
                         LSButton("Zip…") { exportLibrary(zip: true) }
                     }
                 }
+            }
+            if !message.isEmpty {
+                Text(message).font(.geist(12)).foregroundStyle(Theme.inkSecondary.color)
+            }
+            LSGroup {
                 if confirmingDelete {
                     VStack(alignment: .leading, spacing: 12) {
                         Text("Delete everything").font(.geist(13, .medium)).foregroundStyle(Theme.alert.color)
@@ -458,8 +497,9 @@ struct LibrarySettingsView: View {
                         HStack(spacing: 8) {
                             TextField("DELETE", text: $typed)
                                 .textFieldStyle(.plain).font(.geist(13)).foregroundStyle(Theme.ink.color)
-                                .padding(.horizontal, 10).padding(.vertical, 7)
-                                .lsInputBox()
+                                .focused($deleteFocused)
+                                .padding(.horizontal, 12).padding(.vertical, 7)
+                                .composerPill(focused: deleteFocused)
                                 .frame(width: 150)
                             LSButton("Cancel") { withAnimation(smallSpring) { confirmingDelete = false; typed = "" } }
                             LSButton("Delete everything", role: .destructive, enabled: typed == "DELETE") { deleteEverything() }
@@ -468,17 +508,17 @@ struct LibrarySettingsView: View {
                     .padding(16).frame(maxWidth: .infinity, alignment: .leading)
                     .transition(.opacity)
                 } else {
-                    LSRow("Delete everything", "Remove all chats (starred ones too), notes, screenshots and the Bin from this Mac.") {
+                    LSRow("deleteAll", "Every chat (starred too), note, screenshot, the Bin and the usage count.") {
                         LSButton("Delete everything…", role: .destructive) { withAnimation(smallSpring) { confirmingDelete = true } }
                     }
                     .transition(.opacity)
                 }
             }
-            if !message.isEmpty {
-                Text(message).font(.geist(12)).foregroundStyle(Theme.inkSecondary.color)
-            }
+            .padding(.top, 16)
         }
     }
+
+    private func abbreviated(_ path: String) -> String { (path as NSString).abbreviatingWithTildeInPath }
 
     // MARK: Actions (runtime only)
 
@@ -552,47 +592,73 @@ private struct LSPressStyle: ButtonStyle {
     }
 }
 
-/// A raised card with a 1px edge drawn as two fills (never a stroke). `edge` is the hairline unless a card should stand out.
+/// A grouped block, as in the chat card: a see-through fill with a 1px border. `edge` is the card border unless one should stand out.
 private struct LSCard: ViewModifier {
-    var edge: Color = Theme.hairline.color
+    var edge: Color = Theme.cardBorder.color
     func body(content: Content) -> some View {
         content
-            .background(RoundedRectangle(cornerRadius: Theme.Radius.container - 1, style: .continuous).fill(Theme.surface.color))
             .padding(1)
-            .background(RoundedRectangle(cornerRadius: Theme.Radius.container, style: .continuous).fill(edge))
+            .background(RoundedRectangle(cornerRadius: Theme.Radius.container, style: .continuous).fill(Theme.cardFill.color))
+            .overlay(RoundedRectangle(cornerRadius: Theme.Radius.container, style: .continuous).strokeBorder(edge, lineWidth: 1))
     }
 }
 
+/// The large text box: too tall for a pill, so a rounded block with the same fill and border.
 private struct LSInputBox: ViewModifier {
     func body(content: Content) -> some View {
         content
-            .background(RoundedRectangle(cornerRadius: Theme.Radius.chip, style: .continuous).fill(Theme.surfaceRaised.color))
             .padding(1)
-            .background(RoundedRectangle(cornerRadius: Theme.Radius.chip, style: .continuous).fill(Theme.hairlineStrong.color))
+            .background(RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous).fill(Theme.cardFill.color))
+            .overlay(RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous).strokeBorder(Theme.cardBorder.color, lineWidth: 1))
     }
 }
 
 extension View {
-    fileprivate func lsCard(edge: Color = Theme.hairline.color) -> some View { modifier(LSCard(edge: edge)) }
+    fileprivate func lsCard(edge: Color = Theme.cardBorder.color) -> some View { modifier(LSCard(edge: edge)) }
     fileprivate func lsInputBox() -> some View { modifier(LSInputBox()) }
 }
 
-private struct LSGroupTitle: View {
-    let text: String
-    init(_ text: String) { self.text = text }
+/// A short title above its content, and an optional line under it.
+private struct LSBlock<Content: View>: View {
+    let title: String?
+    var note: String?
+    @ViewBuilder var content: Content
+    init(_ title: String?, note: String? = nil, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.note = note
+        self.content = content()
+    }
     var body: some View {
-        Text(text).mLabelStyle().padding(.bottom, -14)
+        VStack(alignment: .leading, spacing: 8) {
+            if let title {
+                Text(title).mLabelStyle().padding(.horizontal, 4).accessibilityAddTraits(.isHeader)
+            }
+            content
+            if let note {
+                Text(note).font(.geist(12)).foregroundStyle(Theme.inkSecondary.color)
+                    .padding(.horizontal, 4).fixedSize(horizontal: false, vertical: true)
+            }
+        }
     }
 }
 
-/// A card of rows with hairlines between them.
+/// A titled card of rows with hairlines between them.
 private struct LSGroup<Content: View>: View {
+    let title: String?
     @ViewBuilder var content: Content
+    init(_ title: String? = nil, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.content = content()
+    }
     var body: some View {
-        VStack(spacing: 0) {
-            _VariadicView.Tree(LSDividedLayout(line: Theme.hairline.color)) { content }
+        LSBlock(title) {
+            VStack(spacing: 0) {
+                _VariadicView.Tree(LSDividedLayout(line: Theme.cardBorder.color)) { content }
+            }
+            // (so a lit first or last row keeps the card's corners)
+            .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.container, style: .continuous))
+            .lsCard()
         }
-        .lsCard()
     }
 }
 
@@ -608,27 +674,128 @@ private struct LSDividedLayout: _VariadicView_MultiViewRoot {
     }
 }
 
+/// The scroll target of one setting, lit for a moment after "Find a setting" opens it.
+private struct LSMark: ViewModifier {
+    let key: String
+    @Environment(\.lsMarked) private var marked
+    init(_ key: String) { self.key = key }
+    func body(content: Content) -> some View {
+        content
+            .background(RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous)
+                .fill(marked == key ? Theme.cardSelected.color : Color.clear))
+            .id(key)
+    }
+}
+
+/// Label, its one or two line description, and the control at the right.
 private struct LSRow<Control: View>: View {
+    let key: String?
     let title: String
     let detail: String
     @ViewBuilder var control: Control
-    init(_ title: String, _ detail: String, @ViewBuilder control: () -> Control) {
+    /// A setting from the table: its title and scroll target come from there.
+    init(_ key: String, _ detail: String, @ViewBuilder control: () -> Control) {
+        self.key = key
+        self.title = SettingsIndex.title(key)
+        self.detail = detail
+        self.control = control()
+    }
+    /// A row that is not a setting of its own (a confirmation, a number).
+    init(title: String, _ detail: String, @ViewBuilder control: () -> Control) {
+        self.key = nil
         self.title = title
         self.detail = detail
         self.control = control()
     }
     var body: some View {
-        HStack(alignment: .center, spacing: 20) {
+        let row = HStack(alignment: .center, spacing: 16) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(title).font(.geist(13, .medium)).foregroundStyle(Theme.ink.color)
+                Text(detail).font(.geist(12)).foregroundStyle(Theme.inkSecondary.color)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .help(detail)
-            Spacer(minLength: 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
             control
         }
-        .padding(.horizontal, 16).padding(.vertical, 14)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 16).padding(.vertical, 12)
+        .frame(maxWidth: .infinity, minHeight: 60, alignment: .leading)
+        if let key { row.modifier(LSMark(key)) } else { row }
     }
+}
+
+/// One search result: "Save history — General".
+private struct LSResultRow: View {
+    let entry: SettingEntry
+    /// The one Return opens.
+    let first: Bool
+    let action: () -> Void
+    @State private var hover = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Text("\(Text(entry.title).foregroundStyle(Theme.ink.color))\(Text(" — \(entry.section.title)").foregroundStyle(Theme.inkSecondary.color))")
+                    .font(.geist(13))
+                Spacer(minLength: 8)
+                if first {
+                    Text("Return").font(.geist(11)).foregroundStyle(Theme.inkSecondary.color).accessibilityHidden(true)
+                }
+            }
+            .padding(.horizontal, 16).frame(height: 38)
+            .background(hover || first ? Theme.cardHover.color : Color.clear)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(LSPressStyle())
+        .onHover { hover = $0 }
+    }
+}
+
+/// What takes the space: one slim bar, its legend and the total.
+private struct LSStorageUse: View {
+    let report: LibraryUsage.StorageReport
+    private static let shades: [Double] = [1, 0.66, 0.44, 0.26]
+
+    var body: some View {
+        let kinds = LibraryUsage.Kind.allCases
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(SettingsIndex.title("storageUse")).font(.geist(13, .medium)).foregroundStyle(Theme.ink.color)
+                Spacer(minLength: 8)
+                LSNumber(LibraryUsage.bytes(report.total), bold: true)
+            }
+            GeometryReader { geo in
+                let widths = SettingsIndex.barWidths(kinds.map { report[$0].bytes }, width: geo.size.width)
+                HStack(spacing: 2) {
+                    ForEach(Array(kinds.enumerated()), id: \.element.id) { i, kind in
+                        if widths[i] > 0 { Rectangle().fill(shade(i)).frame(width: widths[i]) }
+                    }
+                }
+                .frame(width: geo.size.width, height: geo.size.height, alignment: .leading)
+                .background(report.total == 0 ? Theme.cardBorder.color : Color.clear)
+                .clipShape(Capsule())
+            }
+            .frame(height: 8)
+            .accessibilityHidden(true)
+            HStack(spacing: 16) {
+                ForEach(Array(kinds.enumerated()), id: \.element.id) { i, kind in
+                    let s = report[kind]
+                    HStack(spacing: 6) {
+                        Circle().fill(shade(i)).frame(width: 7, height: 7)
+                        Text(kind.title).font(.geist(12)).foregroundStyle(Theme.inkSecondary.color)
+                        Text(LibraryUsage.bytes(s.bytes)).font(lsMono(12)).foregroundStyle(Theme.ink.color)
+                    }
+                    .fixedSize()
+                    .help("\(s.files) \(s.files == 1 ? "file" : "files")")
+                    .accessibilityElement(children: .combine)
+                }
+                Spacer(minLength: 0)
+            }
+        }
+        .padding(16)
+        .modifier(LSMark("storageUse"))
+    }
+
+    private func shade(_ i: Int) -> Color { Theme.ink.color.opacity(Self.shades[i % Self.shades.count]) }
 }
 
 private struct LSNumber: View {
@@ -651,14 +818,10 @@ private struct LSButton: View {
     }
     var body: some View {
         let destructive = role == .destructive
-        let fg: Color = prominent ? Theme.onAccent.color : (destructive ? Theme.alert.color : Theme.ink.color)
+        let fg: Color = destructive ? Theme.alert.color : (prominent ? Theme.cardSolid.color : Theme.ink.color)
         Button(action: action) {
             Text(title).font(.geist(13, .medium)).foregroundStyle(fg)
-                .padding(.horizontal, 12).frame(height: 26)
-                .background(RoundedRectangle(cornerRadius: Theme.Radius.chip, style: .continuous).fill(prominent ? Theme.accent.color : Theme.surfaceRaised.color))
-                .padding(1)
-                .background(RoundedRectangle(cornerRadius: Theme.Radius.chip, style: .continuous).fill(prominent ? Theme.accent.color : Theme.hairline.color))
-                .contentShape(Rectangle())
+                .pillLook(height: 28, filled: prominent && !destructive)
         }
         .buttonStyle(LSPressStyle())
         .disabled(!enabled)
@@ -666,282 +829,95 @@ private struct LSButton: View {
     }
 }
 
-/// Voice: which engine turns your voice into text, and the Groq key (kept in the macOS Keychain; only whether one is saved
-/// is ever shown). Pictures and tests read `GroqKeys.shared`, which is a store in memory there, never the Keychain.
-private struct LSVoice: View {
-    @AppStorage(Settings.voiceEngineKey) private var engine = VoiceEngine.onDevice.rawValue
-    @State private var hasKey = false
-    @State private var typed = ""
-    @State private var status = ""
-    @State private var testing = false
-    private let keys: GroqKeyStore
-
-    init(keys: GroqKeyStore = GroqKeys.shared) { self.keys = keys }
-
-    var body: some View {
-        LSGroup {
-            LSRow("Voice engine", "What turns your voice into text when you hold the talk key.") {
-                LSChoice(options: [(VoiceEngine.groq.rawValue, VoiceEngine.groq.title), (VoiceEngine.onDevice.rawValue, VoiceEngine.onDevice.title)],
-                         selection: $engine, width: 240)
-            }
-            LSRow("Groq key", "Your Groq API key, kept in the macOS Keychain. Merlin only shows whether one is saved.") {
-                HStack(spacing: 8) {
-                    if hasKey {
-                        Text("Saved").font(.geist(12)).foregroundStyle(Theme.inkSecondary.color)
-                        LSButton(testing ? "Testing…" : "Test", enabled: !testing) { test() }
-                        LSButton("Remove", role: .destructive) {
-                            VoiceDecision.removeKey(keys: keys, settings: .shared)
-                            engine = VoiceEngine.onDevice.rawValue
-                            hasKey = false
-                            status = ""
-                        }
-                    } else {
-                        ZStack(alignment: .leading) {
-                            if typed.isEmpty {
-                                Text("Paste your key").font(.geist(13)).foregroundStyle(Theme.inkTertiary.color).allowsHitTesting(false)
-                            }
-                            SecureField("", text: $typed)
-                                .textFieldStyle(.plain).font(.geist(13)).foregroundStyle(Theme.ink.color)
-                                .onSubmit { save() }
-                        }
-                        .padding(.horizontal, 8).frame(width: 190, height: 26)
-                        .lsInputBox()
-                        LSButton("Save", enabled: !typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) { save() }
-                    }
-                }
-                .fixedSize()
-            }
-            HStack(spacing: 6) {
-                Text("With Groq, your voice audio leaves this Mac.")
-                    .font(.geist(12)).foregroundStyle(Theme.inkSecondary.color)
-                Spacer(minLength: 8)
-                if !status.isEmpty {
-                    Text(status).font(.geist(12, .medium))
-                        .foregroundStyle(status == GroqTranscriber.KeyCheck.works.message ? Theme.ink.color : Theme.alert.color)
-                }
-            }
-            .padding(.horizontal, 16).padding(.vertical, 12)
-        }
-        .onAppear { hasKey = keys.hasKey } // one Keychain read per showing, not one per redraw
-    }
-
-    private func save() {
-        let key = typed
-        typed = "" // the field never keeps the key
-        guard VoiceDecision.saveKey(key, keys: keys, settings: .shared) else { status = "Couldn't save the key"; return }
-        engine = Settings.shared.voiceEngine.rawValue
-        hasKey = true
-        status = ""
-    }
-
-    private func test() {
-        guard let key = keys.read() else { hasKey = false; return }
-        testing = true
-        status = ""
-        Task { @MainActor in
-            let result = await GroqTranscriber.check(key: key, transport: GroqTranscriber.liveTransport)
-            status = result.message
-            testing = false
-        }
-    }
-}
-
-/// The Spotify key: the client ID and secret of Merlin's own Spotify developer app (Keychain; only whether one is saved is
-/// ever shown). The songs card uses it to find songs that are not in My songs, without opening the Spotify app.
-private struct LSSpotifyKey: View {
-    @State private var hasKey = false
-    @State private var id = ""
-    @State private var secret = ""
-    @State private var status = ""
-    @State private var testing = false
-    private let keys: GroqKeyStore
-
-    init(keys: GroqKeyStore = SpotifyKeys.shared) { self.keys = keys }
-
-    private var canSave: Bool {
-        !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !secret.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
-
-    var body: some View {
-        LSGroup {
-            LSRow("Spotify key", "Client ID and secret of your Spotify developer app, kept in the macOS Keychain. The songs card uses it to search Spotify.") {
-                HStack(spacing: 8) {
-                    if hasKey {
-                        Text("Saved").font(.geist(12)).foregroundStyle(Theme.inkSecondary.color)
-                        LSButton(testing ? "Testing…" : "Test", enabled: !testing) { test() }
-                        LSButton("Remove", role: .destructive) {
-                            SpotifyKeys.remove(in: keys)
-                            hasKey = false
-                            status = ""
-                        }
-                    } else {
-                        field("Client ID", text: $id, secure: false)
-                        field("Client secret", text: $secret, secure: true)
-                        LSButton("Save", enabled: canSave) { save() }
-                    }
-                }
-                .fixedSize()
-            }
-            if !status.isEmpty {
-                HStack {
-                    Spacer(minLength: 8)
-                    Text(status).font(.geist(12, .medium))
-                        .foregroundStyle(status == Self.works ? Theme.ink.color : Theme.alert.color)
-                }
-                .padding(.horizontal, 16).padding(.vertical, 12)
-            }
-        }
-        .onAppear { hasKey = SpotifyKeys.pair(keys) != nil } // one Keychain read per showing
-    }
-
-    static let works = "The key works."
-
-    private func field(_ hint: String, text: Binding<String>, secure: Bool) -> some View {
-        ZStack(alignment: .leading) {
-            if text.wrappedValue.isEmpty {
-                Text(hint).font(.geist(13)).foregroundStyle(Theme.inkTertiary.color).allowsHitTesting(false)
-            }
-            Group {
-                if secure { SecureField("", text: text) } else { TextField("", text: text) }
-            }
-            .textFieldStyle(.plain).font(.geist(13)).foregroundStyle(Theme.ink.color)
-            .onSubmit { if canSave { save() } }
-        }
-        .padding(.horizontal, 8).frame(width: 130, height: 26)
-        .lsInputBox()
-    }
-
-    private func save() {
-        let ok = SpotifyKeys.save(id: id, secret: secret, in: keys)
-        id = ""; secret = "" // the fields never keep the key
-        guard ok else { status = "Couldn't save the key"; return }
-        hasKey = true
-        status = ""
-    }
-
-    private func test() {
-        testing = true
-        status = ""
-        let check = SpotifyWebSearch(keys: keys, transport: SpotifyWebSearch.liveTransport)
-        Task { @MainActor in
-            let failure = await check.checkKey()
-            status = failure?.message ?? Self.works
-            if failure == .noKey { hasKey = false }
-            testing = false
-        }
-    }
-}
-
 /// The Answers section: Context and Rules. Each change is saved as you type.
 private struct LSRules: View {
     @AppStorage private var context: String
     @AppStorage private var rules: String
-    @AppStorage private var libraryRules: String
-    @AppStorage private var routines: String
-    @AppStorage private var lockRename: Bool
-    @AppStorage private var lockMove: Bool
 
     init(store: UserDefaults) {
         _context = AppStorage(wrappedValue: "", Settings.contextKey, store: store)
         _rules = AppStorage(wrappedValue: "", Settings.rulesKey, store: store)
-        _libraryRules = AppStorage(wrappedValue: "", Settings.libraryRulesKey, store: store)
-        _routines = AppStorage(wrappedValue: "", Settings.routinesKey, store: store)
-        _lockRename = AppStorage(wrappedValue: true, Settings.lockRenameKey, store: store)
-        _lockMove = AppStorage(wrappedValue: true, Settings.lockAskMoveKey, store: store)
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 24) {
-            LSTextBox(title: "Context", detail: "What Merlin should always remember about you, in every chat.",
+            LSTextBox(key: "context", detail: "What Merlin should always remember about you, in every chat.",
                       placeholder: "I'm a first-year student learning Python and economics. I prefer examples over theory.", text: $context)
-            LSTextBox(title: "Chat rules", detail: "How Merlin must answer in a chat, every time.",
+            LSTextBox(key: "rules", detail: "How Merlin must answer in a chat, every time.",
                       placeholder: "Straight forward answer: no beating around the bush, deliver the idea directly.", text: $rules)
-            LSTextBox(title: "Library rules", detail: "How the Library Assistant should work with your chats, notes and screenshots.",
-                      placeholder: "File anything about exams under Study. Keep titles short.", text: $libraryRules)
-            LSTextBox(title: "Routines", detail: "One routine on each line: a name, a colon, then the steps with a semicolon between them. Say \"run\" and the name.",
-                      placeholder: "Study time: open Notion; start a 50 minute timer; play", text: $routines)
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Hard locks").mLabelStyle()
-                LSGroup {
-                    LSRow("Never delete starred chats", "Always on. The Library refuses to delete a starred chat; unstar it first.") {
-                        HStack(spacing: 8) {
-                            Image(systemName: "lock.fill").font(.system(size: 11)).foregroundStyle(Theme.inkTertiary.color)
-                            LSSwitch(isOn: .constant(Settings.lockKeepStarred)).allowsHitTesting(false).opacity(0.6)
-                        }
-                    }
-                    LSRow("Never rename chats with a locked title", "A chat you named yourself has a locked title. The Assistant won't change it.") {
-                        LSSwitch(isOn: $lockRename)
-                    }
-                    LSRow("Ask before moving chats between sectors", "The Assistant shows what it would move and waits for you to press Apply.") {
-                        LSSwitch(isOn: $lockMove)
-                    }
-                }
-                Text("A rule in a prompt is only a request. A lock is enforced by the app itself, so the Assistant can't get around it.")
-                    .font(.geist(12)).foregroundStyle(Theme.inkSecondary.color).padding(.top, 2)
-            }
         }
     }
 }
 
-/// A large text box with a title, a character count and placeholder text that goes away once you type.
+/// A large text box under its title, with a character count and placeholder text that goes away once you type.
 private struct LSTextBox: View {
-    let title: String
+    let key: String
     let detail: String
     let placeholder: String
     @Binding var text: String
 
     var body: some View {
         let over = text.count > Prompts.maxPersonal
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(title).font(.geist(13, .medium)).foregroundStyle(Theme.ink.color)
-                Spacer(minLength: 8)
-                Text("\(text.count.formatted()) / \(Prompts.maxPersonal.formatted())")
-                    .font(.geist(11).monospacedDigit())
-                    .foregroundStyle(over ? Theme.alert.color : Theme.inkTertiary.color)
-                    .accessibilityLabel("\(text.count) of \(Prompts.maxPersonal) characters")
-            }
-            Text(over ? "Only the first \(Prompts.maxPersonal.formatted()) characters are sent." : detail)
-                .font(.geist(12)).foregroundStyle(over ? Theme.alert.color : Theme.inkSecondary.color)
-            ZStack(alignment: .topLeading) {
-                TextEditor(text: $text)
-                    .font(.geist(13))
-                    .foregroundStyle(Theme.ink.color)
-                    .scrollContentBackground(.hidden)
-                    .padding(.horizontal, 7).padding(.vertical, 8)
-                if text.isEmpty {
-                    Text(placeholder)
-                        .font(.geist(13)).foregroundStyle(Theme.inkTertiary.color)
-                        .padding(.horizontal, 12).padding(.vertical, 8)
-                        .allowsHitTesting(false)
+        let title = SettingsIndex.title(key)
+        LSBlock(title) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    Text(over ? "Only the first \(Prompts.maxPersonal.formatted()) characters are sent." : detail)
+                        .font(.geist(12)).foregroundStyle(over ? Theme.alert.color : Theme.inkSecondary.color)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                    Text("\(text.count.formatted()) / \(Prompts.maxPersonal.formatted())")
+                        .font(.geist(11).monospacedDigit())
+                        .foregroundStyle(over ? Theme.alert.color : Theme.inkTertiary.color)
+                        .accessibilityLabel("\(text.count) of \(Prompts.maxPersonal) characters")
                 }
+                ZStack(alignment: .topLeading) {
+                    TextEditor(text: $text)
+                        .font(.geist(13))
+                        .foregroundStyle(Theme.ink.color)
+                        .scrollContentBackground(.hidden)
+                        .padding(.horizontal, 7).padding(.vertical, 8)
+                        .accessibilityLabel(title)
+                    if text.isEmpty {
+                        Text(placeholder)
+                            .font(.geist(13)).foregroundStyle(Theme.inkTertiary.color)
+                            .padding(.horizontal, 12).padding(.vertical, 8)
+                            .allowsHitTesting(false)
+                    }
+                }
+                .frame(height: 124)
+                .lsInputBox()
             }
-            .frame(height: 124)
-            .lsInputBox()
+            .padding(16)
+            .lsCard()
         }
-        .padding(16)
-        .lsCard()
+        .modifier(LSMark(key))
     }
 }
 
-/// A switch drawn by hand: an ink track when on (the accent is kept for marks), a knob that springs across.
+/// A switch drawn by hand: a white capsule when on (the accent is kept for marks), a knob that springs across.
 private struct LSSwitch: View {
+    let label: String
     @Binding var isOn: Bool
+    init(_ label: String, isOn: Binding<Bool>) { self.label = label; _isOn = isOn }
     var body: some View {
         Button { withAnimation(Motion.still ? nil : Motion.animation(Motion.snappy)) { isOn.toggle() } } label: {
             ZStack(alignment: isOn ? .trailing : .leading) {
-                RoundedRectangle(cornerRadius: Theme.Radius.chip, style: .continuous).fill(isOn ? Theme.ink.color : Theme.hairlineStrong.color).frame(width: 38, height: 22)
-                RoundedRectangle(cornerRadius: Theme.Radius.chip, style: .continuous).fill(isOn ? Theme.canvas.color : Theme.inkTertiary.color).frame(width: 16, height: 16).padding(.horizontal, 3)
+                Capsule(style: .circular).fill(isOn ? Theme.ink.color : Theme.cardFill.color)
+                    .overlay(Capsule(style: .circular).strokeBorder(isOn ? Color.clear : Theme.cardOutline.color, lineWidth: 1))
+                    .frame(width: 38, height: 22)
+                Circle().fill(isOn ? Theme.cardSolid.color : Theme.inkSecondary.color).frame(width: 16, height: 16).padding(.horizontal, 3)
             }
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(LSPressStyle())
+        .accessibilityLabel(label)
         .accessibilityAddTraits(.isToggle)
         .accessibilityValue(isOn ? "On" : "Off")
     }
 }
 
-/// A segmented choice drawn by hand: the picked option sits on the selected surface.
+/// A segmented choice drawn by hand: a capsule track, the picked option a white capsule.
 private struct LSChoice: View {
     let options: [(String, String)]
     @Binding var selection: String
@@ -952,19 +928,18 @@ private struct LSChoice: View {
                 let on = value == selection
                 Button { withAnimation(Motion.still ? nil : Motion.animation(Motion.snappy)) { selection = value } } label: {
                     Text(title).font(.geist(12, on ? .medium : .regular))
-                        .foregroundStyle(on ? Theme.ink.color : Theme.inkSecondary.color)
+                        .foregroundStyle(on ? Theme.cardSolid.color : Theme.inkSecondary.color)
                         .frame(maxWidth: .infinity).padding(.vertical, 5)
-                        .background(RoundedRectangle(cornerRadius: Theme.Radius.chip, style: .continuous).fill(on ? Theme.surfaceSelected.color : Color.clear))
-                        .contentShape(Rectangle())
+                        .background(Capsule(style: .circular).fill(on ? Theme.ink.color : Color.clear))
+                        .contentShape(Capsule(style: .circular))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(LSPressStyle())
                 .accessibilityAddTraits(on ? .isSelected : [])
             }
         }
-        .padding(2)
-        .background(RoundedRectangle(cornerRadius: Theme.Radius.chip, style: .continuous).fill(Theme.surfaceRaised.color))
-        .padding(1)
-        .background(RoundedRectangle(cornerRadius: Theme.Radius.chip, style: .continuous).fill(Theme.hairline.color))
+        .padding(3)
+        .background(Capsule(style: .circular).fill(Theme.cardFill.color))
+        .overlay(Capsule(style: .circular).strokeBorder(Theme.cardBorder.color, lineWidth: 1))
         .frame(width: width)
     }
 }
@@ -983,7 +958,7 @@ private struct LSPeriodCard: View {
                 line("Input", LibraryUsage.compact(totals.input))
                 line("Output", LibraryUsage.compact(totals.output))
                 line("Cached", LibraryUsage.compact(totals.cached))
-                Rectangle().fill(Theme.hairline.color).frame(height: 1)
+                Rectangle().fill(Theme.cardBorder.color).frame(height: 1)
                 line("Cost", LibraryUsage.dollars(totals.cost))
             }
         }
@@ -1017,7 +992,7 @@ private struct LSBarChart: View {
                         let today = i == days.count - 1
                         let h = day.tokens == 0 ? 2 : max(4, height * CGFloat(day.tokens) / CGFloat(peak))
                         Rectangle()
-                            .fill(day.tokens == 0 ? Theme.hairline.color : (today ? Theme.ink.color : Theme.inkTertiary.color))
+                            .fill(day.tokens == 0 ? Theme.cardBorder.color : (today ? Theme.ink.color : Theme.inkTertiary.color))
                             .frame(height: h)
                             .clipShape(RoundedRectangle(cornerRadius: 1.5, style: .continuous))
                             .scaleEffect(x: 1, y: today && pulse ? 1.08 : 1, anchor: .bottom)
@@ -1058,7 +1033,7 @@ private struct LSSplitBar: View {
             let usable = geo.size.width - gap
             HStack(spacing: gap) {
                 if answers + upkeep == 0 {
-                    RoundedRectangle(cornerRadius: 2).fill(Theme.hairline.color)
+                    RoundedRectangle(cornerRadius: 2).fill(Theme.cardBorder.color)
                 } else {
                     if answers > 0 { RoundedRectangle(cornerRadius: 2).fill(Theme.ink.color).frame(width: max(4, usable * CGFloat(answers) / CGFloat(total))) }
                     if upkeep > 0 { RoundedRectangle(cornerRadius: 2).fill(Theme.inkTertiary.color) }
@@ -1131,12 +1106,12 @@ extension LibrarySettingsView {
         storage.binItems = 71
         return LibrarySettingsData(entries: entries, storage: storage, sectorCount: 12,
                                    folder: NSHomeDirectory() + "/Library/Application Support/Merlin/Library",
-                                   localMode: true, now: now)
+                                   now: now)
     }
 
-    /// Draws every section, light and dark, to `dir` as PNGs (`settings-<section>-<light|dark>.png`). Headless: the view is
+    /// Draws every section in the sidebar, light and dark, to `dir` as PNGs (`settings-<section>-<light|dark>.png`). Headless: the view is
     /// hosted in an NSHostingView that is never put in a window, the library and sectors are throwaways, no Claude is called.
-    /// Also draws the page as it sits inside the Library window (`settings-window-<general|sectors|min>-<mode>.png`): the "‹ Library"
+    /// Also draws the page as it sits inside the Library window (`settings-window-<name>-<mode>.png`, search results included): the "‹ Library"
     /// button, and the window's three buttons drawn where macOS puts them. The hidden Library underneath reads a throwaway library.
     @MainActor
     static func renderShots(to dir: URL) {
@@ -1160,16 +1135,20 @@ extension LibrarySettingsView {
         let filledStore = UserDefaults(suiteName: filledName)!
         filledStore.set("Second-year economics student. I know calculus but not statistics yet.", forKey: Settings.contextKey)
         filledStore.set("Straight forward answer: no beating around the bush.\nUse metric units.", forKey: Settings.rulesKey)
-        let modes: [(String, Bool, ColorScheme, NSAppearance)] = [("light", false, .light, NSAppearance(named: .aqua)!),
+        // Both sets draw dark, as the window does in both modes.
+        let modes: [(String, Bool, ColorScheme, NSAppearance)] = [("light", false, .dark, NSAppearance(named: .darkAqua)!),
                                                                  ("dark", true, .dark, NSAppearance(named: .darkAqua)!)]
         for (mode, isDark, scheme, appearance) in modes {
             NSApp.appearance = appearance
-            var pages = Section.allCases.map { (section: $0, file: $0.rawValue, answers: $0 == .rules ? filledStore : emptyStore) }
+            var pages = sidebarGroups.flatMap(\.sections).map { (section: $0, file: $0.rawValue, answers: $0 == .rules ? filledStore : emptyStore) }
             pages.append((section: .rules, file: "rules-empty", answers: emptyStore))
             for (section, file, answers) in pages {
                 let view = LibrarySettingsView(section: section, data: data, sectorStore: store, shot: true, dark: isDark, answersStore: answers)
+                    .libraryLook(frost: false) // as in the window: the card's tint, dark in both modes
+                    .background(Color(white: 0.16))
                     .environment(\.colorScheme, scheme)
-                let size = CGSize(width: 780, height: section == .sectors ? 640 : (section == .usage ? 1500 : 900))
+                let heights: [Section: CGFloat] = [.sectors: 700, .usage: 1100, .storage: 1100, .shortcuts: 1040]
+                let size = CGSize(width: 1000, height: heights[section] ?? 640)
                 var image: CGImage?
                 appearance.performAsCurrentDrawingAppearance {
                     let host = NSHostingView(rootView: view)
@@ -1186,11 +1165,20 @@ extension LibrarySettingsView {
                 try? png.write(to: dir.appendingPathComponent(name))
                 print("  saved \(name)")
             }
-            // Inside the Library window: at its usual size (General, Sectors) and at its smallest (920 × 520).
-            for (file, section, size) in [("general", Section.general, CGSize(width: 1120, height: 700)),
-                                          ("sectors", Section.sectors, CGSize(width: 1120, height: 700)),
-                                          ("min", Section.general, CGSize(width: 920, height: 520))] {
-                let view = inWindowShot(section: section, size: size, dark: isDark, data: data, sectorStore: store, answersStore: emptyStore)
+            // Inside the Library window: at its usual size and at its smallest (920 × 520), and "Find a setting" results.
+            let usual = CGSize(width: 1120, height: 700), smallest = CGSize(width: 920, height: 520)
+            for (file, section, size, query) in [("general", Section.general, usual, ""), ("sectors", .sectors, usual, ""),
+                                                 ("storage", .storage, usual, ""), ("min", .general, smallest, ""),
+                                                 ("min-storage", .storage, smallest, ""), ("min-sectors", .sectors, smallest, ""),
+                                                 ("search", .general, usual, "delete"), ("search-empty", .general, smallest, "zzqx")] {
+                let plain = inWindowShot(section: section, size: size, dark: isDark, data: data, sectorStore: store, answersStore: emptyStore)
+                // The window's page can't be handed a search, so the results are drawn by the page itself, set up the same way.
+                let searched = LibrarySettingsView(data: data, sectorStore: store, shot: true, answersStore: emptyStore,
+                                                   onBack: {}, query: query)
+                    .libraryLook(frost: false).background(Color(white: 0.16))
+                    .frame(width: size.width, height: size.height)
+                    .overlay(alignment: .topLeading) { WindowButtonStandIns(frames: windowButtonFrames(size: size)) }
+                let view = Group { if query.isEmpty { plain } else { searched } }
                     .environment(\.colorScheme, scheme)
                 var image: CGImage?
                 appearance.performAsCurrentDrawingAppearance {
@@ -1273,10 +1261,6 @@ private struct LSShortcuts: View {
     /// The row that was just jumped to, and whether its border is lit right now (it blinks).
     @State private var pulseID: String?
     @State private var pulseOn = false
-    /// A lone modifier pressed and let go while recording (talk can be held on one).
-    @State private var lone = LoneModifierPress()
-    @State private var pointOn: Bool
-    @State private var pointKey: String
     private let live: Bool
     @Environment(\.lsActive) private var pageActive
 
@@ -1284,24 +1268,14 @@ private struct LSShortcuts: View {
     init(store: KeybindStore = .shared, recording: String? = nil, tabDown: Bool = false) {
         self.store = store
         self.live = recording == nil
-        _pointOn = State(initialValue: Settings.shared.pointToAsk)
-        _pointKey = State(initialValue: Settings.shared.pointToAskKey.rawValue)
         _binds = State(initialValue: store.current)
         _recording = State(initialValue: recording)
         _tabDown = State(initialValue: tabDown)
     }
 
-    private static func rowID(_ id: String) -> String { "shortcut-row-" + id }
-
-    /// Fn and Right Option are what dictation apps like to take, so a talk key on one gets a note.
-    static func modifierWarning(_ chord: Chord) -> String? {
-        guard let key = chord.modifierKey, key == 63 || key == 61 else { return nil }
-        return "Another dictation app may use this key."
-    }
-
     var body: some View {
         ScrollViewReader { proxy in
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 24) {
                 let conflicting = binds.conflicting
                 if let first = conflicting.first {
                     HStack(spacing: 12) {
@@ -1312,28 +1286,15 @@ private struct LSShortcuts: View {
                     }
                     .padding(.horizontal, 16).padding(.vertical, 10)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(RoundedRectangle(cornerRadius: Theme.Radius.chip, style: .continuous).strokeBorder(Theme.alert.color, lineWidth: 1))
+                    .background(RoundedRectangle(cornerRadius: Theme.Radius.container, style: .continuous).strokeBorder(Theme.alert.color, lineWidth: 1))
                 }
                 ForEach(ShortcutScope.allCases.filter { !ShortcutCommand.inScope($0).isEmpty }, id: \.self) { scope in
-                    LSGroupTitle(scope.heading)
-                    LSGroup {
+                    LSGroup(scope.heading) {
                         ForEach(ShortcutCommand.inScope(scope)) { command in row(command, proxy) }
                         if scope == .global {
-                            LSRow("Tap Shift twice", "Adds a screenshot of your screen to the open chat, for your next question. Nothing else is typed or changed.") {
-                                LSSwitch(isOn: Binding(get: { binds.doubleShift },
+                            LSRow("doubleShift", "Adds a screenshot of your screen to the open chat, for your next question.") {
+                                LSSwitch("Tap Shift twice", isOn: Binding(get: { binds.doubleShift },
                                                        set: { on in store.update { $0.doubleShift = on } }))
-                            }
-                            LSRow("Point to ask", "Hold Shift on its own, move the pointer over something, and let go to ask about it. Typing capitals and Shift-click work as always.") {
-                                LSSwitch(isOn: Binding(get: { pointOn }, set: { on in pointOn = on; if live { Settings.shared.pointToAsk = on } }))
-                            }
-                            if pointOn {
-                                LSRow("Point to ask key", "Which Shift key starts it.") {
-                                    LSChoice(options: PointKey.allCases.map { ($0.rawValue, $0.title) },
-                                             selection: Binding(get: { pointKey }, set: { key in
-                                                 pointKey = key
-                                                 if live, let k = PointKey(rawValue: key) { Settings.shared.pointToAskKey = k }
-                                             }), width: 260)
-                                }
                             }
                         }
                     }
@@ -1343,7 +1304,6 @@ private struct LSShortcuts: View {
                 }
                 HStack(alignment: .top) {
                     Text("Shortcuts need ⌘, ⌥ or ⌃ (or Tab held, for the ones that work anywhere) so typing never triggers them. Esc cancels. "
-                         + "Talk can also be one modifier key held on its own: press it and let go while recording. "
                          + "If two shortcuts clash, the one higher in this list is used and the other does nothing until you change it.")
                         .font(.geist(12)).foregroundStyle(Theme.inkTertiary.color).fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 12)
@@ -1384,9 +1344,9 @@ private struct LSShortcuts: View {
                     .font(lsMono(13, .medium))
                     .foregroundStyle(isRecording ? Theme.inkSecondary.color : (red ? Theme.alert.color : Theme.ink.color))
                     .padding(.horizontal, 10).frame(minWidth: 70, minHeight: 26)
-                    .background(RoundedRectangle(cornerRadius: Theme.Radius.chip, style: .continuous).fill(Theme.surfaceRaised.color))
-                    .overlay(RoundedRectangle(cornerRadius: Theme.Radius.chip, style: .continuous)
-                        .strokeBorder(isRecording ? Theme.ink.color : (red ? Theme.alert.color : Theme.hairline.color), lineWidth: 1))
+                    .background(Capsule(style: .circular).fill(Theme.cardFill.color))
+                    .overlay(Capsule(style: .circular)
+                        .strokeBorder(isRecording ? Theme.ink.color : (red ? Theme.alert.color : Theme.cardBorder.color), lineWidth: 1))
                     .accessibilityLabel("\(command.title): \(chord.display)\(red ? ", clashes" : "")")
                 LSButton(isRecording ? "Cancel" : "Change") { isRecording ? stop() : start(command) }
                 if !isDefault && !isRecording { LSButton("Reset") { stop(); note = ""; store.reset(command) } }
@@ -1401,17 +1361,14 @@ private struct LSShortcuts: View {
                 if let fixed = clash.fixedUse {
                     Text("Used by \(fixed)").font(.geist(12, .medium)).foregroundStyle(Theme.alert.color)
                 }
-                if let warning = Self.modifierWarning(chord) {
-                    Text(warning).font(.geist(12)).foregroundStyle(Theme.inkSecondary.color)
-                }
             }
         }
         .padding(.horizontal, 16).padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .overlay(RoundedRectangle(cornerRadius: Theme.Radius.chip, style: .continuous)
+        .overlay(RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous)
             .strokeBorder(Theme.alert.color, lineWidth: 2).padding(3)
             .opacity(pulseID == command.id && pulseOn ? 1 : 0).allowsHitTesting(false))
-        .id(Self.rowID(command.id))
+        .modifier(LSMark(SettingsIndex.shortcutID(command)))
     }
 
     /// Scrolls to `command`'s row and blinks its border so the eye finds it. Nothing else happens: you press Change there as usual.
@@ -1419,7 +1376,7 @@ private struct LSShortcuts: View {
         stop()
         note = ""
         let reduce = Motion.reduceMotion
-        withAnimation(reduce ? nil : .easeInOut(duration: 0.3)) { proxy.scrollTo(Self.rowID(command.id), anchor: .center) }
+        withAnimation(reduce ? nil : .easeInOut(duration: 0.3)) { proxy.scrollTo(SettingsIndex.shortcutID(command), anchor: .center) }
         pulseID = command.id
         Task { @MainActor in
             // Reduce Motion: no blinking, the border simply stays lit for a moment.
@@ -1438,19 +1395,10 @@ private struct LSShortcuts: View {
         note = ""
         recording = command.id
         Hotkeys.paused = true // let the window see every key, including the ones Merlin normally takes
-        lone = LoneModifierPress()
-        monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp, .flagsChanged]) { event in
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { event in
             let code = Int64(event.keyCode)
             let global = command.scope == .global // hold-Tab is a global-only idea
-            if event.type == .flagsChanged {
-                // A modifier pressed and let go on its own: talk can be held on it.
-                guard command.allowsModifierOnly,
-                      let key = lone.flags(ModifierKeys.down(UInt64(event.modifierFlags.rawValue))) else { return event }
-                if let why = store.set(.modifierOnly(key), for: command) { note = why } else { note = ""; stop() }
-                return event
-            }
             if event.type == .keyUp { if code == 48 { tabDown = false }; return event }
-            lone.key()
             let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
             if code == 53, mods.isEmpty { stop(); return nil } // Esc
             if global, code == 48, mods.isEmpty { tabDown = true; return nil } // Tab on its own: the first half of a hold-Tab chord
@@ -1482,12 +1430,8 @@ private struct LSSmallButton: View {
     init(_ title: String, action: @escaping () -> Void) { self.title = title; self.action = action }
     var body: some View {
         Button(action: action) {
-            Text(title).font(.geist(12, .medium)).foregroundStyle(Theme.ink.color)
-                .padding(.horizontal, 9).frame(height: 22)
-                .background(RoundedRectangle(cornerRadius: Theme.Radius.chip, style: .continuous).fill(Theme.surfaceRaised.color))
-                .padding(1)
-                .background(RoundedRectangle(cornerRadius: Theme.Radius.chip, style: .continuous).fill(Theme.hairline.color))
-                .contentShape(Rectangle())
+            Text(title).font(.geist(12, .medium))
+                .pillLook(height: 24)
         }
         .buttonStyle(LSPressStyle())
     }
@@ -1508,8 +1452,9 @@ extension LibrarySettingsView {
         clashStore.set(KeybindStore(memory: nil).current.chord(.history), for: .libraryNewChat)
         clashStore.set(Chord(keyCode: 8, command: true), for: .libraryBin)
         let states: [(String, KeybindStore, String?)] = [("defaults", KeybindStore(memory: nil), nil), ("conflict", clashStore, nil),
-                                                         ("recording", KeybindStore(memory: nil), ShortcutCommand.talk.id)]
-        let modes: [(String, ColorScheme, NSAppearance)] = [("light", .light, NSAppearance(named: .aqua)!), ("dark", .dark, NSAppearance(named: .darkAqua)!)]
+                                                         ("recording", KeybindStore(memory: nil), ShortcutCommand.chat.id)]
+        // Both sets draw dark, as the window does in both modes.
+        let modes: [(String, ColorScheme, NSAppearance)] = [("light", .dark, NSAppearance(named: .darkAqua)!), ("dark", .dark, NSAppearance(named: .darkAqua)!)]
         for (mode, scheme, appearance) in modes {
             NSApp.appearance = appearance
             for (state, store, recording) in states {
@@ -1517,8 +1462,8 @@ extension LibrarySettingsView {
                     .frame(width: 560, alignment: .leading)
                     .padding(.horizontal, 36).padding(.vertical, 32)
                     .frame(width: 632, height: 1180, alignment: .topLeading)
-                    .background(Theme.canvas.color)
-                    .environment(\.lsShot, true)
+                    .libraryLook(frost: false)
+                    .background(Color(white: 0.16))
                     .environment(\.colorScheme, scheme)
                 var image: CGImage?
                 appearance.performAsCurrentDrawingAppearance {
@@ -1536,13 +1481,13 @@ extension LibrarySettingsView {
                 print("  saved \(name)")
             }
         }
-        // The same section inside the Library window at its smallest (920 × 520), in the conflict state: "Talk to Merlin" and
+        // The same section inside the Library window at its smallest (920 × 520), in the conflict state: "Open a chat" and
         // "Library" share a chord. The window's own page reads KeybindStore.shared, which is in memory only for this flag.
         let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("merlin-shortcutshots-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: tmp) }
         let sectors = SectorStore(directory: tmp, library: Library(directory: tmp))
         KeybindStore.shared.resetAll()
-        KeybindStore.shared.set(KeybindStore(memory: nil).current.chord(.history), for: .talk)
+        KeybindStore.shared.set(KeybindStore(memory: nil).current.chord(.history), for: .chat)
         defer { KeybindStore.shared.resetAll() }
         for (mode, scheme, appearance) in modes {
             NSApp.appearance = appearance
@@ -1582,33 +1527,30 @@ private struct LSAppearance: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            LSGroup {
-                LSRow("Mode", "System follows your Mac's Light or Dark setting.") {
+        VStack(alignment: .leading, spacing: 24) {
+            LSGroup("Theme") {
+                LSRow("mode", "For menus and alerts. The Library and the answer card stay dark.") {
                     LSChoice(options: AppearanceMode.allCases.map { ($0.rawValue, $0.title) }, selection: modeBinding, width: 210)
                 }
             }
-            LSGroupTitle("Accent colour")
-            VStack(alignment: .leading, spacing: 18) {
-                HStack(spacing: 10) {
-                    ForEach(AccentTheme.presets, id: \.name) { preset in swatch(preset.name, preset.theme) }
+            LSGroup("Colour") {
+                LSRow("accent", "For links and highlights. Reset also puts Mode back to System.") {
+                    LSButton("Reset", enabled: store.choice != .music || store.mode != .system) {
+                        store.setAccent(.music); store.setMode(.system); draft = .music
+                    }
                 }
-                HueSlider(hue: Binding(get: { draft.hue ?? AccentTheme.limeHue },
-                                       set: { draft = AccentTheme(hue: $0) }),
-                          onCommit: { store.setAccent(draft) })
-                    .frame(height: 28)
-                preview
-            }
-            .padding(16)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .lsCard()
-            HStack {
-                Text("Drag along the spectrum for any colour. Text and buttons adjust themselves to stay readable.")
-                    .font(.geist(12)).foregroundStyle(Theme.inkTertiary.color).fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 12)
-                LSButton("Reset", enabled: store.choice != .music || store.mode != .system) {
-                    store.setAccent(.music); store.setMode(.system); draft = .music
+                VStack(alignment: .leading, spacing: 18) {
+                    HStack(spacing: 10) {
+                        ForEach(AccentTheme.presets, id: \.name) { preset in swatch(preset.name, preset.theme) }
+                    }
+                    HueSlider(hue: Binding(get: { draft.hue ?? AccentTheme.limeHue },
+                                           set: { draft = AccentTheme(hue: $0) }),
+                              onCommit: { store.setAccent(draft) })
+                        .frame(height: 28)
+                    preview
                 }
+                .padding(16)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
         .onChange(of: store.revision) { _, _ in draft = store.choice }
@@ -1630,6 +1572,7 @@ private struct LSAppearance: View {
     }
 
     private func isSame(_ a: AccentTheme, _ b: AccentTheme) -> Bool {
+        if a.followsMusic != b.followsMusic { return false } // cyan and lime both have no hue
         switch (a.hue, b.hue) {
         case (nil, nil): return true
         case let (x?, y?): return abs(x - y) < 0.004
@@ -1637,17 +1580,10 @@ private struct LSAppearance: View {
         }
     }
 
-    /// How the chosen colour looks in use: a fill with its ink, and a link.
+    /// How the chosen colour looks in use: a link and a highlight.
     private var preview: some View {
         let dark = scheme == .dark
         return HStack(spacing: 16) {
-            HStack(spacing: 6) {
-                Image(systemName: "arrow.up").font(.system(size: 11, weight: .semibold))
-                Text("Send").font(.geist(13, .medium))
-            }
-            .foregroundStyle(Color(nsColor: draft.onFill))
-            .padding(.horizontal, 14).frame(height: 30)
-            .background(RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous).fill(Color(nsColor: draft.fill)))
             Text("A link in an answer").font(.geist(13, .medium)).foregroundStyle(Color(nsColor: draft.text(dark: dark)))
             Text("Highlight").font(.geist(13))
                 .foregroundStyle(Theme.ink.color)
@@ -1671,7 +1607,7 @@ private struct HueSlider: View {
                     .fill(LinearGradient(colors: stride(from: 0.0, through: 1.0, by: 0.05).map { Color(hue: $0, saturation: 0.76, brightness: 1) },
                                          startPoint: .leading, endPoint: .trailing))
                     .frame(height: 12)
-                    .overlay(Capsule().strokeBorder(Theme.hairline.color, lineWidth: 1))
+                    .overlay(Capsule().strokeBorder(Theme.cardBorder.color, lineWidth: 1))
                 Circle().fill(Color(hue: hue, saturation: 0.76, brightness: 1))
                     .frame(width: knob, height: knob)
                     .overlay(Circle().strokeBorder(Color.white, lineWidth: 2.5))

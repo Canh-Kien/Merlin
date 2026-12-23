@@ -11,38 +11,9 @@ struct Chord: Codable, Equatable {
     var option = false
     var control = false
     var holdTab = false
-    /// A modifier key held on its own (the whole chord is that one key, left and right are different keys). Only hold
-    /// commands like talk can use one. Absent in older saved data, which still loads.
-    var modifierKey: Int64? = nil
-
-    /// A chord that is one modifier key held on its own, like Right ⌃ or Fn.
-    static func modifierOnly(_ code: Int64) -> Chord { Chord(keyCode: -1, modifierKey: code) }
-
-    /// The modifier keys talk can be held on: Option, Control, Command (left and right) and Fn. Shift is kept for
-    /// point to ask and the double-Shift screenshot; Caps Lock locks.
-    static let holdableModifiers: Set<Int64> = [58, 61, 59, 62, 55, 54, 63]
-
-    /// The name of a modifier key, left and right told apart.
-    static func modifierName(_ code: Int64) -> String {
-        switch code {
-        case 58: return "Left ⌥"
-        case 61: return "Right ⌥"
-        case 59: return "Left ⌃"
-        case 62: return "Right ⌃"
-        case 55: return "Left ⌘"
-        case 54: return "Right ⌘"
-        case 56: return "Left ⇧"
-        case 60: return "Right ⇧"
-        case 63: return "Fn"
-        case 57: return "Caps Lock"
-        default: return "Key \(code)"
-        }
-    }
-
-    /// Exact match on the four modifiers (caps lock, fn and the like don't count). A modifier-only chord never matches a keyDown.
+    /// Exact match on the four modifiers (caps lock, fn and the like don't count).
     func matches(keyCode: Int64, flags: CGEventFlags, tabHeld: Bool) -> Bool {
-        modifierKey == nil
-            && keyCode == self.keyCode
+        keyCode == self.keyCode
             && flags.contains(.maskCommand) == command && flags.contains(.maskShift) == shift
             && flags.contains(.maskAlternate) == option && flags.contains(.maskControl) == control
             && (!holdTab || tabHeld)
@@ -52,7 +23,6 @@ struct Chord: Codable, Equatable {
     var isUsable: Bool { holdTab || command || option || control }
 
     var display: String {
-        if let modifierKey { return Self.modifierName(modifierKey) }
         return (holdTab ? "Tab + " : "") + (control ? "⌃" : "") + (option ? "⌥" : "") + (shift ? "⇧" : "") + (command ? "⌘" : "")
             + Self.keyName(keyCode)
     }
@@ -62,7 +32,7 @@ struct Chord: Codable, Equatable {
 
     /// The same chord as a SwiftUI shortcut (US key layout), or nil for a key SwiftUI can't name (F-keys) or a hold-Tab chord.
     var keyboardShortcut: KeyboardShortcut? {
-        guard !holdTab, modifierKey == nil, let key = Self.swiftUIKey(keyCode) else { return nil }
+        guard !holdTab, let key = Self.swiftUIKey(keyCode) else { return nil }
         var mods: EventModifiers = []
         if command { mods.insert(.command) }
         if shift { mods.insert(.shift) }
@@ -90,7 +60,7 @@ struct Chord: Codable, Equatable {
 
     /// How an `NSMenuItem` shows this chord: its key and modifiers, or nil when a menu can't (hold-Tab chords, F-keys).
     var menuEquivalent: (key: String, mask: NSEvent.ModifierFlags)? {
-        guard !holdTab, modifierKey == nil else { return nil }
+        guard !holdTab else { return nil }
         let key: String
         switch keyCode {
         case 36: key = "\r"
@@ -187,16 +157,12 @@ struct ShortcutCommand: Equatable, Identifiable {
         detail: "Hold the first key, then press the second, and drag over what you want to ask about.", defaultChord: Chord(keyCode: 42, holdTab: true))
     static let chat = ShortcutCommand(id: "chat", scope: .global, title: "Open a chat",
         detail: "Open (or put away) a chat at your mouse.", defaultChord: Chord(keyCode: 48, shift: true, option: true))
-    static let talk = ShortcutCommand(id: "talk", scope: .global, title: "Talk to Merlin",
-        detail: "Hold to talk, let go to send.", defaultChord: Chord(keyCode: 12, holdTab: true))
     static let history = ShortcutCommand(id: "history", scope: .global, title: "Library",
         detail: "Open or close the Library.", defaultChord: Chord(keyCode: 37, command: true, shift: true))
-    static let engine = ShortcutCommand(id: "engine", scope: .global, title: "Switch model",
-        detail: "Move the open chat between Claude and the model on this Mac.", defaultChord: Chord(keyCode: 37, shift: true, control: true))
-    /// Opens the hidden edge panel pinned (it stays until Esc or a click outside), so the keyboard works without the hover.
+    /// Folds or unfolds the chat sidebar. The id stays "edgePanel", so a chord saved for it still loads.
     /// Tab + ] sits beside Merlin's other Tab chord (Tab + \ snips) and clashes with nothing in `Keybinds.fixed`.
-    static let edgePanel = ShortcutCommand(id: "edgePanel", scope: .global, title: "Show chats and notes",
-        detail: "Open the panel at the right screen edge with your chats and notes. Esc or a click outside closes it.", defaultChord: Chord(keyCode: 30, holdTab: true))
+    static let edgePanel = ShortcutCommand(id: "edgePanel", scope: .global, title: "Fold the chat sidebar",
+        detail: "Fold the chat sidebar to a strip of dots, or unfold it.", defaultChord: Chord(keyCode: 30, holdTab: true))
 
     // In the Library window.
     static let libraryNewChat = ShortcutCommand(id: "library.newChat", scope: .library, title: "New chat",
@@ -219,14 +185,12 @@ struct ShortcutCommand: Equatable, Identifiable {
 
     /// Every command, in the order they're listed and in the order they win a clash (globals first).
     /// There are no chat-window commands yet: the chat's only keys are Esc and Return, which stay fixed.
-    static let all: [ShortcutCommand] = [snip, chat, talk, history, engine, edgePanel,
+    static let all: [ShortcutCommand] = [snip, chat, history, edgePanel,
                                          libraryNewChat, librarySearch, librarySearchAlt, libraryMove, libraryBin,
                                          libraryOpenSettings, libraryBack]
 
     static func named(_ id: String) -> ShortcutCommand? { all.first { $0.id == id } }
 
-    /// Only a hold command can be one modifier key on its own (held, then let go). Today that is talk.
-    var allowsModifierOnly: Bool { id == Self.talk.id }
     static func inScope(_ scope: ShortcutScope) -> [ShortcutCommand] { all.filter { $0.scope == scope } }
 }
 
@@ -238,13 +202,6 @@ struct Keybinds: Codable, Equatable {
     var chords: [String: Chord]
     /// Tap Shift twice, quickly, to add a screenshot of your screen to the open chat.
     var doubleShift = true
-    /// Set once talk has moved from its first default (⌘⇧V) to Tab + Q. Missing in older saved data (read as nil), which
-    /// is how the one-time move knows it hasn't happened yet. After that a ⌘⇧V you pick yourself is kept.
-    var talkMoved: Bool? = true
-
-    /// Talk's first default, before it moved to Tab + Q.
-    static let oldTalkDefault = Chord(keyCode: 9, command: true, shift: true)
-
     static let defaults = Keybinds(chords: Dictionary(uniqueKeysWithValues: ShortcutCommand.all.map { ($0.id, $0.defaultChord) }))
 
     func chord(_ id: String) -> Chord { chords[id] ?? ShortcutCommand.named(id)?.defaultChord ?? Chord(keyCode: -1) }
@@ -324,12 +281,6 @@ struct Keybinds: Codable, Equatable {
 
     /// Why `chord` can never work for `command` (so it's refused), or nil. A clash isn't one: that's saved and shown in red.
     static func problem(_ chord: Chord, for command: ShortcutCommand) -> String? {
-        if let key = chord.modifierKey {
-            guard command.allowsModifierOnly else { return "A modifier key can't be a shortcut on its own. Press it together with another key." }
-            if key == 56 || key == 60 { return "Shift on its own is kept for point to ask and the double-Shift screenshot. Pick another key." }
-            guard Chord.holdableModifiers.contains(key) else { return "\(Chord.modifierName(key)) can't be held on its own. Use Option, Control, Command or Fn." }
-            return nil
-        }
         if Chord.modifierKeyCodes.contains(chord.keyCode) { return "A modifier key can't be a shortcut on its own. Press it together with another key." }
         if command.scope != .global && chord.holdTab { return "Holding Tab only works for shortcuts that work anywhere." }
         if command.scope == .global {
@@ -380,12 +331,6 @@ final class KeybindStore {
         var merged = Keybinds.defaults
         for (k, v) in saved.chords where Keybinds.defaults.chords[k] != nil { merged.chords[k] = v }
         merged.doubleShift = saved.doubleShift
-        // Once only: talk on the old default (or not saved at all) moves to the new default. Any other choice is kept.
-        if saved.talkMoved != true {
-            let talk = saved.chords[ShortcutCommand.talk.id]
-            if talk == nil || talk == Keybinds.oldTalkDefault { merged.chords[ShortcutCommand.talk.id] = ShortcutCommand.talk.defaultChord }
-        }
-        merged.talkMoved = true
         return merged
     }
 
@@ -491,130 +436,6 @@ struct DoubleShift {
 
     /// A key was typed or a button clicked: that Shift was for something else.
     mutating func interrupt() { lastPress = nil }
-}
-
-/// Which modifier keys are down, left and right told apart, read from an event's flags (the device bits macOS adds).
-enum ModifierKeys {
-    private static let bits: [(UInt64, Int64)] = [
-        (UInt64(NX_DEVICELCTLKEYMASK), 59), (UInt64(NX_DEVICERCTLKEYMASK), 62),
-        (UInt64(NX_DEVICELSHIFTKEYMASK), 56), (UInt64(NX_DEVICERSHIFTKEYMASK), 60),
-        (UInt64(NX_DEVICELCMDKEYMASK), 55), (UInt64(NX_DEVICERCMDKEYMASK), 54),
-        (UInt64(NX_DEVICELALTKEYMASK), 58), (UInt64(NX_DEVICERALTKEYMASK), 61),
-        (CGEventFlags.maskSecondaryFn.rawValue, 63),
-    ]
-
-    /// The key codes of every modifier key held in `raw` (CGEventFlags or NSEvent.ModifierFlags raw value).
-    static func down(_ raw: UInt64) -> Set<Int64> { Set(bits.filter { raw & $0.0 != 0 }.map(\.1)) }
-
-    /// The flags macOS would send with these keys held (for the tests' made-up events).
-    static func flags(_ keys: Set<Int64>) -> CGEventFlags {
-        var raw: UInt64 = 0
-        for (bit, code) in bits where keys.contains(code) { raw |= bit }
-        if keys.contains(59) || keys.contains(62) { raw |= CGEventFlags.maskControl.rawValue }
-        if keys.contains(56) || keys.contains(60) { raw |= CGEventFlags.maskShift.rawValue }
-        if keys.contains(55) || keys.contains(54) { raw |= CGEventFlags.maskCommand.rawValue }
-        if keys.contains(58) || keys.contains(61) { raw |= CGEventFlags.maskAlternate.rawValue }
-        return CGEventFlags(rawValue: raw)
-    }
-}
-
-/// One modifier key held on its own: the rule for talk on a lone modifier (150 ms) and for point to ask (Shift, 200 ms
-/// and 40 points of movement). It only decides; the caller passes the time and the pointer, so tests need no real time.
-///
-/// - The key goes down with nothing else held: a hold is pending.
-/// - It starts once the key has been down `delay` seconds AND the pointer has travelled `minMove` points (checked on `tick`).
-/// - Before that, another modifier, a key or a click drops it silently (Control+C, a capital, Shift-click stay normal).
-/// - Once started: letting go ends it (send); another modifier, a key or a click cancels it.
-/// - After a drop or cancel nothing restarts until the key is let go and pressed again.
-struct ModifierHold {
-    enum Output: Equatable { case none, start, end, cancel }
-    enum Phase: Equatable { case idle, pending, active }
-
-    /// The keys that count (one is enough: "either Shift" is both).
-    var keys: Set<Int64>
-    let delay: TimeInterval
-    let minMove: CGFloat
-    private(set) var phase: Phase = .idle
-    private var downAt: TimeInterval = 0
-    private var origin: CGPoint = .zero
-    private var travelled: CGFloat = 0
-    private var mineDown: Set<Int64> = []
-
-    init(keys: Set<Int64>, delay: TimeInterval, minMove: CGFloat = 0) {
-        self.keys = keys
-        self.delay = delay
-        self.minMove = minMove
-    }
-
-    var isBusy: Bool { phase != .idle }
-    var isActive: Bool { phase == .active }
-    /// Where the pointer was when the key went down.
-    var startPoint: CGPoint { origin }
-
-    /// The modifiers changed. `down` is every modifier key held now; keys in `ignoring` (the other hold's key) don't count.
-    mutating func modifiers(_ down: Set<Int64>, ignoring: Set<Int64> = [], at time: TimeInterval, mouse: CGPoint = .zero) -> Output {
-        let mine = down.intersection(keys)
-        let others = down.subtracting(keys).subtracting(ignoring)
-        let was = mineDown
-        mineDown = mine
-        switch phase {
-        case .idle:
-            if was.isEmpty, mine.count == 1, others.isEmpty {
-                phase = .pending
-                downAt = time
-                origin = mouse
-                travelled = 0
-            }
-            return .none
-        case .pending:
-            if mine.count == 1, mine == was, others.isEmpty { return .none }
-            phase = .idle
-            return .none
-        case .active:
-            if mine.isEmpty { phase = .idle; return .end }
-            if !others.isEmpty || mine != was { phase = .idle; return .cancel }
-            return .none
-        }
-    }
-
-    /// Time passed or the pointer moved (nil: it didn't). Returns `.start` the moment both thresholds are met.
-    mutating func tick(at time: TimeInterval, mouse: CGPoint? = nil) -> Output {
-        guard phase == .pending else { return .none }
-        if let mouse { travelled = max(travelled, hypot(mouse.x - origin.x, mouse.y - origin.y)) }
-        guard time - downAt >= delay, time >= downAt, travelled >= minMove else { return .none }
-        phase = .active
-        return .start
-    }
-
-    /// A key was typed, a button clicked, or the wheel scrolled.
-    mutating func interrupt() -> Output {
-        defer { phase = .idle }
-        return phase == .active ? .cancel : .none
-    }
-
-    /// Forget everything (the event tap was turned off and on, so a key-up may have been missed).
-    mutating func reset() {
-        phase = .idle
-        mineDown = []
-    }
-}
-
-/// The Shortcuts recorder's rule for a lone modifier: one modifier key pressed and let go with nothing else in between.
-struct LoneModifierPress {
-    private var candidate: Int64?
-    private var previous: Set<Int64> = []
-
-    /// The modifiers changed. Returns the key the moment a lone press is let go.
-    mutating func flags(_ down: Set<Int64>) -> Int64? {
-        defer { previous = down }
-        if previous.isEmpty, down.count == 1 { candidate = down.first; return nil }
-        if down.isEmpty, let key = candidate { candidate = nil; return key }
-        if down.count > 1 { candidate = nil }
-        return nil
-    }
-
-    /// A normal key was pressed: the modifier was part of a chord.
-    mutating func key() { candidate = nil }
 }
 
 extension Hotkeys.Action {

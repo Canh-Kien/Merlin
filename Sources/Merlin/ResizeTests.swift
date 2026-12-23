@@ -24,9 +24,10 @@ extension FeatureTests {
               && R.zone(at: CGPoint(x: 200, y: 7), in: size) == nil)
         check("resize zone: the middle is not a zone", R.zone(at: CGPoint(x: 200, y: 150), in: size) == nil)
         check("resize zone: the top edge is not a zone", R.zone(at: CGPoint(x: 200, y: 299), in: size) == nil)
-        check("resize zone: the header wins in the top 40 pt, even on a side edge",
-              R.zone(at: CGPoint(x: 2, y: 270), in: size) == nil && R.zone(at: CGPoint(x: 398, y: 261), in: size) == nil
-              && R.zone(at: CGPoint(x: 2, y: 260), in: size) == .left)
+        let edge = size.height - R.header // the header strip starts here
+        check("resize zone: the header wins in its top strip, even on a side edge",
+              R.zone(at: CGPoint(x: 2, y: edge + 10), in: size) == nil && R.zone(at: CGPoint(x: 398, y: edge + 1), in: size) == nil
+              && R.zone(at: CGPoint(x: 2, y: edge), in: size) == .left)
         check("resize zone: outside the window is nothing", R.zone(at: CGPoint(x: -1, y: 150), in: size) == nil)
 
         // Resize maths (screen coordinates, origin bottom-left).
@@ -84,25 +85,22 @@ extension FeatureTests {
 
         // The start size.
         typealias S = ChatStartSize
-        check("start size: nothing saved is the default width", S.resolve(saved: nil, isVideo: false, screen: screen) == nil)
+        check("start size: nothing saved is the default width", S.resolve(saved: nil, screen: screen) == nil)
         check("start size: a sane saved width carries over (the height never does: it fits the content)",
-              S.resolve(saved: CGSize(width: 500, height: 900), isVideo: false, screen: screen) == 500
+              S.resolve(saved: CGSize(width: 500, height: 900), screen: screen) == 500
               && AskPanelController.width == S.defaultWidth)
-        check("start size: a video always starts at its large auto size",
-              S.resolve(saved: CGSize(width: 500, height: 900), isVideo: true, screen: screen) == nil
-              && S.resolve(saved: CGSize(width: 800, height: 600), isVideo: true, screen: screen) == nil)
         check("start size: a saved width under the minimum opens at the minimum",
-              S.resolve(saved: CGSize(width: 100, height: 100), isVideo: false, screen: screen) == R.minSize.width)
+              S.resolve(saved: CGSize(width: 100, height: 100), screen: screen) == R.minSize.width)
         check("start size: an oversize saved value (a filled screen) opens at the default width",
-              S.resolve(saved: CGSize(width: 1440, height: 875), isVideo: false, screen: screen) == nil
-              && S.resolve(saved: CGSize(width: 611, height: 260), isVideo: false, screen: screen) == nil
-              && S.resolve(saved: CGSize(width: 2000, height: 300), isVideo: false, screen: screen) == nil)
+              S.resolve(saved: CGSize(width: 1440, height: 875), screen: screen) == nil
+              && S.resolve(saved: CGSize(width: 611, height: 260), screen: screen) == nil
+              && S.resolve(saved: CGSize(width: 2000, height: 300), screen: screen) == nil)
         check("start size: the limit is 1.5 x the default and 60% of the screen",
-              S.resolve(saved: CGSize(width: 570, height: 660), isVideo: false, screen: screen) == 570
-              && S.resolve(saved: CGSize(width: 500, height: 400), isVideo: false, screen: CGRect(x: 0, y: 0, width: 800, height: 600)) == nil)
+              S.resolve(saved: CGSize(width: 570, height: 660), screen: screen) == 570
+              && S.resolve(saved: CGSize(width: 500, height: 400), screen: CGRect(x: 0, y: 0, width: 800, height: 600)) == nil)
         check("start size: an invalid saved width is rejected",
-              S.resolve(saved: CGSize(width: CGFloat.nan, height: 400), isVideo: false, screen: screen) == nil
-              && S.resolve(saved: CGSize(width: CGFloat.infinity, height: 400), isVideo: false, screen: screen) == nil)
+              S.resolve(saved: CGSize(width: CGFloat.nan, height: 400), screen: screen) == nil
+              && S.resolve(saved: CGSize(width: CGFloat.infinity, height: 400), screen: screen) == nil)
         do {
             // After an oversize value opens a chat at the default width, a hand resize still works and is saved.
             let opened = CGRect(x: 400, y: 300, width: S.defaultWidth, height: 200)
@@ -111,7 +109,7 @@ extension FeatureTests {
                   dragged.size == CGSize(width: S.defaultWidth + 120, height: 350)
                   && S.shouldSave(size: dragged.size, startedFilled: false, screen: screen)
                   && !S.shouldSave(size: CGSize(width: 900, height: 400), startedFilled: false, screen: screen)
-                  && S.resolve(saved: dragged.size, isVideo: false, screen: screen) == S.defaultWidth + 120)
+                  && S.resolve(saved: dragged.size, screen: screen) == S.defaultWidth + 120)
         }
         do {
             // Fill, then drag an edge: the chat keeps its new size, but new chats don't start from it.
@@ -123,7 +121,7 @@ extension FeatureTests {
             check("fill: a drag that starts on a filled chat is not saved for the next chat",
                   startedFilled && !S.shouldSave(size: CGSize(width: 400, height: 300), startedFilled: startedFilled, screen: screen))
             check("fill: a filled size saved by an old build still opens the next chat at the default width",
-                  S.resolve(saved: dragged.size, isVideo: false, screen: screen) == nil)
+                  S.resolve(saved: dragged.size, screen: screen) == nil)
         }
 
         // Saved size and the one-time migration from `largePopup`.
@@ -159,15 +157,10 @@ extension FeatureTests {
             s.chatSize = CGSize(width: 640, height: 480)
             check("saved size: a second reader of the same store sees it (640 is too wide, so the next chat ignores it)",
                   Settings(defaults: d).chatSize == CGSize(width: 640, height: 480)
-                  && ChatStartSize.resolve(saved: Settings(defaults: d).chatSize, isVideo: false, screen: screen) == nil) // 640 > 570
+                  && ChatStartSize.resolve(saved: Settings(defaults: d).chatSize, screen: screen) == nil) // 640 > 570
             s.chatSize = CGSize(width: 500, height: 480)
             check("saved size: a sane saved width is what the next chat starts at",
-                  ChatStartSize.resolve(saved: Settings(defaults: d).chatSize, isVideo: false, screen: screen) == 500)
-            let spec = LibraryAssistant.settingSpecs.first { $0.key == "largePopup" }
-            check("assistant setting: largePopup reads on while a size is saved", spec?.read(s) == "on")
-            check("assistant setting: off clears the saved size", spec?.write(s, "off") == true && s.chatSize == nil && spec?.read(s) == "off")
-            check("assistant setting: on saves the old big size", spec?.write(s, "on") == true && s.chatSize == Settings.largeChatSize)
-            check("assistant setting: nonsense is refused", spec?.write(s, "maybe") == false)
+                  ChatStartSize.resolve(saved: Settings(defaults: d).chatSize, screen: screen) == 500)
         }
 
         guard ProcessInfo.processInfo.environment["MERLIN_HEADLESS_TESTS"] == nil else { return }
@@ -242,7 +235,7 @@ extension FeatureTests {
         RunLoop.current.run(until: Date().addingTimeInterval(0.1))
         check("resize (real events): the chat's content follows the window's size", abs(host.frame.width - panel.frame.width) < 0.5)
 
-        // The header still moves the window (empty header space, middle of the row).
+        // The header still moves the window (the middle of the row, where a pill may sit).
         f = panel.frame
         let empty = NSPoint(x: f.midX, y: f.maxY - 26)
         drag(from: empty, by: NSPoint(x: 10, y: -10))
@@ -252,7 +245,8 @@ extension FeatureTests {
 
         // A double-click on empty header space fills (once); a single click does nothing.
         f = panel.frame
-        let mid = NSPoint(x: f.midX, y: f.maxY - 26)
+        // (the title side: the pills fill the right of the header, and the spark, title and status line take no clicks)
+        let mid = NSPoint(x: f.minX + 80, y: f.maxY - 26)
         click(mid, clicks: 1)
         let afterSingle = fills
         click(mid, clicks: 2)

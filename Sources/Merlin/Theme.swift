@@ -1,6 +1,15 @@
 import AppKit
 import SwiftUI
 
+/// Set inside the chat popup, so blocks drawn in other windows too (tables, code) take the card's warm colours there.
+private struct OnCardKey: EnvironmentKey { static let defaultValue = false }
+extension EnvironmentValues {
+    var onCard: Bool {
+        get { self[OnCardKey.self] }
+        set { self[OnCardKey.self] = newValue }
+    }
+}
+
 /// 60-30-10 (2026-11-26): light grey and off-white surfaces (60 %), dark charcoal ink and dark surfaces (30 %), one
 /// electric accent (10 %): cyan #00E5FF, or the playing song's cover colour (`AccentTheme.music`). Dark mode swaps the
 /// first two (charcoal surfaces, off-white ink). Every colour in the UI comes from here. (The contrast table below is from
@@ -63,8 +72,6 @@ enum Theme {
     }
 
     // Surfaces
-    /// Panel tint over the blur.
-    static let surfaceTint = token(0xF2F3F5, 0x17181B, lightAlpha: 0.80, darkAlpha: 0.82)
     /// Solid canvas: for windows that are not frosted (the library).
     static let canvas = token(0xF2F3F5, 0x17181B)
     /// Sidebars, cards.
@@ -78,10 +85,13 @@ enum Theme {
     /// Focused / active borders, grid ticks.
     static let hairlineStrong = Token(light: NSColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.18), dark: NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.16))
 
+    /// Behind inline code: the raised surface in light; in dark a see-through wash, so it takes the popup card's warmth.
+    static let inlineCode = token(0xE6E8EB, 0xFFFFFF, darkAlpha: 0.09)
+
     // Text
     static let ink = token(0x1F2124, 0xF4F5F2)
-    static let inkSecondary = token(0x4E5157, 0xB0B3B8)
-    static let inkTertiary = token(0x62656B, 0x93969C)
+    static let inkSecondary = token(0x4E5157, 0xBCBFC4)
+    static let inkTertiary = token(0x62656B, 0xA4A7AD) // 4.5:1 on the card's see-through fields too
 
     // The accent: used rarely (focus ring, the live indicator, one primary button). Fills/marks only in light.
     // All four follow the colour chosen in Settings → Appearance (lime unless changed).
@@ -91,6 +101,29 @@ enum Theme {
     static let accentText = Token(light: { ThemeStore.shared.accent.text(dark: false) }, dark: { ThemeStore.shared.accent.text(dark: true) })
     /// Drop targets, focus glow only.
     static let accentWash = Token(light: { ThemeStore.shared.accent.wash(dark: false) }, dark: { ThemeStore.shared.accent.wash(dark: true) })
+
+    // The chat popup: a warm dark frosted card in both appearances, so each of these has one value.
+    /// Warm dark grey tint over the blur.
+    static let card = token(0x2E2B28, 0x2E2B28, lightAlpha: 0.70, darkAlpha: 0.70)
+    /// The same colour without the blur behind it (pictures of the card, and text on a white pill).
+    static let cardSolid = token(0x2E2B28, 0x2E2B28)
+    /// The card's soft border, the composer's fill, and the outline of a pill button.
+    static let cardBorder = token(0xFFFFFF, 0xFFFFFF, lightAlpha: 0.13, darkAlpha: 0.13)
+    static let cardFill = token(0xFFFFFF, 0xFFFFFF, lightAlpha: 0.08, darkAlpha: 0.08)
+    static let cardOutline = token(0xFFFFFF, 0xFFFFFF, lightAlpha: 0.24, darkAlpha: 0.24)
+    /// Tables and code blocks inside the card: one warm step up from the card.
+    static let cardInset = token(0x37332F, 0x37332F)
+    /// The orange of the popup's spark and highlight-type icon.
+    static let spark = token(0xE08060, 0xE08060)
+
+    // The Library: the same warm card, as a window.
+    /// The window's tint over the blur: the card's colour, denser, because whole pages are read on it.
+    static let libraryTint = token(0x2E2B28, 0x2E2B28, lightAlpha: 0.88, darkAlpha: 0.88)
+    /// A hovered row, and the selected one (meta text on a selected row is inkSecondary).
+    static let cardHover = token(0xFFFFFF, 0xFFFFFF, lightAlpha: 0.05, darkAlpha: 0.05)
+    /// The bubble around your own question in a chat.
+    static let bubbleMine = token(0xFFFFFF, 0xFFFFFF, lightAlpha: 0.14, darkAlpha: 0.14)
+    static let cardSelected = token(0xFFFFFF, 0xFFFFFF, lightAlpha: 0.10, darkAlpha: 0.10)
 
     // Status
     static let done = accentText
@@ -110,6 +143,8 @@ enum Theme {
         static let chip: CGFloat = 6
         static let control: CGFloat = 10
         static let container: CGFloat = 16
+        /// The chat popup and the Library's large surfaces.
+        static let card: CGFloat = 22
     }
 
     /// A count as text: no zero padding, nothing at 0 (so a section with nothing in it shows no number).
@@ -144,14 +179,12 @@ extension Font {
     static var mBody: Font { .geist(14) }
     /// Geist 18 semibold (-0.2): titles. 24pt lines.
     static var mHeading: Font { .geist(18, .semibold) }
-    /// Geist 28 semibold (-0.6): Desk greeting, page titles. 32pt lines.
+    /// Geist 28 semibold (-0.6): page titles. 32pt lines.
     static var mDisplay: Font { .geist(28, .semibold) }
     /// Geist Italic 14: the selected passage. 22pt lines.
     static var mQuote: Font { .geistItalic(14) }
     /// Geist Mono 13: code. 20pt lines.
     static var mCode: Font { .geistMono(13) }
-    /// Geist Mono 12, monospaced digits: numbers that change.
-    static var mNum: Font { .geistMono(12).monospacedDigit() }
 }
 
 extension View {
@@ -194,7 +227,7 @@ extension NSVisualEffectView {
     /// The frosted popover material behind a floating window's content, clipped to rounded corners.
     static func popoverBackdrop(radius: CGFloat) -> NSVisualEffectView {
         let effect = NSVisualEffectView()
-        effect.material = .popover
+        effect.material = .hudWindow
         effect.blendingMode = .behindWindow
         effect.state = .active
         effect.wantsLayer = true

@@ -14,7 +14,7 @@ extension NSScreen {
 /// One screenshot per agent, taken when you click the ?. Merlin's own windows are never included.
 enum ScreenCapture {
     /// Claude downsizes anything bigger than this on the long edge anyway.
-    private static let maxEdgePixels: CGFloat = 1568
+    static let maxEdgePixels: CGFloat = 1568
 
     static var hasPermission: Bool { CGPreflightScreenCaptureAccess() }
 

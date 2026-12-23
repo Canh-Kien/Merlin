@@ -196,7 +196,7 @@ struct Note: Codable, Identifiable, Equatable {
     var quote: String
     var question: String
     /// The answer as plain text (voice clips become their words). For a sheet: the plain words of `markup` (for the
-    /// Bin, the list's snippet and search), written only by `Library.writeSheet`.
+    /// Bin, the list's snippet and search).
     var body: String
     var chatID: UUID?
     /// A sheet's name ("Microeconomics terms"). Empty for other notes.
@@ -207,8 +207,8 @@ struct Note: Codable, Identifiable, Equatable {
     var updated: Date?
 
     var isSheet: Bool { kind == .sheet }
-    /// When it last changed, for "most recently changed first".
-    var lastChanged: Date { updated ?? created }
+    /// What the note says: an old named note ("sheet") keeps its Markdown, tables too, in `markup`.
+    var text: String { isSheet && !markup.isEmpty ? markup : body }
 
     enum CodingKeys: String, CodingKey {
         case id, created, kind, title, sector, app, quote, question, body, chatID, name, markup, updated
@@ -387,6 +387,8 @@ struct SectorUndo {
 final class Library {
     static let shared = Library()
     static let changed = Notification.Name("MerlinLibraryChanged")
+    /// Everything in one sector was filed under another (`old` and `new` names): a rename, a merge or a delete.
+    static let sectorReplaced = Notification.Name("MerlinSectorReplaced")
     /// How long a deleted thing waits in the Bin before it's deleted for good (the Library settings page sets it; 0 = until you empty it).
     /// Where the Bin and retention settings come from; tests swap in a throwaway Settings.
     static var settings: Settings = .shared
@@ -525,6 +527,7 @@ final class Library {
             write(screenshots[i], to: screenshotsDirectory.appendingPathComponent("\(screenshots[i].id.uuidString).json"))
         }
         if !undo.isEmpty { announce() }
+        NotificationCenter.default.post(name: Self.sectorReplaced, object: self, userInfo: ["old": old, "new": new])
         return undo
     }
 
@@ -626,20 +629,6 @@ final class Library {
         keepInBin(BinItem(note: n))
         notes.removeAll { $0.id == id }
         remove(notesDirectory.appendingPathComponent("\(id.uuidString).json"))
-        announce()
-    }
-
-    /// Writes a sheet (new or changed): the one place a sheet's stored copies (`title`, `question`, `body`) are set from
-    /// its `name` and `markup`, and its `updated` time moves. See Sheets.swift for the sheet API.
-    func writeSheet(_ sheet: Note) {
-        var s = sheet
-        s.kind = .sheet
-        s.title = s.name
-        s.question = s.name
-        s.body = Answer.plainText(s.markup)
-        s.updated = Date()
-        if let i = notes.firstIndex(where: { $0.id == s.id }) { notes[i] = s } else { notes.insert(s, at: 0) }
-        write(s, to: notesDirectory.appendingPathComponent("\(s.id.uuidString).json"))
         announce()
     }
 
@@ -801,11 +790,16 @@ final class Library {
         remove(binFile(item))
     }
 
+    /// Where older versions kept a chat's diagrams and videos. Nothing writes there now; deleting the chat for good still removes it.
+    private func visualsFolder(chat: UUID) -> URL {
+        directory.appendingPathComponent("Visuals/\(chat.uuidString)", isDirectory: true)
+    }
+
     /// Deletes one thing for good (a screenshot's picture goes too).
     func deleteForever(_ id: UUID) {
         guard let item = binItem(id) else { return }
         if let s = item.screenshot { remove(screenshotImagesDirectory.appendingPathComponent(s.imageFile)) }
-        if let c = item.chat { remove(TeachVisuals.folder(chat: c.id, library: directory)) } // its diagrams and videos
+        if let c = item.chat { remove(visualsFolder(chat: c.id)) }
         forget(item)
         announce()
     }
@@ -816,7 +810,7 @@ final class Library {
         let all = binned
         for item in all {
             if let s = item.screenshot { remove(screenshotImagesDirectory.appendingPathComponent(s.imageFile)) }
-            if let c = item.chat { remove(TeachVisuals.folder(chat: c.id, library: directory)) } // its diagrams and videos
+            if let c = item.chat { remove(visualsFolder(chat: c.id)) }
             forget(item)
         }
         if !all.isEmpty { announce() }
@@ -831,7 +825,7 @@ final class Library {
         let old = binned.filter { $0.deleted < cutoff }
         for item in old {
             if let s = item.screenshot { remove(screenshotImagesDirectory.appendingPathComponent(s.imageFile)) }
-            if let c = item.chat { remove(TeachVisuals.folder(chat: c.id, library: directory)) } // its diagrams and videos
+            if let c = item.chat { remove(visualsFolder(chat: c.id)) }
             forget(item)
         }
         return old.count
@@ -971,7 +965,7 @@ enum Notebook {
         let date = note.created.formatted(.dateTime.day().month(.abbreviated).year().hour().minute())
         lines.append("*\(note.kind == .missed ? "Missed in a quiz" : "Kept") · \(date) · \(note.app)*")
         if !note.quote.isEmpty { lines += ["", "> " + note.quote.replacingOccurrences(of: "\n", with: "\n> ")] }
-        lines += ["", "**\(note.question)**", "", note.body, "", "---", ""]
+        lines += ["", "**\(note.question)**", "", note.text, "", "---", ""]
         return lines.joined(separator: "\n")
     }
 

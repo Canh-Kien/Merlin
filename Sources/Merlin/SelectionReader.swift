@@ -9,15 +9,13 @@ struct Selection {
     /// Where it came from, for the screenshot.
     let pid: pid_t
     let mouse: NSPoint
-    /// The app it came from (to spot browsers, for "Summarize video").
+    /// The app it came from.
     var bundleID: String? = nil
     /// Set for Tab+\ snips: a JPEG of the area the user boxed (then `text` is empty).
     var regionImage: Data? = nil
-    /// Set for video agents: what to summarize.
-    var video: VideoSource? = nil
 
     /// Opened with Option+Shift+Tab with nothing highlighted: a plain "ask anything" chat.
-    var isBlank: Bool { text.isEmpty && regionImage == nil && video == nil }
+    var isBlank: Bool { text.isEmpty && regionImage == nil }
 }
 
 /// A value computed off the main thread, read once when the popup opens.

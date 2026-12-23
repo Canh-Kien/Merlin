@@ -20,24 +20,22 @@ private enum Spring {
 private let ink = Theme.ink.color
 private let inkSecondary = Theme.inkSecondary.color
 private let inkTertiary = Theme.inkTertiary.color
-private let raised = Theme.surfaceRaised.color
-private let hairline = Theme.hairline.color
-private let accent = Theme.accent.color
-private let strong = Theme.hairlineStrong.color
+private let raised = Theme.cardFill.color
+private let hairline = Theme.cardBorder.color
+private let strong = Theme.cardOutline.color
 private let alertInk = Theme.alert.color
 
 private extension View {
-    /// A rounded box with a 1px border, drawn as two fills (never `strokeBorder`).
-    func boxed(radius: CGFloat = Theme.Radius.control, fill: Color = raised, border: Color = hairline) -> some View {
-        background(
-            RoundedRectangle(cornerRadius: radius, style: .continuous).fill(fill).padding(1)
-                .background(RoundedRectangle(cornerRadius: radius, style: .continuous).fill(border))
-        )
+    /// A rounded box with a 1px border. The card's fills are see-through, so the border is stroked, not drawn as a second fill.
+    func boxed(radius: CGFloat = Theme.Radius.container, fill: Color = raised, border: Color = hairline) -> some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        return background(shape.fill(fill).overlay(shape.strokeBorder(border, lineWidth: 1)))
     }
 
-    /// A small rectangle (chip radius) with a 1px border, drawn as two fills.
+    /// A small capsule with a 1px border.
     func chipBox(fill: Color = raised, border: Color = hairline) -> some View {
-        background(RoundedRectangle(cornerRadius: Theme.Radius.chip, style: .continuous).fill(fill).padding(1).background(RoundedRectangle(cornerRadius: Theme.Radius.chip, style: .continuous).fill(border)))
+        let shape = Capsule(style: .circular)
+        return background(shape.fill(fill).overlay(shape.strokeBorder(border, lineWidth: 1)))
     }
 }
 
@@ -65,10 +63,7 @@ private struct MButton: View {
                 Text(title).font(.mUI.weight(.medium))
             }
             .foregroundStyle(foreground)
-            .padding(.horizontal, 12)
-            .frame(height: 26)
-            .background(backing)
-            .contentShape(RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous))
+            .pillLook(height: 26, filled: kind == .prominent, hovering: hover)
         }
         .buttonStyle(PressScale())
         .disabled(!enabled)
@@ -80,22 +75,13 @@ private struct MButton: View {
     private var foreground: Color {
         switch kind {
         case .plain: return ink
-        case .prominent: return Theme.onAccent.color
+        case .prominent: return Theme.cardSolid.color
         case .destructive: return alertInk
-        }
-    }
-
-    @ViewBuilder private var backing: some View {
-        if kind == .prominent {
-            RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous).fill(accent)
-        } else {
-            RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous).fill(hover ? Theme.surfaceSelected.color : raised).padding(1)
-                .background(RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous).fill(hairline))
         }
     }
 }
 
-/// A text field: raised, hairlineStrong border and a 1px accent underline that sweeps in on focus.
+/// A text field: the card's composer pill; a multi-line one is a rounded box. The outline brightens with focus.
 private struct MField: View {
     let placeholder: String
     @Binding var text: String
@@ -113,14 +99,23 @@ private struct MField: View {
             .focused($focused)
             .onSubmit(onCommit)
             .onChange(of: focused) { _, now in if !now { onCommit() } }
-            .padding(.horizontal, 9)
+            .padding(.horizontal, 12)
             .padding(.vertical, 6)
-            .background(
-                RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous).fill(raised).padding(1)
-                    .background(RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous).fill(focused ? strong : hairline))
-            )
-            .overlay(alignment: .bottom) { FocusUnderline(on: focused).padding(.horizontal, 1) }
+            .modifier(FieldBacking(multiline: axis == .vertical, focused: focused))
             .animation(Motion.animation(Motion.small), value: focused)
+    }
+}
+
+private struct FieldBacking: ViewModifier {
+    let multiline: Bool
+    let focused: Bool
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if multiline {
+            content.boxed(border: focused ? strong : hairline)
+        } else {
+            content.composerPill(focused: focused)
+        }
     }
 }
 
@@ -247,7 +242,6 @@ struct SectorEditorView: View {
         let _ = tick
         VStack(spacing: 0) {
             header
-            Rectangle().fill(hairline).frame(height: 1)
             ZStack {
                 if refiling {
                     RefilePreview(store: store) { undo, count in
@@ -265,7 +259,6 @@ struct SectorEditorView: View {
             }
             if let banner = undoBanner { undoBar(banner) }
         }
-        .background(Theme.canvas.color)
         .onReceive(NotificationCenter.default.publisher(for: Library.changed)) { _ in tick += 1 }
         .onExitCommand {
             if refiling { withAnimation(Spring.panel) { refiling = false } } else { onClose?() }
@@ -275,10 +268,10 @@ struct SectorEditorView: View {
     // MARK: Header
 
     private var header: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-            VStack(alignment: .leading, spacing: 2) {
-                DecodeText("Sectors", monoSize: 16).mHeadingStyle().foregroundStyle(ink)
-                    .help("Where your chats are filed. Describe a sector and Claude files new chats into it.")
+        HStack(alignment: .center, spacing: 10) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Sectors").mDisplayStyle().foregroundStyle(ink).accessibilityAddTraits(.isHeader)
+                Text("Where your chats are filed.").font(.geist(12)).foregroundStyle(inkSecondary)
             }
             Spacer(minLength: 12)
             MButton(title: "Re-file all", icon: "arrow.triangle.2.circlepath", enabled: !refiling) {
@@ -290,7 +283,7 @@ struct SectorEditorView: View {
         }
         .padding(.horizontal, 16)
         .padding(.top, 14)
-        .padding(.bottom, 12)
+        .padding(.bottom, 16)
     }
 
     private func addSector() {
@@ -313,8 +306,10 @@ struct SectorEditorView: View {
                                closeEditor: { withAnimation(Spring.panel) { expanded = nil } })
                 }
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
+            .padding(6)
+            .boxed(fill: Theme.cardFill.color, border: Theme.cardBorder.color)
+            .padding(.horizontal, 16)
+            .padding(.bottom, 16)
         }
     }
 
@@ -329,15 +324,17 @@ struct SectorEditorView: View {
                 withAnimation(Spring.panel) { undoBanner = nil }
             }
             Button { withAnimation(Spring.panel) { undoBanner = nil } } label: {
-                Image(systemName: "xmark").font(.system(size: 10, weight: .medium)).foregroundStyle(inkTertiary).frame(width: 22, height: 22)
+                Image(systemName: "xmark").font(.system(size: 10, weight: .medium)).foregroundStyle(inkSecondary).roundOutline(size: 22)
             }
             .buttonStyle(PressScale())
+            .help("Dismiss")
             .accessibilityLabel("Dismiss")
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
-        .background(raised)
-        .overlay(alignment: .top) { Rectangle().fill(hairline).frame(height: 1) }
+        .boxed(fill: Theme.cardSolid.color)
+        .padding(.horizontal, 12)
+        .padding(.bottom, 10)
         .transition(.opacity.combined(with: .offset(y: Motion.reduceMotion ? 0 : 8)))
     }
 }
@@ -352,12 +349,10 @@ private struct GlyphTile: View {
 
     var body: some View {
         Button(action: action) {
-            Glyph(kind: kind, size: 20, color: selected ? Theme.canvas.color : ink, animated: selected, active: hover)
+            Glyph(kind: kind, size: 20, color: selected ? Theme.cardSolid.color : ink, animated: selected, active: hover)
                 .frame(width: 36, height: 36)
-                .background(
-                    RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous).fill(selected ? ink : (hover ? raised : Theme.surface.color)).padding(1)
-                        .background(RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous).fill(selected ? ink : hairline))
-                )
+                .boxed(radius: Theme.Radius.control, fill: selected ? ink : (hover ? Theme.cardHover.color : .clear),
+                       border: selected ? .clear : hairline)
                 .contentShape(Rectangle())
         }
         .buttonStyle(PressScale())
@@ -392,10 +387,8 @@ private struct SectorItem: View {
                         .transition(.opacity.combined(with: .offset(y: Motion.reduceMotion ? 0 : -6)))
                 }
             }
-            .background(
-                RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous).fill(expanded ? raised : (hover ? raised.opacity(0.7) : .clear)).padding(1)
-                    .background(RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous).fill(expanded ? hairline : .clear))
-            )
+            .boxed(radius: Theme.Radius.container,
+                   fill: expanded ? raised : (hover ? Theme.cardHover.color : .clear), border: .clear) // the list has the border
             .opacity(dragging == sectorID ? 0.45 : 1)
             .onHover { hover = $0 }
             .animation(Motion.animation(Motion.small), value: hover)
@@ -404,10 +397,11 @@ private struct SectorItem: View {
     }
 
     private func headerRow(_ s: UserSector) -> some View {
-        HStack(spacing: 10) {
+        let metaInk = expanded ? inkSecondary : inkTertiary
+        return HStack(spacing: 10) {
             Image(systemName: "line.3.horizontal")
                 .font(.geist(10, .medium))
-                .foregroundStyle(inkTertiary)
+                .foregroundStyle(metaInk)
                 .opacity(hover || dragging == sectorID ? 1 : 0.35)
                 .frame(width: 14)
                 .help("Drag to reorder")
@@ -415,15 +409,15 @@ private struct SectorItem: View {
             Text(s.name).font(Font.mUI.weight(.medium)).foregroundStyle(ink).lineLimit(1)
             Text(s.description)
                 .font(.mFieldLabel)
-                .foregroundStyle(s.description.isEmpty ? inkTertiary : inkSecondary)
+                .foregroundStyle(s.description.isEmpty ? metaInk : inkSecondary)
                 .lineLimit(1)
                 .truncationMode(.tail)
             Spacer(minLength: 8)
-            if s.hasRules { Image(systemName: "line.3.horizontal.decrease").font(.system(size: 9)).foregroundStyle(inkTertiary).help("Has filing rules") }
-            if let n = Theme.count(store.count(in: s.name)) { Text(n).font(.mMeta).foregroundStyle(inkTertiary).contentTransition(.numericText()) }
+            if s.hasRules { Image(systemName: "line.3.horizontal.decrease").font(.system(size: 9)).foregroundStyle(metaInk).help("Has filing rules") }
+            if let n = Theme.count(store.count(in: s.name)) { Text(n).font(.mMeta).foregroundStyle(metaInk).contentTransition(.numericText()) }
             Image(systemName: "chevron.right")
                 .font(.geist(9, .semibold))
-                .foregroundStyle(inkTertiary)
+                .foregroundStyle(metaInk)
                 .rotationEffect(.degrees(expanded && !Motion.reduceMotion ? 90 : 0))
         }
         .padding(.horizontal, 12)
@@ -646,9 +640,7 @@ private struct SectorCard: View {
                         Image(systemName: "arrow.triangle.merge").font(.system(size: 11, weight: .medium))
                         Text("Merge into…").font(.mUI.weight(.medium))
                     }
-                    .foregroundStyle(ink)
-                    .padding(.horizontal, 12).frame(height: 26)
-                    .boxed(radius: 6)
+                    .pillLook(height: 26)
                 }
                 .menuStyle(.button)
                 .buttonStyle(.plain)
@@ -691,7 +683,7 @@ private struct SectorCard: View {
             }
         }
         .padding(12)
-        .boxed(radius: 8, fill: Theme.canvas.color, border: alertInk.opacity(0.45))
+        .boxed(fill: Theme.cardInset.color, border: alertInk.opacity(0.45))
         .transition(.opacity)
     }
 }
@@ -761,9 +753,8 @@ private struct RefilePreview: View {
         } label: {
             HStack(spacing: 10) {
                 ZStack {
-                    RoundedRectangle(cornerRadius: Theme.Radius.chip, style: .continuous).fill(isOn ? accent : Theme.canvas.color).padding(1)
-                        .background(RoundedRectangle(cornerRadius: Theme.Radius.chip, style: .continuous).fill(isOn ? accent : inkTertiary))
-                    if isOn { MerlinSparkMark(color: Theme.onAccent.color, size: 9) }
+                    Color.clear.boxed(radius: Theme.Radius.chip, fill: isOn ? ink : .clear, border: isOn ? .clear : strong)
+                    if isOn { MerlinSparkMark(color: Theme.cardSolid.color, size: 9) }
                 }
                 .frame(width: 15, height: 15)
                 Text(m.title).font(.mUI).foregroundStyle(ink).lineLimit(1)
@@ -787,14 +778,14 @@ private struct RefilePreview: View {
 private struct RowStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .background(RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous).fill(configuration.isPressed ? raised : .clear))
+            .background(RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous).fill(configuration.isPressed ? Theme.cardSelected.color : .clear))
     }
 }
 
 // MARK: - Pictures
 
 extension SectorEditorView {
-    /// `Merlin --sectorshots <dir>`: headless pictures of the editor with made-up data, light and dark. No window is shown,
+    /// `Merlin --sectorshots <dir>`: headless pictures of the editor with made-up data. No window is shown,
     /// no Claude is called, and the library is a throwaway one.
     @MainActor
     static func renderShots(to dir: URL) {
@@ -837,15 +828,18 @@ extension SectorEditorView {
             ("sectors-3-refile", SectorEditorView(store: store, showRefile: true)),
             ("sectors-4-other-editing", SectorEditorView(store: store, expanded: language)),
         ]
-        let modes: [(String, ColorScheme, NSAppearance)] = [("light", .light, NSAppearance(named: .aqua)!), ("dark", .dark, NSAppearance(named: .darkAqua)!)]
+        // The Library is dark in light mode too, so both sets are drawn dark, on the card's colour. Both file names are kept.
+        let dark = NSAppearance(named: .darkAqua)!
+        let modes = ["light", "dark"]
         var saved = 0
-        for (mode, scheme, appearance) in modes {
-            NSApp.appearance = appearance
+        NSApp.appearance = dark
+        for mode in modes {
             for (name, view) in shots {
                 let size = CGSize(width: 580, height: name == "sectors-2-editing" ? 900 : 600)
                 var image: CGImage?
-                appearance.performAsCurrentDrawingAppearance {
-                    image = hostedImage(view.frame(width: size.width, height: size.height).environment(\.colorScheme, scheme), size: size, appearance: appearance)
+                dark.performAsCurrentDrawingAppearance {
+                    let framed = view.frame(width: size.width, height: size.height).libraryLook(frost: false).background(Theme.cardSolid.color)
+                    image = hostedImage(framed, size: size, appearance: dark)
                 }
                 let file = dir.appendingPathComponent("\(name)-\(mode).png")
                 if let image, (try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: file)) != nil {

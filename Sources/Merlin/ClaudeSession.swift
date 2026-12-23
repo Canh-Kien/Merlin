@@ -1,6 +1,6 @@
 import Foundation
 
-/// Whatever is answering a chat: Claude (`ClaudeSession`) or a model on this Mac (`LocalSession`).
+/// Whatever is answering a chat: Claude (`ClaudeSession`).
 protocol AnswerSession: AnyObject {
     /// Always delivered on the main queue.
     var onEvent: ((ClaudeSession.Event) -> Void)? { get set }
@@ -20,9 +20,6 @@ final class ClaudeSession: AnswerSession {
         case activity(String)
         case turnDone
         case error(String)
-        /// The local model couldn't start this answer (Ollama off, model missing…); nothing was shown, so
-        /// the question can go to Claude instead. Only `LocalSession` sends this.
-        case unavailable(String)
     }
 
     enum StartError: LocalizedError {
@@ -33,7 +30,7 @@ final class ClaudeSession: AnswerSession {
         }
     }
 
-    /// What a finished turn used (Claude reports it; the local model's counts are mapped onto it). Delivered just
+    /// What a finished turn used (Claude reports it). Delivered just
     /// before `.turnDone`.
     struct Usage {
         var inputTokens = 0
@@ -49,9 +46,7 @@ final class ClaudeSession: AnswerSession {
     var onUsage: ((Usage) -> Void)?
 
     private let model: ModelChoice
-    /// A specific model id (instead of `model`'s name), how hard it thinks, and a system prompt of its own: the quick model.
-    private let modelID: String?
-    private let effort: String?
+    /// A system prompt of its own (nil: the chat prompt).
     private let systemPrompt: String?
     private let webSearch: Bool
     /// Which long parts of the system prompt this chat started with (a later question can add the rest).
@@ -66,15 +61,8 @@ final class ClaudeSession: AnswerSession {
     private var lastTotalCost = 0.0
     private var lastTotalApi = 0.0
 
-    /// S2b: this chat may hand an order to Merlin's tools (its prompt has `Prompts.handoffRule`). Fixed at start.
-    let handoff: Bool
-
-    init(model: ModelChoice, webSearch: Bool, features: Prompts.Features = .all,
-         modelID: String? = nil, effort: String? = nil, system: String? = nil, handoff: Bool = false) {
-        self.handoff = handoff
+    init(model: ModelChoice, webSearch: Bool, features: Prompts.Features = .all, system: String? = nil) {
         self.model = model
-        self.modelID = modelID
-        self.effort = effort
         self.systemPrompt = system
         self.webSearch = webSearch
         self.features = features
@@ -85,12 +73,12 @@ final class ClaudeSession: AnswerSession {
 
     var isAlive: Bool { !stopped }
 
-    /// The system prompt this session starts with. One passed in (the quick model's) already has Context and Rules.
+    /// The system prompt this session starts with. One passed in already has Context and Rules.
     /// Fixed when the session starts, so later changes to Context, Rules or sectors don't change what it reports.
     var startingSystemPrompt: String { fixedSystemPrompt ?? currentSystemPrompt }
     private var fixedSystemPrompt: String?
     private var currentSystemPrompt: String {
-        systemPrompt ?? Prompts.personalized(Prompts.system(webSearch: webSearch, sectors: Library.shared.sectorsForPrompt, sectorHints: Library.shared.sectorHintsForPrompt, features: features, handoff: handoff))
+        systemPrompt ?? Prompts.personalized(Prompts.system(webSearch: webSearch, sectors: Library.shared.sectorsForPrompt, sectorHints: Library.shared.sectorHintsForPrompt, features: features))
     }
 
     /// Settles the system prompt this session starts with (called by `start()`; tests call it without starting a process).
@@ -114,10 +102,9 @@ final class ClaudeSession: AnswerSession {
             "--output-format", "stream-json",
             "--include-partial-messages",
             "--verbose",
-            "--model", modelID ?? model.rawValue,
+            "--model", model.cliID,
             "--tools", tools.joined(separator: ","),
         ]
-        if let effort { args += ["--effort", effort] }
         if !tools.isEmpty { args += ["--allowedTools"] + tools }
         args += [
             "--strict-mcp-config",
@@ -394,5 +381,5 @@ enum MerlinUITest {
     static let key = "MERLIN_UI_TEST"
     static func isOn(_ env: [String: String] = ProcessInfo.processInfo.environment) -> Bool { env[key] == "1" }
     /// The "Test" menu's items (main.swift), in order.
-    static let menuTitles = ["Show Tasks", "New Note", "Open Library", "Open Ask", "Open Settings"]
+    static let menuTitles = ["Open Library", "Open Ask", "Open Settings"]
 }

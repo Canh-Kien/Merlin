@@ -116,5 +116,15 @@ extension FeatureTests {
         flag.section = .general; settle() // a deep link switches the section while recording
         check("recording: switching section stops it", !Hotkeys.paused)
         check("recording: nothing was changed by any of that", store.current.isDefault)
+
+        // 4. Opening a "Find a setting" result shows its section with the row scrolled into view.
+        func found(_ id: String) -> CGFloat {
+            post(["find": id]); settle()
+            return page.scroll()?.contentView.bounds.origin.y ?? -1
+        }
+        let last = found(SettingsIndex.shortcutID(.libraryBack))
+        check("find a setting: a shortcut result opens Shortcuts, scrolled to its row", flag.section == .shortcuts && last > 100)
+        let low = found("deleteAll")
+        check("find a setting: a result further down another page is scrolled to", flag.section == .storage && low > 100)
     }
 }

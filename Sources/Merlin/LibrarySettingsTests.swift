@@ -128,7 +128,46 @@ extension FeatureTests {
 
         // The new keys are read through Settings with defaults equal to the old behaviour.
         check("settings: enums parse", LibraryDefaultView(rawValue: "last") == .last && LibraryRowDensity(rawValue: "compact") == .compact)
+        settingsIndex(check)
         settingsPage(check)
+    }
+
+    /// The new page's pure parts: the sections, "Find a setting", "Open on" and the storage bar.
+    static func settingsIndex(_ check: (String, Bool) -> Void) {
+        typealias S = LibrarySettingsView.Section
+        let listed: [S] = LibrarySettingsView.sidebarGroups.flatMap { $0.sections }
+        let reachable: Set<S> = Set(listed)
+        let everyPage: Set<S> = Set(S.allCases.map { $0.shown })
+        check("settings sections: Privacy lands on Storage & privacy", S.privacy.shown == .storage && S.privacy.title == "Storage & privacy")
+        check("settings sections: the sidebar lists each page once", listed.count == reachable.count && reachable == everyPage)
+        check("settings sections: Rules is called Answers", S.rules.title == "Answers")
+
+        let all = SettingsIndex.all
+        check("find a setting: ids are unique", Set(all.map(\.id)).count == all.count)
+        check("find a setting: every section in the sidebar is reachable",
+              listed.allSatisfy { (s: S) -> Bool in SettingsIndex.search(s.title).contains { $0.section == s } })
+        check("find a setting: every entry belongs to a listed page", all.allSatisfy { reachable.contains($0.section) })
+        check("find a setting: every entry is found by its own title", all.allSatisfy { e in SettingsIndex.search(e.title).contains(e) })
+        func ids(_ q: String) -> [String] { SettingsIndex.search(q).map(\.id) }
+        check("find a setting: delete", Set(["deleteAll", "deleteChatOnClose", "emptyBin"]).isSubset(of: Set(ids("delete"))))
+        check("find a setting: colour and color", ids("colour").first == "accent" && ids("color").first == "accent")
+        check("find a setting: bin", ["binDays", "openBin", "emptyBin"].allSatisfy(ids("bin").contains))
+        check("find a setting: shortcut", SettingsIndex.search("shortcut").count > ShortcutCommand.all.count
+              && SettingsIndex.search("shortcut").allSatisfy { $0.section == .shortcuts })
+        check("find a setting: export", ids("export").first == "export")
+        check("find a setting: any case, several words", ids("  SAVE hist ").first == "saveHistory")
+        check("find a setting: nothing typed or nothing found", ids("").isEmpty && ids("  ").isEmpty && ids("zzqx").isEmpty)
+
+        let opened: [String] = ["desk", "all", "", "junk", "last"].map { SettingsIndex.openOn($0) }
+        let expected: [String] = ["all", "all", "all", "all", "last"]
+        check("open on: desk, all, nothing and junk all show as All items", opened == expected)
+
+        let w = SettingsIndex.barWidths([1, 0, 1_000_000, 1_000_000], width: 204)
+        let filled: CGFloat = w.reduce(CGFloat(0), +) + CGFloat(4)
+        check("storage bar: fills the width with its gaps", abs(filled - CGFloat(204)) < CGFloat(0.001))
+        check("storage bar: a tiny kind stays visible, an empty one takes nothing", w[0] >= 4 && w[1] == 0 && abs(w[2] - w[3]) < 0.001)
+        let none: [CGFloat] = SettingsIndex.barWidths([0, 0], width: 100)
+        check("storage bar: nothing stored", none.allSatisfy { $0 == 0 })
     }
 
     /// The settings page inside the Library window: what `LibraryState` does when it opens, switches section and goes back.
@@ -145,12 +184,11 @@ extension FeatureTests {
         let picked = ItemRef(kind: .note, id: UUID())
         state.mode = .notebook
         state.sector = "Math"
-        state.browsing = true
         state.query = "limits"
         state.selection = picked
         state.newestFirst = false
         func asLeft() -> Bool {
-            state.mode == .notebook && state.sector == "Math" && state.browsing && state.query == "limits"
+            state.mode == .notebook && state.sector == "Math" && state.query == "limits"
                 && state.selection == picked && !state.newestFirst
         }
         check("settings page: starts on the Library, not built yet", state.page == .library && !state.settingsBuilt && state.acceptsLibraryShortcuts)
@@ -167,7 +205,7 @@ extension FeatureTests {
               && state.settingsOpens == 1 && reads == 1)
 
         state.escape()
-        check("settings page: Esc goes back to the Library, exactly as left (not to the Desk)", state.page == .library && asLeft()
+        check("settings page: Esc goes back to the Library, exactly as left (not a step further)", state.page == .library && asLeft()
               && state.acceptsLibraryShortcuts)
         check("settings page: kept (hidden) after going back, so it never has two copies", state.settingsBuilt)
         state.closeSettings()
@@ -183,8 +221,8 @@ extension FeatureTests {
         state.closeSettings()
         check("settings page: back again, still as left", asLeft())
 
-        // Esc in the Library (no settings showing) is still "back to the Desk".
+        // Esc in the Library (no settings showing) steps back one level: the search first (see `libraryPageChecks` for the rest).
         state.escape()
-        check("settings page: Esc in the Library still goes to the Desk", state.page == .library && state.isDesk && state.query.isEmpty)
+        check("settings page: Esc in the Library steps back in the Library", state.page == .library && state.query.isEmpty && state.sector == "Math")
     }
 }

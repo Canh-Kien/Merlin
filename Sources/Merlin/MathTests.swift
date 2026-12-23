@@ -95,17 +95,21 @@ extension FeatureTests {
 
         // The rule has to reach plain maths questions, not only graph ones (this was the "x^(-3/2) in plain text" bug).
         let asked = Prompts.features(question: "i got 3/2x^-1/2 + 2x^-3/2 but idk how to get the second one into a normal form", selection: "")
-        check("maths rule: a plain algebra question gets it", asked.contains(.maths) && !asked.contains(.graphs))
+        check("maths rule: a plain algebra question gets it", asked.contains(.maths))
         check("maths rule: so does a words-only maths question", Prompts.features(question: "how do I simplify this fraction", selection: "").contains(.maths))
+        check("maths rule: graph-like maths words in the question bring it",
+              ["what is the gradient here", "where is the vertex of this parabola", "why is the tangent flat",
+               "explain the cosine rule", "what does this vector mean", "which probability distribution is this", "sketch that graph"].allSatisfy {
+                  Prompts.features(question: $0, selection: "").contains(.maths) })
+        check("maths rule: the same words only in the highlight don't",
+              !Prompts.features(question: "what does this mean", selection: "The slope was too icy for the parade.").contains(.maths))
         check("maths rule: a highlight in a Math sector gets it", Prompts.features(question: "what does this mean", selection: "the derivative of x squared is 2x").contains(.maths))
         check("maths rule: a non-maths question stays lean",
               !Prompts.features(question: "why did the Roman empire fall", selection: "The empire fell in 476 AD.").contains(.maths))
         check("maths rule: the prompt carries LaTeX only when asked for",
-              Prompts.system(webSearch: false, features: .maths).contains("LaTeX") && !Prompts.system(webSearch: false, features: []).contains("LaTeX")
-              && Prompts.system(webSearch: false, features: .graphs).contains("LaTeX"))
+              Prompts.system(webSearch: false, features: .maths).contains("LaTeX") && !Prompts.system(webSearch: false, features: []).contains("LaTeX"))
         let later = Prompts.extraInstructions(for: "how do I simplify x^(-3/2)", have: [])
         check("maths rule: a later maths question carries it along", later?.text.contains("LaTeX") == true && later?.added.contains(.maths) == true)
-        check("maths rule: not repeated for a chat that has it", Prompts.extraInstructions(for: "simplify x^2", have: .maths) == nil
-              && Prompts.extraInstructions(for: "simplify x^2", have: .graphs) == nil)
+        check("maths rule: not repeated for a chat that has it", Prompts.extraInstructions(for: "simplify x^2", have: .maths) == nil)
     }
 }

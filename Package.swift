@@ -3,7 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "Merlin",
-    platforms: [.macOS("26.0")], // on-device transcription uses macOS 26's SpeechAnalyzer
+    platforms: [.macOS("26.0")],
     targets: [
         // Vendored MIT typesetter for LaTeX maths (see Sources/SwiftMath/README-VENDORED.md).
         .target(name: "SwiftMath", path: "Sources/SwiftMath", exclude: ["LICENSE", "README-VENDORED.md"]),
@@ -15,10 +15,7 @@ let package = Package(
                 .linkedFramework("AppKit"),
                 .linkedFramework("ApplicationServices"),
                 .linkedFramework("ServiceManagement"),
-                .linkedFramework("Speech"),
                 .linkedFramework("ScreenCaptureKit"),
-                .linkedFramework("EventKit"),
-                .linkedFramework("WebKit"),
             ]
         )
     ]

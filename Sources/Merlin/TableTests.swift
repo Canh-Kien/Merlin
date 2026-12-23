@@ -139,25 +139,15 @@ extension FeatureTests {
                "Fiscal versus monetary policy"].allSatisfy { f($0).contains(.table) })
         check("table gate: plain questions, \"in terms of\", Pronounce and quizzes don't",
               !f("What does this mean?").contains(.table) && !f("Explain it in terms of energy").contains(.table)
-                && !f(Prompts.pronounce).contains(.table) && !f(Prompts.quiz).contains(.table) && !f("Why does it happen?").contains(.table))
+                && !f("Why does it happen?").contains(.table))
         check("table gate: never part of .all", !Prompts.Features.all.contains(.table))
-        check("table gate: in the prompt with .table or .graphs, once; not without",
-              Prompts.system(webSearch: false, features: .table).contains(rule) && Prompts.system(webSearch: false, features: .graphs).contains(rule)
-                && Prompts.system(webSearch: false, features: .all).contains(rule) && !Prompts.system(webSearch: false, features: []).contains(rule)
-                && !Prompts.system(webSearch: false, features: [.board, .learn]).contains(rule)
+        check("table gate: in the prompt with .table, once; not without",
+              Prompts.system(webSearch: false, features: .table).contains(rule) && !Prompts.system(webSearch: false, features: []).contains(rule)
+                && !Prompts.system(webSearch: false, features: [.learn]).contains(rule)
                 && occurrences(rule, in: Prompts.system(webSearch: true, features: [.all, .table])) == 1)
         let tableLater = Prompts.extraInstructions(for: "Make a table of these terms", have: [])
         check("table gate: a later table question carries the rule once", tableLater?.added.contains(.table) == true && tableLater?.text.contains(rule) == true)
-        check("table gate: not again once the chat has it, or has the graphs rule",
-              Prompts.extraInstructions(for: "Make a table of these terms", have: .table) == nil
-                && Prompts.extraInstructions(for: "Make a table of these terms", have: .graphs) == nil)
-        let plotLater = Prompts.extraInstructions(for: "Plot the demand curve", have: [])
-        check("table gate: a later graph question brings the table rule with the graphs rule, once",
-              plotLater.map { occurrences(rule, in: $0.text) == 1 && $0.added.contains(.table) && $0.added.contains(.graphs) } == true)
-        check("table gate: the quick and local models never get it (as with the graphs rule)",
-              !Prompts.quickSystem(seeing: true, model: Settings.haikuID, features: [.all, .table, .learn]).contains(rule)
-                && !Prompts.quickSystem(seeing: false, model: "qwen3:8b", features: [.all, .table]).contains(rule) && !Prompts.localSystem.contains(rule))
-        check("board rule: comparisons are no longer a board's job",
-              !Prompts.boardRule.contains("Steps/causes/comparisons") && Prompts.boardRule.hasPrefix("Steps/causes (not curves/comparisons"))
+        check("table gate: not again once the chat has it",
+              Prompts.extraInstructions(for: "Make a table of these terms", have: .table) == nil)
     }
 }

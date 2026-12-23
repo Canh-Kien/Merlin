@@ -5,6 +5,11 @@ enum ModelChoice: String, CaseIterable {
     case sonnet, haiku, opus
 
     var title: String { rawValue.capitalized }
+
+    /// The model every answer comes from.
+    static let answerID = "claude-sonnet-5-6"
+    /// What the CLI is started with (`--model`). Sonnet is always the full id, never the "sonnet" alias, which can move.
+    var cliID: String { self == .sonnet ? Self.answerID : rawValue }
 }
 
 /// What gets screenshotted when you click the ? (sent with your first question).
@@ -34,28 +39,6 @@ enum LibraryDefaultView: String, CaseIterable {
     }
 }
 
-/// Which Shift starts point to ask.
-enum PointKey: String, CaseIterable {
-    case left, right, either
-
-    var title: String {
-        switch self {
-        case .left: return "Left Shift"
-        case .right: return "Right Shift"
-        case .either: return "Either"
-        }
-    }
-
-    /// The key codes that count (56 Left Shift, 60 Right Shift).
-    var keys: Set<Int64> {
-        switch self {
-        case .left: return [56]
-        case .right: return [60]
-        case .either: return [56, 60]
-        }
-    }
-}
-
 enum LibraryRowDensity: String, CaseIterable {
     case comfortable, compact
 
@@ -76,6 +59,7 @@ final class Settings {
         set { defaults.set(newValue, forKey: "paused") }
     }
 
+    /// The model that answers chats: Sonnet 5.6 unless you pick another one in the menu bar.
     var model: ModelChoice {
         get { ModelChoice(rawValue: defaults.string(forKey: "model") ?? "") ?? .sonnet }
         set { defaults.set(newValue.rawValue, forKey: "model") }
@@ -86,27 +70,9 @@ final class Settings {
         set { defaults.set(newValue, forKey: "webSearch") }
     }
 
-    /// Round 19 build 5 (C1): the shared task memory (`TaskMemory`). Off: no run is saved and no PAST TASKS block is made.
-    var taskMemoryOn: Bool {
-        get { defaults.object(forKey: Self.taskMemoryKey) as? Bool ?? true }
-        set { defaults.set(newValue, forKey: Self.taskMemoryKey) }
-    }
-    static let taskMemoryKey = "taskMemoryOn"
-
     var screenContext: ScreenContext {
         get { ScreenContext(rawValue: defaults.string(forKey: "screenContext") ?? "") ?? .smart }
         set { defaults.set(newValue.rawValue, forKey: "screenContext") }
-    }
-
-    /// Point to ask: hold Shift on its own, move over something, let go to ask about it. On unless turned off.
-    var pointToAsk: Bool {
-        get { defaults.object(forKey: "pointToAsk") as? Bool ?? true }
-        set { defaults.set(newValue, forKey: "pointToAsk") }
-    }
-
-    var pointToAskKey: PointKey {
-        get { PointKey(rawValue: defaults.string(forKey: "pointToAskKey") ?? "") ?? .either }
-        set { defaults.set(newValue.rawValue, forKey: "pointToAskKey") }
     }
 
     /// The last chat size set by hand (a drag on a chat's edge); a new chat starts at it. Nil: the auto size (the chat
@@ -142,48 +108,11 @@ final class Settings {
         }
     }
 
-    /// "Show a dot at the screen edge while Merlin works": the only thing the hidden edge panel shows at rest (on by default).
-    var edgeDot: Bool {
-        get { defaults.object(forKey: Self.edgeDotKey) as? Bool ?? true }
-        set { defaults.set(newValue, forKey: Self.edgeDotKey) }
+    /// Whether the chat sidebar is unfolded (otherwise it's a slim strip of dots).
+    var sidebarOpen: Bool {
+        get { defaults.object(forKey: "sidebarOpen") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "sidebarOpen") }
     }
-    static let edgeDotKey = "edgeDot"
-
-    /// Local mode: quick questions and short summaries are answered by a model on this Mac (through Ollama)
-    /// instead of Claude. Off unless you turn it on.
-    var localMode: Bool {
-        get { defaults.bool(forKey: "localMode") }
-        set { defaults.set(newValue, forKey: "localMode") }
-    }
-
-    /// The model Local mode uses: by default Claude Haiku 5.5 (a `claude-…` id, answered through the Claude command), or an
-    /// Ollama model that runs on this Mac. (`defaults write com.kien.merlin localModel qwen3:8b` switches to Ollama.)
-    var localModel: String {
-        get { defaults.string(forKey: "localModel") ?? Self.haikuID }
-        set { defaults.set(newValue, forKey: "localModel") }
-    }
-
-    /// Which engine turns your voice into text: on this Mac (the default) or Groq Whisper (needs a key; the audio leaves the Mac).
-    /// Local mode does not change it.
-    static let voiceEngineKey = "voiceEngine"
-    var voiceEngine: VoiceEngine {
-        get { VoiceEngine(rawValue: defaults.string(forKey: Self.voiceEngineKey) ?? "") ?? .onDevice }
-        set { defaults.set(newValue.rawValue, forKey: Self.voiceEngineKey) }
-    }
-
-    static let haikuID = "claude-haiku-5-5"
-
-    /// How hard the quick model thinks (when it's a Claude model).
-    var localEffort: String {
-        get { defaults.string(forKey: "localEffort") ?? "medium" }
-        set { defaults.set(newValue, forKey: "localEffort") }
-    }
-
-    /// The quick model is a Claude model (so it's answered by the Claude command), not one running on this Mac.
-    static func isClaudeModel(_ name: String) -> Bool { name.hasPrefix("claude-") }
-    /// The quick answers come from a model on this Mac (Ollama): nothing leaves it.
-    var localIsOnMac: Bool { !Self.isClaudeModel(localModel) }
-
 
     // MARK: Personal settings. Stored on this Mac only, never in the repo. Empty means they add nothing to any prompt.
 
@@ -209,39 +138,6 @@ final class Settings {
         get { defaults.object(forKey: "deleteChatOnClose") as? Bool ?? false }
         set { defaults.set(newValue, forKey: "deleteChatOnClose") }
     }
-
-    /// Library rules: standing instructions for the Library Assistant. Goes in its prompt (never in a chat's).
-    /// Routines: one per line, "name: step; step; …" (see `Routine`).
-    static let routinesKey = "assistantRoutines"
-    var routines: String {
-        get { defaults.string(forKey: Self.routinesKey) ?? "" }
-        set { defaults.set(newValue, forKey: Self.routinesKey) }
-    }
-
-    static let libraryRulesKey = "libraryRules"
-    var libraryRules: String {
-        get { defaults.string(forKey: Self.libraryRulesKey) ?? "" }
-        set { defaults.set(newValue, forKey: Self.libraryRulesKey) }
-    }
-
-    // Hard locks: the Library Assistant's code refuses what a lock forbids, whatever the prompt or the model says.
-    static let lockRenameKey = "lockRenameLockedTitles"
-    static let lockAskMoveKey = "lockAskBeforeMoving"
-
-    /// The Assistant never renames a chat (or screenshot) whose title is locked, i.e. one you named yourself.
-    var lockRenameLockedTitles: Bool {
-        get { defaults.object(forKey: Self.lockRenameKey) as? Bool ?? true }
-        set { defaults.set(newValue, forKey: Self.lockRenameKey) }
-    }
-
-    /// The Assistant shows what it would move between sectors and waits for Apply.
-    var lockAskBeforeMoving: Bool {
-        get { defaults.object(forKey: Self.lockAskMoveKey) as? Bool ?? true }
-        set { defaults.set(newValue, forKey: Self.lockAskMoveKey) }
-    }
-
-    /// Starred chats are never deleted. Always on: Library.delete refuses them, so this can't be turned off.
-    static let lockKeepStarred = true
 
     /// Learn mode: answers highlight the few key words to remember (the model is asked to mark them ==like this==, and the
     /// answer view draws them highlighted). Toggled in the popup's footer and remembered for the next chat.

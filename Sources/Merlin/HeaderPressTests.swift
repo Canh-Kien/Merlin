@@ -31,7 +31,6 @@ extension FeatureTests {
         model.onToggleSize = { sizes += 1 }
         model.onClose = { closes += 1 }
         model.onLearnChange = { learnWrites.append($0) }
-        model.isLarge = false
         let size = NSSize(width: model.width, height: 320) // as wide as the chat draws itself
         let panel = ChatPanel(size: size, canKey: false)
         let host = NSHostingView(rootView: ThemedRoot { AskView(model: model) })
@@ -55,7 +54,7 @@ extension FeatureTests {
         }
         // Walk the header row and note where each control answers (so the test doesn't hard-code the layout).
         var learnSpot: NSPoint?, starSpot: NSPoint?, sizeSpot: NSPoint?, closeSpot: NSPoint?
-        for fromTop in stride(from: CGFloat(18), through: 34, by: 4) {
+        for fromTop in stride(from: CGFloat(16), through: 36, by: 2) {
             for x in stride(from: CGFloat(12), through: size.width - 8, by: 4) {
                 let at = NSPoint(x: x, y: size.height - fromTop)
                 guard panel.startsDrag(at: at) else { continue }
@@ -68,13 +67,13 @@ extension FeatureTests {
             }
         }
         check("header click: a click on the Learn switch toggles Learn (it sits in the drag zone)", learnSpot != nil && !learnWrites.isEmpty)
-        check("header click: ...and the switch is at the left of the header", (learnSpot?.x ?? 999) < size.width / 2)
+        check("header click: ...and the switch sits with the pills, at the right of the header", (learnSpot?.x ?? 0) > size.width / 2)
         check("header click: the size button gets its click", sizeSpot != nil)
         check("header click: the close button gets its click", closeSpot != nil)
         if Settings.shared.saveHistory { check("header click: the star button gets its click", starSpot != nil) }
         check("header click: empty header space clicks nothing", {
             let before = (model.learnMode, stars, sizes, closes)
-            click(NSPoint(x: size.width / 2, y: size.height - 26))
+            click(NSPoint(x: 80, y: size.height - 26)) // the title side: the pills are on the right
             return (model.learnMode, stars, sizes, closes) == before
         }())
 

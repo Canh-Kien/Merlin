@@ -1,11 +1,12 @@
 # Merlin
 
-A macOS menu-bar helper for side questions about text on screen. Swift + SwiftPM, no Xcode. Needs macOS 26. It drives the local `claude` CLI, with no API key.
+A macOS menu-bar helper for side questions about text on screen. Swift + SwiftPM, no Xcode. Needs macOS 26. It drives the local `claude` CLI, with no API key. Chats use `claude-sonnet-5-6` (`ModelChoice.answerID`) unless the menu bar's Model item picks Haiku or Opus.
 
 ## Layout
 - `Sources/Merlin/`: the app and its tests (`*Tests.swift`). Large folder: search for symbols, read only the lines you need.
 - `Sources/SwiftMath/`: vendored LaTeX typesetter. Do not edit.
-- `README.md`: full feature and test documentation. If the docs and the code disagree, the code wins.
+- `README.md`: short feature and test overview. If the docs and the code disagree, the code wins.
+- Voice, agents, local mode, MCP, video, drawings and quizzes were removed. Old chats and stored settings keys must keep working (`OldBlocks.swift`); never delete the user's data on disk, except when the user deletes it in the app (a chat deleted for good also loses its old `Visuals/<chat id>` folder).
 
 ## Build and test
 ```
@@ -14,11 +15,11 @@ swift build -c release
 ```
 - Run both after each code change. A release build can take more than 10 minutes, so run it in the background.
 - Headless and safe: `--unittest`, `--uishots`, `--chromeshots`, `--glyphshots`, `--sectorshots`, `--settingsshots`.
-- `--livecheck` and `--assistantcheck` make real model calls. They cost tokens.
-- Other test and demo flags can open windows or use the microphone. Ask before running them.
+- `--livecheck` makes real model calls. It costs tokens.
+- Other test and demo flags can open windows. Ask before running them.
 
 ## Rules
-- Warn the user before `./build.sh --install`. It stops the running app and replaces it.
+- Install each finished new version with `./build.sh --install` without asking, then tell the user. It stops the running app and replaces it. First: the work is committed, the unit tests pass, the app and its data are backed up, and no other session is building, installing or part-way through a change.
 - No windows or demos on the user's screen without consent.
 - Merlin must not depend on the user's `~/.claude` hooks or `CLAUDE.md`.
 - Do not download tools without permission.

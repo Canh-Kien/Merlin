@@ -15,21 +15,21 @@ enum AppearanceMode: String, CaseIterable {
     }
 }
 
-/// Merlin's one accent colour, anywhere on the colour wheel. `nil` is Merlin's own lime. `followsMusic`: electric cyan
-/// with no song, the playing song's cover colour with one (the default since 2026-11-26). `exact`: that resolved colour.
+/// Merlin's one accent colour, anywhere on the colour wheel. `nil` is Merlin's own lime. `followsMusic`: electric cyan (the
+/// default; the name is from when it took a song cover's colour, and "music" is still the saved value). `exact`: a given colour.
 struct AccentTheme: Equatable {
     var hue: Double?
     var followsMusic = false
     var exact: NSColor? = nil
 
     static let lime = AccentTheme(hue: nil)
-    /// The default: cyan #00E5FF, or the playing song's cover colour.
+    /// The default: cyan #00E5FF.
     static let music = AccentTheme(hue: nil, followsMusic: true)
     static let cyan = rgb(0x00E5FF)
     /// The lime's own position on the wheel (for the slider).
     static let limeHue = 0.2155
     static let presets: [(name: String, theme: AccentTheme)] = [
-        ("Music", .music), ("Lime", .lime), ("Mint", .init(hue: 0.40)), ("Aqua", .init(hue: 0.50)), ("Sky", .init(hue: 0.58)),
+        ("Cyan", .music), ("Lime", .lime), ("Mint", .init(hue: 0.40)), ("Aqua", .init(hue: 0.50)), ("Sky", .init(hue: 0.58)),
         ("Blue", .init(hue: 0.65)), ("Violet", .init(hue: 0.75)), ("Pink", .init(hue: 0.90)),
         ("Coral", .init(hue: 0.015)), ("Amber", .init(hue: 0.11)),
     ]
@@ -119,10 +119,6 @@ final class ThemeStore: ObservableObject {
     /// "music" (the default when unset) or "hue" (the saved `accentHue`, or lime). A saved hue from before 2026-11-26
     /// stays in the defaults but is not used until a colour is picked again in Settings.
     private static let choiceKey = "accentChoice"
-    /// The playing song's cover colour (nil: no song, so cyan). Never set in test or picture runs.
-    private var _music: NSColor?
-    private var pendingMusic = false
-    private var resignObserver: NSObjectProtocol?
 
     init(defaults: UserDefaults, appliesToApp: Bool = true) {
         self.defaults = defaults
@@ -135,40 +131,11 @@ final class ThemeStore: ObservableObject {
         _mode = AppearanceMode(rawValue: defaults.string(forKey: Self.modeKey) ?? "") ?? .system
     }
 
-    /// The accent to draw with: the choice, with "music" resolved to cyan or the cover's colour.
-    var accent: AccentTheme {
-        lock.lock(); defer { lock.unlock() }
-        guard _accent.followsMusic else { return _accent }
-        return AccentTheme(hue: nil, followsMusic: true, exact: _music)
-    }
-    /// What Settings shows as picked (".music" while the accent follows the music).
+    /// The accent to draw with.
+    var accent: AccentTheme { lock.lock(); defer { lock.unlock() }; return _accent }
+    /// What Settings shows as picked.
     var choice: AccentTheme { lock.lock(); defer { lock.unlock() }; return _accent }
 
-    /// The cover's colour (nil: no song). The windows redraw at once while Merlin is in the background; while it is in
-    /// front the change waits until it is not, so a song change never rebuilds a window you are typing in.
-    func setMusicAccent(_ color: NSColor?) {
-        guard appliesToApp, !CommandLine.arguments.contains("--uishots") else { return }
-        lock.lock()
-        let changed = _music != color
-        _music = color
-        let follows = _accent.followsMusic
-        lock.unlock()
-        guard changed, follows else { return }
-        if NSApplication.shared.isActive {
-            guard !pendingMusic else { return }
-            pendingMusic = true
-            resignObserver = NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification,
-                                                                    object: nil, queue: .main) { [weak self] _ in
-                guard let self else { return }
-                self.pendingMusic = false
-                if let o = self.resignObserver { NotificationCenter.default.removeObserver(o) }
-                self.resignObserver = nil
-                self.revision += 1
-            }
-        } else {
-            DispatchQueue.main.async { self.revision += 1 }
-        }
-    }
     var mode: AppearanceMode { lock.lock(); defer { lock.unlock() }; return _mode }
 
     func setAccent(_ theme: AccentTheme) {

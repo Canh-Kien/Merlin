@@ -42,6 +42,4 @@ enum UndoToast {
             p.animator().alphaValue = 0
         }, completionHandler: { p.orderOut(nil) })
     }
-
-    static var isShowing: Bool { panel != nil }
 }

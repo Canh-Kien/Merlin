@@ -69,20 +69,19 @@ enum UIShots {
 
             // The chat popup, three states.
             shot("chat-1-empty", hostedSize: CGSize(width: AskPanelController.width, height: 200), panel(mode, radius: AskPanelController.cornerRadius, AskView(model: chatModel(.empty)).frame(width: AskPanelController.width, height: 200)))
-            shot("chat-2-thinking", hostedSize: CGSize(width: AskPanelController.width, height: 190), panel(mode, radius: AskPanelController.cornerRadius, AskView(model: chatModel(.thinking)).frame(width: AskPanelController.width, height: 190)))
-            shot("chat-3-answer", hostedSize: CGSize(width: AskPanelController.width, height: 430), panel(mode, radius: AskPanelController.cornerRadius, AskView(model: chatModel(.answer)).frame(width: AskPanelController.width, height: 430)))
+            shot("chat-2-thinking", hostedSize: CGSize(width: AskPanelController.width, height: 250), panel(mode, radius: AskPanelController.cornerRadius, AskView(model: chatModel(.thinking)).frame(width: AskPanelController.width, height: 250)))
+            shot("chat-3-answer", hostedSize: CGSize(width: AskPanelController.width, height: 560), panel(mode, radius: AskPanelController.cornerRadius, AskView(model: chatModel(.answer)).frame(width: AskPanelController.width, height: 560)))
             // The header's buttons in full (star, size, close; no bookmark): the 380-wide pictures above crop their right edge.
             shot("chat-3b-header", hostedSize: CGSize(width: 640, height: 150), panel(mode, radius: AskPanelController.cornerRadius, AskView(model: chatModel(.answer)).frame(width: 640, height: 150)))
 
-            // The whiteboard (price ceiling sample): step 1, a middle step, the last step, at the chat's answer width;
-            // then the same board inside a chat.
-            for (name, step) in [("board-1-first", 0), ("board-2-middle", 2), ("board-3-last", 3)] {
-                shot(name, margin: 20, BoardView(source: BoardSpec.priceCeilingSample, initialStep: step)
-                    .frame(width: AskPanelController.width - 32))
+            // The highlight-type icon: a link, code, maths and a snip (chat-1-empty above is plain text).
+            for (name, state) in [("chat-4-link", ChatState.link), ("chat-5-code", .code), ("chat-6-maths", .maths), ("chat-7-snip", .snip)] {
+                shot(name, hostedSize: CGSize(width: AskPanelController.width, height: 200), panel(mode, radius: AskPanelController.cornerRadius, AskView(model: chatModel(state)).frame(width: AskPanelController.width, height: 200)))
             }
+
             // Tables (R1): Merlin's economics terms table at the normal and the wide answer width, half-streamed, with the
             // Copy table button showing, and inside a normal and a wide chat. Hosted, because a ScrollView may be inside.
-            let narrow = AskPanelController.width - 32, wide = AskPanelController.width * AskModel.largeScale - 32
+            let narrow = AskPanelController.width - 32, wide = ChatStartSize.largeWidth - 32
             func tableShot(_ name: String, width: CGFloat, height: CGFloat, _ view: some View) {
                 shot(name, hostedSize: CGSize(width: width + 32, height: height),
                      panel(mode, radius: AskPanelController.cornerRadius,
@@ -107,173 +106,118 @@ enum UIShots {
                 shot(name, hostedSize: size,
                      panel(mode, radius: AskPanelController.cornerRadius, AskView(model: model).frame(width: size.width, height: size.height)))
             }
+            // A longer chat: your questions in bubbles, in the small card and filling the screen; and things waiting to be sent.
             do {
-                let model = boardChatModel()
-                model.isManualSize = true
-                shot("board-5-chat-hand-wide", hostedSize: CGSize(width: 760, height: 560),
-                     panel(mode, radius: AskPanelController.cornerRadius, AskView(model: model).frame(width: 760, height: 560)))
+                let small = longChatModel()
+                shot("chat-8-long", hostedSize: CGSize(width: AskPanelController.width, height: 620),
+                     panel(mode, radius: AskPanelController.cornerRadius, AskView(model: small).frame(width: AskPanelController.width, height: 620)))
+                let screen = CGSize(width: 1440, height: 860)
+                let filled = longChatModel()
+                filled.isManualSize = true
+                filled.isFilled = true
+                shot("chat-9-filled", hostedSize: screen,
+                     panel(mode, radius: AskPanelController.cornerRadius, AskView(model: filled).frame(width: screen.width, height: screen.height)))
+                let table = tableChatModel(large: false)
+                table.isManualSize = true
+                table.isFilled = true
+                table.turns.append(AskModel.Turn(question: "Which one matters most?"))
+                table.isStreaming = true
+                shot("chat-9b-filled-table", hostedSize: screen,
+                     panel(mode, radius: AskPanelController.cornerRadius, AskView(model: table).frame(width: screen.width, height: screen.height)))
+                let adding = chatModel(.snip)
+                let picture = adding.snipImage
+                adding.attachments = [.init(images: [], thumb: nil, name: "Physics chapter 4 notes.pdf", text: "x"), .init(images: [], thumb: nil, name: "Drag worksheet answers.docx", text: "x"), .init(images: [Data()], thumb: picture, name: "photo.jpg")]
+                shot("chat-10-attached", hostedSize: CGSize(width: AskPanelController.width, height: 220),
+                     panel(mode, radius: AskPanelController.cornerRadius, AskView(model: adding).frame(width: AskPanelController.width, height: 220)))
             }
-            shot("board-4-chat", hostedSize: CGSize(width: AskPanelController.width, height: 520), panel(mode, radius: AskPanelController.cornerRadius, AskView(model: boardChatModel()).frame(width: AskPanelController.width, height: 520)))
-            // The 3D scenes (atom; forces on a block) at the chat's answer width. A live SCNView can't be captured, so
-            // with Motion.still the card shows an offscreen SCNRenderer picture of the same scene (orbits at their start).
-            for (name, source) in [("scene-1-atom", SceneSpec.atomSample), ("scene-2-forces", SceneSpec.forcesSample)] {
-                shot(name, margin: 20, SceneView3D(source: source).frame(width: AskPanelController.width - 32))
+            // The ask box that appears over a highlight: empty, and with a question typed.
+            for (name, draft) in [("askbox-1-empty", ""), ("askbox-2-typed", "What does this mean?")] {
+                let box = AskBoxModel()
+                box.draft = draft
+                shot(name, hostedSize: AskBox.size,
+                     panel(mode, radius: AskBox.size.height / 2, AskBoxView(model: box, submit: {})))
             }
 
-            // The trigger spark, big (4x) and at its real size beside a line of text.
-            var spark: CGImage?
-            mode.appearance.performAsCurrentDrawingAppearance { spark = TriggerIcon.shotImage() }
-            if let spark {
-                shot("trigger", margin: 24, HStack(spacing: 24) {
-                    Image(decorative: spark, scale: 4).interpolation(.high)
-                    Image(decorative: spark, scale: 4).interpolation(.high).resizable().frame(width: 60, height: 60)
-                    Image(decorative: spark, scale: 4).interpolation(.high).resizable().frame(width: 30, height: 30)
+            // The chat sidebar: three rows (working, done, error) and the folded strip.
+            var side: CGImage?, strip: CGImage?
+            mode.appearance.performAsCurrentDrawingAppearance {
+                side = AgentSidebar.shotImage(titles: [
+                    ("Closures capture by reference", "Searching the web…", .working, true),
+                    ("Supply shift effects", "Done · click to read", .done, false),
+                    ("Stress in замок", "Something went wrong", .failed, false),
+                ])
+                strip = AgentSidebar.shotImage(titles: [("a", "", .working, false), ("b", "", .done, false), ("c", "", .failed, false)], open: false)
+            }
+            if let side, let strip {
+                shot("sidebar", margin: 24, HStack(alignment: .top, spacing: 24) {
+                    Image(decorative: side, scale: 2)
+                    Image(decorative: strip, scale: 2)
                 })
             } else {
-                failed.append("trigger-\(mode.name)")
+                failed.append("sidebar-\(mode.name)")
             }
 
-            // The hidden edge panel (R3), which replaced the Chats sidebar: at rest (only the dot at a screen edge, working
-            // and answer ready), the two-choice box (resting and under the pointer), the Chats list, the Notes list.
-            shot("edge-1-rest", margin: 24, HStack(spacing: 24) {
-                edgeRest(.breathing, "Working", mode)
-                edgeRest(.solid, "Answer ready", mode)
-                edgeRest(.absent, "Nothing going on", mode)
-            })
-            // The dock (version 1): emerald with two fixture apps and no music; the Chats and Notes cards; a song playing
-            // (the dock takes the cover's colours) with the Spotify card; the add/remove card.
-            // Each on a wallpaper-like backdrop, so the glass's contrast over a desktop shows.
-            shot("edge-2-box", margin: 0, edgeWall(mode, EdgePanelView(model: edgeModel(nil), framed: false)))
-            shot("edge-3-chats", margin: 0, edgeWall(mode, EdgePanelView(model: edgeModel(.chats), framed: false)))
-            shot("edge-4-notes", margin: 0, edgeWall(mode, HStack(alignment: .top, spacing: 24) {
-                EdgePanelView(model: edgeModel(.notes), framed: false)
-                EdgePanelView(model: edgeModel(.notes, empty: true), framed: false)
-            }))
-            shot("edge-5-spotify", margin: 0, edgeWall(mode, VStack(alignment: .trailing, spacing: 24) {
-                EdgePanelView(model: edgeModel(.spotify, music: true), framed: false)
-                EdgePanelView(model: edgeModel(.spotify, spotify: .denied), framed: false)
-            }))
-            shot("edge-6-apps", margin: 0, edgeWall(mode, EdgePanelView(model: edgeModel(.apps), framed: false)))
-            // The whole window as on screen (clipped to it): six apps (eight ring items) and a song playing.
-            shot("edge-7-full", margin: 0, edgeWall(mode, EdgePanelView(model: edgeModel(nil, music: true, apps: 6)).clipped(), pad: 0))
-            // Search open with "ca" typed: only Calendar shows, at the ring's middle-left point.
-            shot("edge-8-search", margin: 0, edgeWall(mode, EdgePanelView(model: edgeSearchModel("ca")).clipped(), pad: 0))
-            // The add/remove card's search with "no" typed (a text stand-in for the field), and a full dock (six apps) on
-            // the Available tab: dim Add buttons and the "Remove an app to add another" line.
-            shot("edge-9-apps-search", margin: 0, edgeWall(mode, EdgePanelView(model: edgeAppsModel(query: "no"), framed: false)))
-            shot("edge-10-apps-full", margin: 0, edgeWall(mode, EdgePanelView(model: edgeAppsModel(apps: 6, filter: .available),
-                                                                              framed: false)))
-            // The Spotify mini player in the whole window as on screen (clipped to it, so anything outside the window's
-            // slack would be cut): a song playing (the fixture song), and Spotify not open (transport off, "Open Spotify").
-            shot("edge-11-spotify-mini", margin: 0, edgeWall(mode, EdgePanelView(model: edgeModel(.spotify, music: true)).clipped(), pad: 0))
-            shot("edge-12-spotify-closed", margin: 0, edgeWall(mode, EdgePanelView(model: edgeModel(.spotify, spotify: .notRunning)).clipped(), pad: 0))
-            // "My songs": "mi" typed (three sample rows, one starred) in the record's place; the star filter on with no
-            // saved song (the empty-list line). The query is set on the model (a text stand-in for the field).
-            shot("edge-13-songs-list", margin: 0, edgeWall(mode, EdgePanelView(model: edgeSongsModel(query: "mi")).clipped(), pad: 0))
-            shot("edge-13b-songs-spotify", margin: 0, edgeWall(mode, EdgePanelView(model: edgeSpotifyHitsModel()).clipped(), pad: 0))
-            shot("edge-25-agents-orbs", margin: 0, edgeWall(mode, EdgePanelView(model: edgeAgentsModel()).clipped(), pad: 0))
-            shot("edge-27-orbit-20", margin: 0, edgeWall(mode, EdgePanelView(model: edgeOrbitModel()).clipped(), pad: 0))
-            shot("edge-28-agents-one", margin: 0, edgeWall(mode, EdgePanelView(model: edgeAgentsModel(jobs: 1)).clipped(), pad: 0))
-            shot("edge-29-agents-done", margin: 0, edgeWall(mode, EdgePanelView(model: edgeAgentsModel(jobs: 0, done: true)).clipped(), pad: 0))
-            shot("edge-14-songs-empty", margin: 0, edgeWall(mode, EdgePanelView(model: edgeSongsModel(starred: true, empty: true)).clipped(), pad: 0))
 
-            // The dock taking its colours from generated covers: very bright, grey, blue. The full dock (six apps) with the
-            // Spotify mini window open.
-            for (name, image) in [("edge-15-cover-bright", EdgeDockFixtures.coverBright()),
-                                  ("edge-16-cover-grey", EdgeDockFixtures.coverGrey()),
-                                  ("edge-17-cover-blue", EdgeDockFixtures.coverBlue())] {
-                shot(name, margin: 0, edgeWall(mode, EdgePanelView(model: edgeModel(.spotify, music: true, apps: 6, cover: image)).clipped(), pad: 0))
-            }
-            // The beat strings at their widest: the mini window (and the disc) pinned to a strong kick (level 0.9, bass
-            // 0.9, kick 1), one fixed frame from a fixed seed. No tap: the live source is blocked in picture runs.
-            let kick = edgeModel(.spotify, music: true)
-            kick.spotify.beat.pinned = BeatSample(level: 0.9, bass: 0.9, kick: 1)
-            shot("edge-18-strings-kick", margin: 0, edgeWall(mode, EdgePanelView(model: kick).clipped(), pad: 0))
-            // The bars round the record with a lead note and two earlier ones (a pinned frame).
-            let notes = edgeModel(.spotify, music: true)
-            notes.spotify.beat.pinned = BeatSample(level: 0.8, bass: 0.5, kick: 0, lead: 1, leadPitch: 0.7, leadNote: 3)
-            shot("edge-24-bars-notes", margin: 0, edgeWall(mode, EdgePanelView(model: notes).clipped(), pad: 0))
-
-            // Round five, against the Stitch pictures: the whole window, 7 ring items (Chats, Notes, five apps with their
-            // real icons). At rest with the fixture song PAUSED (the strings are three still circles); the Spotify card
-            // open with the song playing (the disc is empty, the record is in the card); and at rest playing, pinned to a
-            // kick (one fixed frame).
-            if mode.dark {
-                var paused = EdgeDockFixtures.track
-                paused.isPlaying = false
-                shot("edge-19-stitch-rest", margin: 0, edgeWall(mode, EdgePanelView(model: edgeModel(nil, music: true,
-                    spotify: .track(paused), apps: 5)).clipped(), pad: 0))
-                shot("edge-20-stitch-card", margin: 0, edgeWall(mode, EdgePanelView(model: edgeModel(.spotify, music: true,
-                    apps: 5)).clipped(), pad: 0))
-                let restKick = edgeModel(nil, music: true, apps: 5)
-                restKick.spotify.beat.pinned = BeatSample(level: 0.6, bass: 0.6, kick: 1)
-                shot("edge-21-stitch-rest-kick", margin: 0, edgeWall(mode, EdgePanelView(model: restKick).clipped(), pad: 0))
-            }
-
-            // The Assistant's button up close: in the Library's sidebar (resting, open, working) and in the settings list.
-            shot("assistant-button", margin: 20, HStack(alignment: .top, spacing: 20) {
-                VStack(spacing: 10) {
-                    AssistantOrbRow(action: {})
-                    AssistantOrbRow(open: true, action: {})
-                    AssistantOrbRow(busy: true, action: {})
-                }
-                .padding(.horizontal, 10).padding(.vertical, 12).frame(width: 224).background(Ink.side)
-                VStack(spacing: 10) {
-                    AssistantOrbRow(action: {})
-                    AssistantOrbRow(open: true, action: {})
-                }
-                .padding(.horizontal, 12).padding(.vertical, 12).frame(width: 192).background(Theme.surface.color)
-            })
-
-            // The voice pill in three states.
-            let voice = VoiceController()
-            // The voice orb: its panel is clear, so it's drawn straight on the backdrop (no frosted panel behind it).
-            func orb(_ phase: VoiceController.Phase, _ text: String, level: Float = 0, engine: VoiceEngine? = nil) -> some View {
-                voice.debugSet(phase, text: text, level: level)
-                voice.engine = engine
-                return VoicePillView(voice: voice)
-            }
-            let orbSize = CGSize(width: VoicePill.size.width, height: VoicePill.size.height)
-            shot("voicepill-listening", hostedSize: orbSize, orb(.listening, "add dinner with Anna to my calendar tomorrow at seven", level: 0.6))
-            shot("voicepill-needsmodel", hostedSize: orbSize, orb(.needsModel("English"), ""))
-            shot("voicepill-denied", hostedSize: orbSize, orb(.micDenied, ""))
-            shot("voiceorb-listening-silent", hostedSize: orbSize, orb(.listening, "", level: 0))
-            shot("voiceorb-listening-loud", hostedSize: orbSize, orb(.listening, "what is the marginal cost of production", level: 0.8))
-            shot("voiceorb-transcribing", hostedSize: orbSize, orb(.working("Transcribing…"), "what is the marginal cost of production"))
-            shot("voiceorb-done", hostedSize: orbSize, orb(.idle, "What is the marginal cost of production?", engine: .groq))
-            shot("voiceorb-message", hostedSize: orbSize, orb(.message("Didn't catch that. Hold Tab + Q and speak."), ""))
-            shot("voiceorb-micdenied", hostedSize: orbSize, orb(.micDenied, ""))
-            shot("voiceorb-badkey", hostedSize: orbSize, orb(.message(VoiceController.badKeyMessage), ""))
-            shot("voiceorb-needsmodel", hostedSize: orbSize, orb(.needsModel("English"), ""))
-
-            // The library / history window (the Desk, a chat open, a drag in progress, several rows picked, the Bin), with a made-up
-            // library. The real one is a hosted view with scroll views and a search field; if ImageRenderer cannot draw part of it,
-            // that part shows as a blank placeholder in the picture.
+            // The Library, with a made-up library (mostly screenshots, whose pictures are drawn here). Hosted, because it has scroll
+            // views and a search field; the window's three buttons are drawn where macOS puts them.
             fillLibrary()
-            func window(_ state: LibraryState) -> some View {
-                LibraryView(state: state, onAsk: { _, _ in }).frame(width: 1120, height: 700)
-            }
             let size = CGSize(width: 1120, height: 700)
-            let chats = Library.shared.chats // newest first
-            func ref(_ i: Int) -> ItemRef? { chats.indices.contains(i) ? ItemRef(kind: .chat, id: chats[i].id) : nil }
-            let desk = LibraryState() // nothing picked, no scope: the Desk
-            shot("library-desk", margin: 16, hostedSize: size, window(desk))
+            let smallest = CGSize(width: LibraryPanel.floor.width, height: LibraryPanel.floor.height)
+            let shotDefaults = UserDefaults(suiteName: "com.kien.merlin.uishots.library") // "Last used" never goes to your preferences
+            defer { shotDefaults?.removePersistentDomain(forName: "com.kien.merlin.uishots.library") }
+            func library(_ name: String, size: CGSize = size, _ set: (LibraryState) -> Void) {
+                let state = LibraryState()
+                if let shotDefaults { state.lastViewStore = Settings(defaults: shotDefaults) }
+                set(state)
+                shot(name, margin: 16, hostedSize: size,
+                     LibraryView(state: state, onAsk: { _, _ in }).frame(width: size.width, height: size.height)
+                        .defaultAppStorage(shotDefaults ?? .standard) // the usual settings, not yours
+                        .libraryLook(frost: false)
+                        .background(Color(white: 0.16)) // stand-in for the blurred dark material behind the tint
+                        .overlay(alignment: .topLeading) { windowButtons(size: size) })
+            }
+            let chats = Library.shared.chats, shots = Library.shared.screenshots // newest first
+            func chat(_ i: Int) -> ItemRef { ItemRef(kind: .chat, id: chats[i].id) }
+            func screenshot(_ i: Int) -> ItemRef { ItemRef(kind: .screenshot, id: shots[i].id) }
 
-            let selected = LibraryState()
-            selected.mode = .all
-            selected.selection = ref(0)
-            shot("library-selected", margin: 16, hostedSize: size, window(selected))
-
-            // A drag on its way to "Math": the lifted row, the hovered row, and the sector that is glowing.
-            let drag = LibraryState()
-            drag.mode = .all
-            drag.selection = ref(0)
-            drag.debugLift = ref(2)
-            drag.dragging = ref(2).map { [$0] } ?? []
-            drag.debugHover = ref(4)
-            drag.debugDropTarget = "Math"
-            shot("library-drag", margin: 16, hostedSize: size, window(drag))
-
+            library("library-all") { _ in }
+            library("library-smallest", size: smallest) { _ in }
+            library("library-sector") { $0.openSector("Economics", holding: [.chat, .note, .screenshot]) }
+            library("library-screenshots") { $0.mode = .screenshots }
+            library("library-notes") { $0.mode = .notebook }
+            library("library-item-screenshot") { $0.open(screenshot(1)) }
+            library("library-item-chat") { $0.open(chat(0)) }
+            library("library-item-smallest", size: smallest) { $0.open(screenshot(1)) }
+            library("library-item-note") { $0.selectedNote = Library.shared.notes.first?.id }
+            // A card under the pointer, and the keyboard's highlight on another.
+            library("library-hover") { $0.selection = screenshot(0); $0.debugHover = screenshot(1) }
+            // A drag on its way to "Math": the lifted card, and the sector that is glowing.
+            library("library-drag") { $0.debugLift = screenshot(2); $0.debugDropTarget = "Math" }
+            library("library-select") { $0.selecting = true; $0.picked = [screenshot(0), screenshot(2)] }
+            library("library-select-smallest", size: smallest) { $0.selecting = true; $0.picked = [screenshot(0), screenshot(2)] }
+            library("library-multi") { $0.selection = screenshot(1); $0.multi = [screenshot(0), screenshot(1), chat(0)] }
+            library("library-search") { $0.query = "price" }
+            library("library-search-empty") { $0.openSector("Physics", holding: [.chat]); $0.query = "zzqx" }
+            // The two settings that change a card: smaller cards, and a line of the answer under the title.
+            for (name, key, value) in [("library-compact", "libraryRowDensity", "compact" as Any), ("library-previews", "libraryShowPreviews", true as Any)] {
+                shotDefaults?.set(value, forKey: key)
+                library(name) { _ in }
+                shotDefaults?.removeObject(forKey: key)
+            }
+            library("library-toast") { $0.toast = .init(text: "Screenshot moved to the Bin", undo: [UUID()]) }
+            library("library-bin") { $0.mode = .bin }
+            library("library-bin-item") { state in
+                state.mode = .bin
+                if let first = Library.shared.binned.first { state.open(ItemRef(kind: first.kind, id: first.id)) }
+            }
+            // Nothing in the Bin, and nothing in the Library at all: an empty folder for a moment.
+            let filled = Library.shared.directory
+            Library.shared.directory = tmp.appendingPathComponent("empty-library-\(mode.name)")
+            library("library-bin-empty") { $0.mode = .bin }
+            library("library-empty") { _ in }
+            Library.shared.add(Note(title: "One note", sector: "Math", app: "Safari", quote: "", question: "One note?", body: "Yes."))
+            library("library-sector-empty") { $0.sector = "Physics" }
+            Library.shared.directory = filled
 
             // Every default sector mark at 16 pt (the size it has in lists), on the surface and on a selected row.
             shot("math-plain-text", margin: 20, VStack(alignment: .leading, spacing: 10) {
@@ -302,91 +246,6 @@ enum UIShots {
                 }
             })
 
-            // Select mode: the new tick on three rows.
-            let selecting = LibraryState()
-            selecting.mode = .all
-            selecting.selection = ref(0)
-            selecting.selecting = true
-            selecting.picked = Set([ref(1), ref(3)].compactMap { $0 })
-            shot("library-select-tick", margin: 16, hostedSize: size, window(selecting))
-
-            // The Assistant's card beside the sidebar.
-            LibraryView.debugAssistantOpen = true
-            shot("library-assistant", margin: 16, hostedSize: size, window(selected))
-            // ...and in a short window, where the card must shrink and keep its top (and close button) inside.
-            let short = LibraryPanel.floor // the window's smallest size
-            shot("library-assistant-short", margin: 16, hostedSize: short,
-                 LibraryView(state: selected, onAsk: { _, _ in }).frame(width: short.width, height: short.height))
-            LibraryView.debugAssistantOpen = false
-
-            let multi = LibraryState()
-            multi.mode = .all
-            multi.selection = ref(0)
-            multi.multi = Set([ref(0), ref(1), ref(3)].compactMap { $0 })
-            shot("library-multi", margin: 16, hostedSize: size, window(multi))
-
-            let bin = LibraryState()
-            bin.mode = .bin
-            bin.selection = Library.shared.binned.first.map { ItemRef(kind: $0.kind, id: $0.id) }
-            shot("library-bin", margin: 16, hostedSize: size, window(bin))
-
-            // A row under the pointer (next to the picked one): background, active glyph, the ↵ hint.
-            let hover = LibraryState()
-            hover.mode = .all
-            hover.selection = ref(0)
-            hover.debugHover = ref(3)
-            shot("library-hover", margin: 16, hostedSize: size, window(hover))
-
-            // A sector open (its glyph in the list header), with the first row picked.
-            let sectorOpen = LibraryState()
-            sectorOpen.mode = .all
-            sectorOpen.sector = "Math"
-            sectorOpen.browsing = true
-            sectorOpen.selection = Library.shared.chats.first { $0.sector == "Math" }.map { ItemRef(kind: .chat, id: $0.id) }
-            shot("library-sector", margin: 16, hostedSize: size, window(sectorOpen))
-
-            // The Bin with nothing in it.
-            let keep = Library.shared.binned
-            Library.shared.emptyBin()
-            let binEmpty = LibraryState()
-            binEmpty.mode = .bin
-            shot("library-bin-empty", margin: 16, hostedSize: size, window(binEmpty))
-            for item in keep { Library.shared.keepInBin(item) }
-
-            // A search that finds nothing.
-            let none = LibraryState()
-            none.mode = .all
-            none.browsing = true
-            none.query = "zzqx"
-            shot("library-search-empty", margin: 16, hostedSize: size, window(none))
-
-            // Sheets (R2): a named note with the economics table (rows added later, and a dated part under a divider), drawn
-            // and in Edit mode; then the "Save to note" menu under an answer, and its "New note…" name box. The sheet is
-            // removed for good afterwards, so the other pictures (and the dark pass) stay as they were.
-            let sheetDate = ISO8601DateFormatter().date(from: "2026-11-23T12:00:00Z")!
-            if let econ = Library.shared.createSheet(named: "Microeconomics terms", markup: MarkdownTable.economicsSample) {
-                Library.shared.appendToSheet(econ.id, "| Term | Definition | Formula |\n|---|---|---|\n| Average cost | Total cost ==per unit== made. | $AC = \\frac{TC}{Q}$ |\n\nCheck these before the mock on 3 Dec.", date: sheetDate)
-                let sheetState = LibraryState()
-                sheetState.mode = .notebook
-                sheetState.browsing = true
-                sheetState.selection = ItemRef(kind: .note, id: econ.id)
-                shot("sheet-1-library", margin: 16, hostedSize: size, window(sheetState))
-                SheetDetail.debugStartEditing = true
-                let editState = LibraryState()
-                editState.mode = .notebook
-                editState.browsing = true
-                editState.selection = ItemRef(kind: .note, id: econ.id)
-                shot("sheet-2-edit", margin: 16, hostedSize: size, window(editState))
-                SheetDetail.debugStartEditing = false
-                let menuSheets = [(id: econ.id, name: "Microeconomics terms"), (id: UUID(), name: "Physics formulas"), (id: UUID(), name: "Russian words")]
-                shot("sheet-3-save-menu", hostedSize: CGSize(width: 296, height: 190),
-                     panel(mode, radius: Theme.Radius.container, SaveToNoteMenu(sheets: menuSheets, onPick: { _ in }, onNew: { _ in })))
-                shot("sheet-4-new-name", hostedSize: CGSize(width: 296, height: 190),
-                     panel(mode, radius: Theme.Radius.container, SaveToNoteMenu(sheets: menuSheets, onPick: { _ in }, onNew: { _ in }, naming: true)))
-                Library.shared.deleteSheet(econ.id)
-                Library.shared.deleteForever(econ.id)
-            }
-
             // The settings page inside the Library window (in the Library's place), with its "‹ Library" button and the window's
             // three buttons drawn where macOS puts them; at the usual size and at the window's smallest. Throwaway stores only.
             let settingsSectors = SectorStore(directory: tmp.appendingPathComponent("settings-sectors"), library: Library.shared)
@@ -406,7 +265,8 @@ enum UIShots {
             let editorStore = SectorStore(directory: editorDir, library: Library.shared)
             if let math = editorStore.sector(named: "Math") {
                 shot("sector-glyph-picker", margin: 16, hostedSize: CGSize(width: 580, height: 900),
-                     SectorEditorView(store: editorStore, expanded: math.id).frame(width: 580, height: 900))
+                     SectorEditorView(store: editorStore, expanded: math.id).frame(width: 580, height: 900)
+                        .libraryLook(frost: false).background(Theme.cardSolid.color))
             }
         }
 
@@ -433,178 +293,78 @@ enum UIShots {
                        startPoint: .topLeading, endPoint: .bottomTrailing)
     }
 
-    /// A wallpaper-like desktop behind the edge pictures: a dark blue-grey diagonal with a soft lighter band (dark mode),
-    /// a bright light gradient (light mode).
-    private static func edgeWall<V: View>(_ mode: Mode, _ view: V, pad: CGFloat = 56) -> some View {
-        view
-            .padding(pad)
-            .background(
-                ZStack {
-                    LinearGradient(colors: mode.dark
-                                   ? [Color(red: 0.10, green: 0.12, blue: 0.17), Color(red: 0.20, green: 0.24, blue: 0.31), Color(red: 0.08, green: 0.09, blue: 0.13)]
-                                   : [Color(red: 0.93, green: 0.95, blue: 0.98), Color(red: 0.99, green: 0.97, blue: 0.93), Color(red: 0.86, green: 0.91, blue: 0.97)],
-                                   startPoint: .topLeading, endPoint: .bottomTrailing)
-                    LinearGradient(stops: [
-                        .init(color: .white.opacity(0), location: 0.35),
-                        .init(color: .white.opacity(mode.dark ? 0.10 : 0.35), location: 0.5),
-                        .init(color: .white.opacity(0), location: 0.65),
-                    ], startPoint: .topLeading, endPoint: .bottomTrailing)
-                }
-            )
-    }
-
-    /// The right part of a screen at rest: only the edge dot shows, at the middle of the right edge (a slim bezel beyond it).
-    private static func edgeRest(_ state: EdgeDotState, _ caption: String, _ mode: Mode) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 0) {
-                ZStack(alignment: .trailing) {
-                    // The desktop: a plain wallpaper tone, a little different from the picture's backdrop.
-                    Rectangle().fill(mode.dark ? Color(white: 0.16) : Color(white: 0.93))
-                    EdgeDotView(state: state).padding(.trailing, EdgeDotWindow.inset)
-                }
-                Rectangle().fill(Color.black).frame(width: 6) // the bezel
-            }
-            .frame(width: 150, height: 180)
-            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-            Text(caption).font(.mMeta).foregroundStyle(Theme.inkSecondary.color)
-        }
-    }
-
-    /// The edge panel's model with made-up chats and notes, two fixture apps (Claude and Figma) and, with `music`, a song
-    /// playing with a generated cover. Fakes only: nothing launched, no live Spotify, throwaway defaults.
-    private static func edgeModel(_ section: EdgePanelModel.Section?, hovering: Bool = false, empty: Bool = false,
-                                  music: Bool = false, spotify state: SpotifyState? = nil, apps count: Int = 2,
-                                  songs: SpotifySongs? = nil, cover: NSImage? = nil) -> EdgePanelModel {
-        let (defaults, name) = EdgeDockFixtures.defaults()
-        // The first `count` of the shot apps pinned (a fixed list, so the picture is the same on every Mac).
-        if let data = try? JSONEncoder().encode(Array(ShotDockWorkspace.apps.prefix(count))) {
-            defaults.set(data, forKey: DockAppStore.defaultsKey)
-        }
-        let apps = DockAppStore(defaults: defaults, workspace: ShotDockWorkspace())
-        EdgeDockFixtures.forget(name)
-        let backend = FixtureSpotifyBackend(state ?? (music ? .track(EdgeDockFixtures.track) : .notRunning))
-        let spotify = EdgeDockFixtures.spotify(backend, cover: music ? (cover ?? EdgeDockFixtures.coverImage()) : nil)
-        if section == .apps {
-            apps.loadInstalled()
-            EdgeDockFixtures.waitUntil { !apps.installed.isEmpty }
-        }
-        let m = EdgePanelModel(apps: apps, spotify: spotify, songs: songs ?? SpotifySongs(folder: nil))
-        let owners = (0..<3).map { _ in NSObject() }
-        edgeOwners.append(contentsOf: owners)
-        m.chats = [
-            .init(id: ObjectIdentifier(owners[0]), title: "Closures capture by reference", subtitle: "Searching the web…", phase: .working, isOpen: true, canStar: true),
-            .init(id: ObjectIdentifier(owners[1]), title: "Supply shift effects", subtitle: "Done · click to read", phase: .done, isOpen: false, starred: true, canStar: true),
-            .init(id: ObjectIdentifier(owners[2]), title: "Stress in замок", subtitle: "Something went wrong", phase: .failed, isOpen: false, canStar: true),
-        ]
-        m.notes = empty ? [] : [
-            .init(id: UUID(), title: "Microeconomics terms", detail: "Changed 5 min ago"),
-            .init(id: UUID(), title: "Physics: forces", detail: "Changed yesterday"),
-            .init(id: UUID(), title: "Macro essay plan", detail: "Changed 3 days ago"),
-        ]
-        m.section = section
-        m.shown = true
-        m.hoveringBox = hovering
-        return m
-    }
-    /// Keeps the rows' made-up owners alive while the pictures are drawn (their ids must stay unique).
-    private static var edgeOwners: [NSObject] = []
-
-    /// The full dock with the search field open and `query` typed (set on the model, as the tests do).
-    private static func edgeSearchModel(_ query: String) -> EdgePanelModel {
-        let m = edgeModel(nil, music: true, apps: 6)
-        m.openSearch()
-        m.query = query
-        return m
-    }
-
-    /// The Spotify card with sample saved songs (memory only) and a query or the star filter set on the model.
-    private static func edgeSongsModel(query: String = "", starred: Bool = false, empty: Bool = false) -> EdgePanelModel {
-        // Empty: nothing playing either (a playing song would be saved at once).
-        let m = edgeModel(.spotify, music: !empty, spotify: empty ? .stopped : nil,
-                          songs: empty ? SpotifySongs(folder: nil) : EdgeDockFixtures.songs())
-        m.songsQuery = query
-        m.songsStarredOnly = starred
-        return m
-    }
-
-    /// The Spotify card after a Web API search (a fake search: no key, no network): no saved match, five Spotify songs.
-    private static func edgeSpotifyHitsModel() -> EdgePanelModel {
-        let m = edgeSongsModel(query: "harbour lights")
-        m.webSearch = PictureWebSearch()
-        m.searchSpotify()
-        let end = Date().addingTimeInterval(1)
-        while m.webHits.isEmpty && Date() < end { RunLoop.current.run(until: Date().addingTimeInterval(0.01)) }
-        return m
-    }
-
-    /// The dock with the agent fixtures (one job in each state): the Agents orb and its moons.
-    private static func edgeAgentsModel(jobs: Int = 3, done: Bool = false) -> EdgePanelModel {
-        let m = edgeModel(nil, music: true, apps: 6)
-        let sample = FixtureDockAgents.sample()
-        if jobs < 3 || done {
-            let ended = sample.history.map { j -> AgentJobView in var j = j; j.ended = Date().addingTimeInterval(-3); return j }
-            m.agentSource = FixtureDockAgents(jobs: Array(sample.jobs.prefix(jobs)), history: done ? ended : sample.history)
-        } else {
-            m.agentSource = sample
-        }
-        return m
-    }
-
-    /// 20 pinned apps with the orbit turned 4 places: 10 on the arc, the ends fading behind the disc.
-    private static func edgeOrbitModel() -> EdgePanelModel {
-        let m = edgeModel(nil, music: true, apps: 20)
-        m.orbitOffset = 4.5
-        return m
-    }
-
-    private static func edgeAppsModel(query: String = "", apps count: Int = 2,
-                                      filter: EdgePanelModel.AppsFilter = .all) -> EdgePanelModel {
-        let m = edgeModel(.apps, apps: count)
-        m.appsQuery = query
-        m.appsFilter = filter
-        return m
-    }
-
     /// A frosted panel photographed without its blur: a flat colour where the material would be, clipped and rimmed like the real one.
     private static func panel<V: View>(_ mode: Mode, radius: CGFloat, _ view: V) -> some View {
         view
-            .background(Color(white: mode.dark ? 0.20 : 0.96)) // stand-in for the blurred material behind the tint
+            .background(Color(white: mode.dark ? 0.16 : 0.24)) // stand-in for the blurred dark material behind the card's tint
             .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
             .shadow(color: .black.opacity(mode.dark ? 0.5 : 0.22), radius: 14, y: 6)
     }
 
+    /// The window's close, minimize and zoom buttons, drawn where the real ones float.
+    private static func windowButtons(size: CGSize) -> some View {
+        let frames = LibrarySettingsView.windowButtonFrames(size: size)
+        return ZStack(alignment: .topLeading) {
+            ForEach(Array(zip(frames, [Color.red, .yellow, .green]).enumerated()), id: \.offset) { _, b in
+                Circle().fill(b.1).frame(width: 12, height: 12).position(x: b.0.midX, y: b.0.midY)
+            }
+        }
+        .allowsHitTesting(false)
+    }
+
     // MARK: Fake chats
 
-    private enum ChatState { case empty, thinking, answer }
-
-    /// A finished chat whose answer is the price ceiling board.
-    private static func boardChatModel() -> AskModel {
-        let selection = Selection(text: "A binding price ceiling leads to a shortage.",
-                                  appName: "Safari", context: ContextBox(resolved: nil), pid: 0, mouse: .zero)
-        let model = AskModel(selection: selection, footnote: "Sonnet · sees your screen")
-        model.turns = [AskModel.Turn(question: "Why does a price ceiling cause a shortage?",
-                                     answer: "A ceiling below P* changes both sides of the market at once.\n<board>\(BoardSpec.priceCeilingSample)</board>",
-                                     done: true)]
-        return model
-    }
+    private enum ChatState { case empty, thinking, answer, link, code, maths, snip }
 
     /// A finished chat whose answer is the economics terms table; `large` is the wide (1.5×) chat. Settings are not touched.
     private static func tableChatModel(large: Bool) -> AskModel {
         let selection = Selection(text: "Price elasticity of demand measures how responsive quantity demanded is to price.",
                                   appName: "Safari", context: ContextBox(resolved: nil), pid: 0, mouse: .zero)
         let model = AskModel(selection: selection, footnote: "Sonnet · sees your screen")
-        model.isLarge = large
+        model.startWidth = large ? ChatStartSize.largeWidth : nil
         model.turns = [AskModel.Turn(question: "Make a table of 5 microeconomics terms with definitions and formulas.",
                                      answer: MarkdownTable.economicsSample, done: true)]
         return model
     }
 
+    private static func longChatModel() -> AskModel {
+        let model = chatModel(.snip)
+        model.turns = [
+            AskModel.Turn(question: "summarize", answer: """
+                **Drag** is a frictional force from a fluid that **opposes motion**.
+
+                - It depends on **speed**, **cross-sectional area**, shape and fluid density
+                - For most objects, drag grows with the square of the speed
+                - So 2 × speed gives **4 × drag**
+                """, done: true),
+            AskModel.Turn(question: "Is it the same in water? · with Physics chapter 4 notes.pdf", answer: "Yes, only larger.", done: true,
+                          added: [.init(name: "Physics chapter 4 notes.pdf", thumb: nil)], suffix: " · with Physics chapter 4 notes.pdf"),
+            AskModel.Turn(question: "Why does a skydiver stop speeding up after a while, even though gravity keeps pulling them down the whole time?",
+                          answer: "Because drag grows as they speed up. At some speed it is as large as their weight, so the forces **balance** and the speed stays the same. That speed is the **terminal velocity**, about 55 m/s for a person falling flat.",
+                          done: true),
+        ]
+        return model
+    }
+
     private static func chatModel(_ state: ChatState) -> AskModel {
-        let selection = Selection(text: "A closure captures the variables around it by reference, so a later change is visible inside it.",
-                                  appName: "Safari", context: ContextBox(resolved: nil), pid: 0, mouse: .zero)
+        var text = "A closure captures the variables around it by reference, so a later change is visible inside it."
+        var app = "Safari"
+        switch state {
+        case .link: text = "https://docs.swift.org/swift-book/documentation/the-swift-programming-language/closures"
+        case .code: (text, app) = ("let doubled = numbers.map { $0 * 2 }", "Xcode")
+        case .maths: (text, app) = ("x^2 - 5x + 6 = 0", "Preview")
+        default: break
+        }
+        var selection = Selection(text: text, appName: app, context: ContextBox(resolved: nil), pid: 0, mouse: .zero)
+        if state == .snip { // a plain block of colour stands in for the picture of the screen
+            selection = Selection(text: "", appName: "Preview", context: ContextBox(resolved: nil), pid: 0, mouse: .zero)
+            selection.regionImage = NSImage(size: NSSize(width: 112, height: 68), flipped: false) { rect in
+                NSColor.systemTeal.setFill(); rect.fill(); return true
+            }.tiffRepresentation
+        }
         let model = AskModel(selection: selection, footnote: "Sonnet · web search on · sees your screen")
         switch state {
-        case .empty:
+        case .empty, .link, .code, .maths, .snip:
             break
         case .thinking:
             model.turns = [AskModel.Turn(question: "Can you give me an example?")]
@@ -619,6 +379,11 @@ enum UIShots {
                 - Captured variables are shared, not copied
                 - A capture list like `[count]` freezes the value instead
                 - Use `[weak self]` to avoid a retain cycle
+
+                ```
+                var count = 0
+                let show = { print(count) }
+                ```
 
                 Sources: [Swift book](https://docs.swift.org/swift-book/documentation/the-swift-programming-language/closures), [Apple Developer](https://developer.apple.com/documentation/swift)
                 """,
@@ -672,7 +437,7 @@ enum UIShots {
             ("Normal distribution and the 68–95–99.7 rule", "Math", "Safari", 24 * 60, "μ ± σ", "Where does 95% come from?", "About two standard deviations either side of the mean hold 95% of the data."),
             ("Inflation and interest rates", "Economics", "Safari", 24 * 70, "central bank", "Why raise rates to fight inflation?", "Higher rates make borrowing dearer, cooling spending and demand."),
         ]
-        for (i, c) in chats.enumerated() {
+        for (i, c) in chats.prefix(12).enumerated() { // (mostly screenshots, like a real library)
             var chat = ChatRecord(title: c.0, sector: c.1, app: c.2, quote: c.4, turns: [.init(question: c.5, answer: c.6)])
             chat.created = Date().addingTimeInterval(-c.3 * hour - 300)
             chat.updated = Date().addingTimeInterval(-c.3 * hour)
@@ -698,12 +463,25 @@ enum UIShots {
             library.add(note)
         }
         let shots: [(String, String, String, Double)] = [
-            ("Pricing page, three tiers", "Economics", "Safari", 1), ("Xcode build error, missing module", "Computer Science", "Xcode", 6),
-            ("Lecture slide: Fourier series", "Math", "Preview", 30), ("Grocery list in Notes", "Other", "Notes", 52),
+            ("Pricing page, three tiers", "Economics", "Safari", 0.2), ("Supply and demand, price ceiling", "Economics", "Preview", 0.6),
+            ("Xcode build error, missing module", "Computer Science", "Xcode", 0.9), ("Lecture slide: Fourier series", "Math", "Preview", 1.2),
+            ("One line of a long article", "Language", "Safari", 2.2), ("Free body diagram on a slope", "Physics", "Preview", 4),
+            ("Chat about the group project", "Other", "Messages", 7), ("Trig identities on one page", "Math", "Preview", 22),
+            ("Revision timetable for the winter mocks, week by week", "Other", "Numbers", 25), ("Terminal: tests pass", "Computer Science", "Terminal", 27),
+            ("Elasticity table with worked examples", "Economics", "Safari", 29), ("Wave interference pattern", "Physics", "Safari", 31),
+            ("Grocery list in Notes", "Other", "Notes", 52), ("Binary tree rotations", "Computer Science", "Safari", 60),
+            ("Map of the Silk Road", "History", "Safari", 75), ("Normal distribution, shaded tails", "Math", "Preview", 90),
+            ("Inflation since 1990", "Economics", "Safari", 110), ("Error message in Safari", "Other", "Safari", 24 * 9),
+            ("Circuit with two resistors", "Physics", "Preview", 24 * 11), ("Russian cases, colour coded", "Language", "Safari", 24 * 14),
+            ("Quadratic graph paper", "Math", "Preview", 24 * 19), ("A recipe for later", "Other", "Safari", 24 * 40),
         ]
-        for s in shots {
+        for (i, s) in shots.enumerated() {
             var shot = ScreenshotRecord(created: Date().addingTimeInterval(-s.3 * hour), title: s.0)
             shot.sector = s.1; shot.app = s.2; shot.text = s.0
+            if let (jpeg, size) = drawnScreenshot(i) {
+                (shot.width, shot.height) = (Int(size.width), Int(size.height))
+                _ = library.writeScreenshotImage(jpeg, for: shot)
+            }
             library.add(shot)
         }
         // The Bin: a few things deleted over the last month.
@@ -716,55 +494,44 @@ enum UIShots {
             library.keepInBin(BinItem(chat: chat, deleted: Date().addingTimeInterval(-b.2 * day)))
         }
     }
-}
 
-/// The edge pictures' apps: real system apps, so the ring shows real macOS icons. Read-only: the icon is looked up by
-/// bundle ID (`urlForApplication` + `icon(forFile:)`), nothing is opened or launched. An app this Mac lacks gets the
-/// fixture's generated icon.
-private struct ShotDockWorkspace: DockWorkspace {
-    static let apps: [DockApp] = [
-        DockApp(bundleID: "com.apple.iCal", name: "Calendar"),
-        DockApp(bundleID: "com.apple.mail", name: "Mail"),
-        DockApp(bundleID: "com.apple.Notes", name: "Notes"),
-        DockApp(bundleID: "com.apple.Music", name: "Music"),
-        DockApp(bundleID: "com.apple.Safari", name: "Safari"),
-        DockApp(bundleID: "com.apple.Preview", name: "Preview"),
-        DockApp(bundleID: "com.apple.Maps", name: "Maps"),
-        DockApp(bundleID: "com.apple.Photos", name: "Photos"),
-        DockApp(bundleID: "com.apple.reminders", name: "Reminders"),
-        DockApp(bundleID: "com.apple.FaceTime", name: "FaceTime"),
-        DockApp(bundleID: "com.apple.MobileSMS", name: "Messages"),
-        DockApp(bundleID: "com.apple.TextEdit", name: "TextEdit"),
-        DockApp(bundleID: "com.apple.calculator", name: "Calculator"),
-        DockApp(bundleID: "com.apple.weather", name: "Weather"),
-        DockApp(bundleID: "com.apple.podcasts", name: "Podcasts"),
-        DockApp(bundleID: "com.apple.TV", name: "TV"),
-        DockApp(bundleID: "com.apple.AddressBook", name: "Contacts"),
-        DockApp(bundleID: "com.apple.freeform", name: "Freeform"),
-        DockApp(bundleID: "com.apple.stocks", name: "Stocks"),
-        DockApp(bundleID: "com.apple.Terminal", name: "Terminal"),
-    ]
-
-    func url(forBundleID id: String) -> URL? { URL(fileURLWithPath: "/fixture/\(id).app") }
-    func open(_ url: URL) {}
-    func installedApps() -> [DockApp] { Self.apps }
-    func icon(for url: URL) -> NSImage {
-        let id = url.deletingPathExtension().lastPathComponent
-        guard let real = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) else {
-            return FixtureDockWorkspace().icon(for: url)
+    /// A made-up screenshot: a page, a dark editor, a slide with a chart, a tall page or a one-line strip.
+    private static func drawnScreenshot(_ i: Int) -> (Data, CGSize)? {
+        let look = i == 4 ? 4 : [0, 2, 1, 2, 0, 3, 0, 3, 0, 1][i % 10]
+        let size: CGSize = look == 3 ? CGSize(width: 900, height: 1500) : (look == 4 ? CGSize(width: 1300, height: 120) : CGSize(width: 1440, height: 900))
+        guard let rep = NSBitmapImageRep.rgba(pixelsWide: Int(size.width), pixelsHigh: Int(size.height)),
+              let context = NSGraphicsContext(bitmapImageRep: rep) else { return nil }
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        NSGraphicsContext.current = context
+        let dark = look == 1
+        let hue = CGFloat((i * 37) % 100) / 100
+        let accent = NSColor(calibratedHue: hue, saturation: 0.55, brightness: dark ? 0.85 : 0.75, alpha: 1)
+        func fill(_ color: NSColor, _ r: CGRect, radius: CGFloat = 0) { // from the top left, like a screen
+            color.setFill()
+            NSBezierPath(roundedRect: NSRect(x: r.minX, y: size.height - r.maxY, width: r.width, height: r.height), xRadius: radius, yRadius: radius).fill()
         }
-        return NSWorkspace.shared.icon(forFile: real.path)
-    }
-}
-
-/// Five made-up Spotify songs for the pictures (no network).
-private final class PictureWebSearch: SpotifyWebSearching {
-    var hasKey: Bool { true }
-    func search(_ query: String) async -> Result<[SpotifyHit], SpotifyWebSearch.Failure> {
-        let rows = [("Harbour Lights", "Mira Vale"), ("Lights Over the Harbour", "Lo Fen"), ("Harbour", "North Coast"),
-                    ("Harbour Lights (Live)", "Mira Vale"), ("Night Harbour", "Ka, Oren Pell")]
-        return .success(rows.enumerated().map { i, r in
-            SpotifyHit(uri: "spotify:track:" + String(format: "%022d", 900 + i), name: r.0, artist: r.1)
-        })
+        let paper = dark ? NSColor(white: 0.12, alpha: 1) : NSColor(white: look == 2 ? 1 : 0.97, alpha: 1)
+        let text = dark ? NSColor(white: 0.55, alpha: 1) : NSColor(white: 0.62, alpha: 1), heading = NSColor(white: dark ? 0.9 : 0.2, alpha: 1)
+        fill(paper, CGRect(origin: .zero, size: size))
+        if look == 4 {
+            fill(heading, CGRect(x: 40, y: 44, width: 1180, height: 30), radius: 8)
+        } else if look == 2 { // a slide: a title and bars
+            fill(heading, CGRect(x: 100, y: 90, width: 620, height: 48), radius: 10)
+            for (n, h) in [180, 300, 240, 420, 360, 500].enumerated() {
+                fill(n == 3 ? accent : accent.withAlphaComponent(0.35), CGRect(x: 120 + n * 205, y: 800 - h, width: 130, height: h), radius: 12)
+            }
+        } else {
+            fill(dark ? NSColor(white: 0.2, alpha: 1) : NSColor(white: 0.88, alpha: 1), CGRect(x: 0, y: 0, width: size.width, height: 64))
+            fill(heading, CGRect(x: 100, y: 130, width: size.width * 0.5, height: 40), radius: 10)
+            fill(accent, CGRect(x: 100, y: 210, width: size.width - 200, height: look == 0 ? 230 : 26), radius: look == 0 ? 20 : 8)
+            for (n, y) in stride(from: look == 0 ? CGFloat(490) : 270, to: size.height - 60, by: 48).enumerated() {
+                let indent: CGFloat = dark ? CGFloat([0, 50, 100, 50][n % 4]) : 0
+                fill(text, CGRect(x: 100 + indent, y: y, width: (size.width - 260 - indent) * [1, 0.85, 0.93, 0.6][n % 4], height: 20), radius: 8)
+            }
+        }
+        context.flushGraphics()
+        guard let jpeg = rep.representation(using: .jpeg, properties: [.compressionFactor: 0.8]) else { return nil }
+        return (jpeg, size)
     }
 }

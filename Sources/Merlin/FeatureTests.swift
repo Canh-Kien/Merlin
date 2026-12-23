@@ -1,7 +1,4 @@
 import AppKit
-import AVFoundation
-import PDFKit
-import Speech
 import SwiftUI
 
 /// Unit checks for the library, notebook, quiz and (later) the other newer features. Run by `Merlin --unittest`.
@@ -9,98 +6,43 @@ enum FeatureTests {
     static func run(_ check: (String, Bool) -> Void) {
         library(check)
         answers(check)
-        quiz(check)
-        calendar(check)
         voiceUnitChecks(check)
-        voiceModelChecks(check)
-        documents(check)
         oneShotChecks(check)
-        voiceRouting(check)
-        savingChecks(check)
-        webEverywhereChecks(check)
+        routerChecks(check)
         uiFixChecks(check)
+        keptChecks(check)
         binChecks(check)
-        trailGateChecks(check)
         MainActor.assumeIsolated { headerPressChecks(check) }
         closeDeleteChecks(check)
         starChecks(check)
+        libraryPageChecks(check)
         mathChecks(check)
-        dockAppsChecks(check)
-        messagingChecks(check)
         migrationChecks(check)
-        assistantChecks(check)
         keybindChecks(check)
-        talkKeyChecks(check)
-        groqChecks(check)
-        speechContextChecks(check)
-        boardChecks(check)
+        selectionKindChecks(check)
+        askBoxChecks(check)
+        oldBlockChecks(check)
+        keptAfterCutChecks(check)
+        tokenChecks(check)
+        namingChecks(check)
         tableChecks(check)
-        sheetChecks(check)
-        commandChecks(check)
-        voiceNoteChecks(check)
-        noteWindowChecks(check)
         chatStarChecks(check)
-        actionChecks(check)
-        agentChecks(check)
-        MainActor.assumeIsolated { taskMemoryChecks(check) }
-        spokenTaskChecks(check)
-        agentRosterChecks(check)
-        MainActor.assumeIsolated { edgePanelChecks(check) }
-        MainActor.assumeIsolated { taskTrayChecks(check) }
-        MainActor.assumeIsolated { r20aChecks(check) }
-        MainActor.assumeIsolated { r20bChecks(check) }
-        MainActor.assumeIsolated { r20cChecks(check) }
-        MainActor.assumeIsolated { r20dChecks(check) }
-        MainActor.assumeIsolated { r21aChecks(check) }
-        MainActor.assumeIsolated { r22lChecks(check) }
-        MainActor.assumeIsolated { r22sChecks(check) }
-        MainActor.assumeIsolated { edgeLensChecks(check) }
-        MainActor.assumeIsolated { spotifyDockChecks(check) }
-        MainActor.assumeIsolated { spotifySongsChecks(check) }
-        MainActor.assumeIsolated { spotifyBeatChecks(check) }
         MainActor.assumeIsolated { resizeChecks(check) }
-        sceneChecks(check)
-        voiceOrbChecks(check)
-        pointToAskChecks(check)
-        teachVisualChecks(check)
-        teachPlannerChecks(check)
-        teachKitChecks(check)
-        teachSceneChecks(check)
-        teachGraphChecks(check)
-        teachZoomChecks(check)
-        // MERLIN_HEADLESS_TESTS=1 skips the one check that orders a (transparent, click-through) window in on screen.
-        if ProcessInfo.processInfo.environment["MERLIN_HEADLESS_TESTS"] == nil { MainActor.assumeIsolated { assistantCardChecks(check) } }
         themeChecks(check)
-        reviewChecks(check)
         sectorChecks(check)
         librarySettings(check)
         personalAndLearn(check)
         highlightChecks(check)
         quickMathsAndLists(check)
         cleanSpawnsAndMaths(check)
-        MCPServer.selfTest(check)
     }
 
-    // MARK: - The quick model's maths rule, and list continuation lines
+    // MARK: - Maths questions, and list continuation lines
 
     private static func quickMathsAndLists(_ check: (String, Bool) -> Void) {
         let maths = Prompts.features(question: "What is the quadratic formula, and how would I use it on 2x^2 + 3x - 2 = 0?", selection: "the quadratic formula")
         let plain = Prompts.features(question: "Explain this more simply.", selection: "A closure captures the variables around it by reference, so a later change is visible inside it.")
-        check("quick maths: the test questions are read as maths / not maths", maths.contains(.maths) && !plain.contains(.maths) && !plain.contains(.graphs))
-        for seeing in [false, true] {
-            let base = seeing ? Prompts.localSystemSeeing : Prompts.localSystem
-            let label = seeing ? " (sees pictures)" : ""
-            check("quick maths: Haiku gets the LaTeX rule for a maths question\(label)",
-                  Prompts.quickSystem(seeing: seeing, model: Settings.haikuID, features: maths).contains(Prompts.mathsRule))
-            check("quick maths: Haiku's prompt is unchanged for a non-maths question\(label)",
-                  Prompts.quickSystem(seeing: seeing, model: Settings.haikuID, features: plain) == base + "\n- " + Prompts.dictationRule)
-            check("quick maths: a model on this Mac never gets the LaTeX rule\(label)",
-                  Prompts.quickSystem(seeing: seeing, model: "qwen3:8b", features: maths) == base)
-        }
-        check("quick maths: a graph question counts too, as in Claude's prompt",
-              Prompts.quickSystem(seeing: false, model: Settings.haikuID, features: [.graphs]).contains(Prompts.mathsRule))
-        check("quick maths: the rule is added once, as the last guidance line",
-              Prompts.quickSystem(seeing: false, model: Settings.haikuID, features: maths).hasSuffix("\n- " + Prompts.mathsRule))
+        check("quick maths: the test questions are read as maths / not maths", maths.contains(.maths) && !plain.contains(.maths))
 
         // A step's indented continuation lines line up with the step's text (an empty marker), wrapped lines included.
         let step = MarkdownText.lines("3. **Factor the quadratic**\n   Find two numbers. Those are −1 and −3, so:\n   (x − 1)(x − 3) = 0")
@@ -146,10 +88,7 @@ enum FeatureTests {
               ClaudeSession.realHome(["HOME": "/Users/test", "CFFIXED_USER_HOME": "/tmp/fake"]) == "/Users/test"
               && ClaudeSession.realHome(["HOME": "/Users/other"]) == NSHomeDirectory()
               && ClaudeSession.realHome(["CFFIXED_USER_HOME": "/tmp/fake"]) == NSHomeDirectory())
-        check("uitest: an agent script in a test copy gets the scratch HOME; no change without CFFIXED_USER_HOME",
-              AgentTools.scriptEnvironment(["HOME": "/Users/test", "CFFIXED_USER_HOME": "/tmp/fake"], home: "/tmp/fake")?["HOME"] == "/tmp/fake"
-              && AgentTools.scriptEnvironment(["HOME": "/Users/test"], home: "/tmp/fake") == nil)
-        check("uitest: the Test menu lists the five windows", MerlinUITest.menuTitles == ["Show Tasks", "New Note", "Open Library", "Open Ask", "Open Settings"])
+        check("uitest: the Test menu lists the three windows", MerlinUITest.menuTitles == ["Open Library", "Open Ask", "Open Settings"])
         check("uitest: the switch is on only for MERLIN_UI_TEST=1",
               MerlinUITest.isOn(["MERLIN_UI_TEST": "1"]) && !MerlinUITest.isOn([:]) && !MerlinUITest.isOn(["MERLIN_UI_TEST": "0"]))
         let spawned = ClaudeSession.cliProcess("/usr/bin/true", arguments: []).environment ?? [:]
@@ -191,18 +130,7 @@ enum FeatureTests {
               MathRender.inlinePieces("**Note** and $x$") == [.text("**Note** and "), .inline("x")]
               && MathRender.inlinePieces("**Note:** plain") == [.text("**Note:** plain")])
 
-        // 5. A quick chat that started without maths gets the LaTeX rule with its first maths follow-up, once.
-        let mathsQ = "And what's the derivative of x^2?"
-        check("quick follow-up: the rule goes with a maths follow-up", Prompts.quickExtraMaths(for: mathsQ, model: Settings.haikuID, haveRule: false)?.contains(Prompts.mathsRule) == true)
-        check("quick follow-up: not again, not for Ollama, not without maths",
-              Prompts.quickExtraMaths(for: mathsQ, model: Settings.haikuID, haveRule: true) == nil
-              && Prompts.quickExtraMaths(for: mathsQ, model: "qwen3:8b", haveRule: false) == nil
-              && Prompts.quickExtraMaths(for: "Can you say that more simply?", model: Settings.haikuID, haveRule: false) == nil)
-        let plainChat = LocalSession(model: Settings.haikuID, system: Prompts.quickSystem(seeing: false, model: Settings.haikuID, features: []))
-        let mathsChat = LocalSession(model: Settings.haikuID, system: Prompts.quickSystem(seeing: false, model: Settings.haikuID, features: [.maths]))
-        let before = plainChat.hasMathsRule
-        plainChat.mathsRuleSent = true
-        check("quick follow-up: a chat knows whether it has the rule", !before && plainChat.hasMathsRule && mathsChat.hasMathsRule)
+
     }
 
     // MARK: - Context, Rules and Learn mode
@@ -226,7 +154,6 @@ enum FeatureTests {
               settings.personalContext.isEmpty && settings.personalRules.isEmpty && !settings.learnMode)
         let claudeBase = Prompts.system(webSearch: true, sectors: ["Math"], features: [])
         check("personal: empty boxes leave Claude's prompt untouched", Prompts.personalized(claudeBase) == claudeBase)
-        check("personal: empty boxes leave the local prompt untouched", LocalSession(model: "qwen3:8b").startingSystemPrompt == Prompts.localSystem)
         settings.personalContext = "  \n "
         settings.personalRules = "\n\n"
         check("personal: boxes holding only spaces count as empty", Prompts.personalized(claudeBase) == claudeBase)
@@ -241,9 +168,6 @@ enum FeatureTests {
         }
         check("personal: both reach a Claude chat, once", reaches(ClaudeSession(model: .sonnet, webSearch: true, features: []).startingSystemPrompt))
         check("personal: both reach a lean Claude chat, once", reaches(ClaudeSession(model: .sonnet, webSearch: false, features: []).startingSystemPrompt))
-        check("personal: both reach a local chat through Ollama, once", reaches(LocalSession(model: "qwen3:8b").startingSystemPrompt))
-        check("personal: both reach a quick-model chat, once", reaches(LocalSession(model: Settings.haikuID).startingSystemPrompt))
-        check("personal: both reach a local video chat", reaches(LocalSession(model: "qwen3:8b", system: Prompts.localVideoSystem).startingSystemPrompt))
         // A started Claude chat keeps reporting the prompt it really started with, even after the boxes change.
         let started = ClaudeSession(model: .sonnet, webSearch: false, features: [])
         let sent = started.fixSystemPrompt()
@@ -268,7 +192,7 @@ enum FeatureTests {
         check("learn rule: asks for 2-5 ==marks==, concept names first, with an example, and says where marks never go",
               Prompts.learnRule.contains("==like this==") && Prompts.learnRule.contains("2-5") && Prompts.learnRule.contains("concept names first")
                 && Prompts.learnRule.contains("Example:") && Prompts.learnRule.contains("==collision theory==")
-                && Prompts.learnRule.contains("not sentences") && Prompts.learnRule.contains("never inside code") && Prompts.learnRule.contains("<say>")
+                && Prompts.learnRule.contains("not sentences") && Prompts.learnRule.contains("never inside code") && !Prompts.learnRule.contains("<say>")
                 && Prompts.learnRule.contains("mark its name beside it"))
         check("learn rule: the example is itself well-formed marks, and the rule is one line",
               Highlights.split(Prompts.learnRule).filter { $0.marked }.map(\.text).contains("collision theory")
@@ -281,7 +205,7 @@ enum FeatureTests {
                 && !Prompts.learnRule.contains("or tables"))
         check("learn rule: never part of .all and never guessed from a question",
               !Prompts.Features.all.contains(.learn)
-                && ["Solve 2x^2 + 3x - 2 = 0", "How do I say this?", "Plot y = x^2", "Explain this more simply.", Prompts.quiz].allSatisfy {
+                && ["Solve 2x^2 + 3x - 2 = 0", "How do I say this?", "Plot y = x^2", "Explain this more simply."].allSatisfy {
                     !Prompts.features(question: $0, selection: "Newton's second law").contains(.learn) })
         for web in [false, true] {
             for f in [Prompts.Features([]), .all, maths] {
@@ -295,31 +219,12 @@ enum FeatureTests {
         }
         check("learn full chat: Learn off is the prompt it always was", Prompts.system(webSearch: true, sectors: ["Math"]) == Prompts.system(webSearch: true, sectors: ["Math"], features: .all)
               && !Prompts.system(webSearch: true, sectors: ["Math"]).contains(Prompts.learnRule))
-        for seeing in [false, true] {
-            let base = seeing ? Prompts.localSystemSeeing : Prompts.localSystem
-            let haiku = base + "\n- " + Prompts.dictationRule // every Claude quick prompt has the dictation rule
-            check("learn quick (sees \(seeing)): Haiku, no maths: the rule alone is added",
-                  Prompts.quickSystem(seeing: seeing, model: Settings.haikuID, features: [.learn]) == haiku + "\n- " + Prompts.learnRule)
-            check("learn quick (sees \(seeing)): Haiku with maths: both rules, once",
-                  Prompts.quickSystem(seeing: seeing, model: Settings.haikuID, features: maths.union(.learn)) == haiku + "\n- " + Prompts.mathsRule + "\n- " + Prompts.learnRule)
-            check("learn quick (sees \(seeing)): Learn off, Haiku's prompt is what it was",
-                  Prompts.quickSystem(seeing: seeing, model: Settings.haikuID, features: []) == haiku
-                    && Prompts.quickSystem(seeing: seeing, model: Settings.haikuID, features: maths) == haiku + "\n- " + Prompts.mathsRule)
-            check("learn quick (sees \(seeing)): a model on this Mac never gets it",
-                  Prompts.quickSystem(seeing: seeing, model: "qwen3:8b", features: maths.union(.learn)) == base)
-        }
-        check("learn quick: with the web rule on, the rule still comes last",
-              Prompts.quickSystem(seeing: false, model: Settings.haikuID, features: [.learn], web: true).hasSuffix("\n- " + Prompts.learnRule))
         check("learn session: a chat started with Learn on carries the rule in the prompt it will start with",
               ClaudeSession(model: .sonnet, webSearch: false, features: [.learn]).fixSystemPrompt().contains(Prompts.learnRule)
                 && !ClaudeSession(model: .sonnet, webSearch: false, features: []).fixSystemPrompt().contains(Prompts.learnRule))
-        check("learn session: the quick model's chat does too",
-              LocalSession(model: Settings.haikuID, system: Prompts.quickSystem(seeing: false, model: Settings.haikuID, features: [.learn])).hasLearnRule
-                && !LocalSession(model: Settings.haikuID).hasLearnRule)
-
         // A later question in a chat that started with Learn off: the rule rides along once.
         let late = Prompts.extraInstructions(for: "why?", have: [], learn: true)
-        check("learn follow-up: sent with the question under one heading", late?.added == [.learn, .board] && late?.text.hasPrefix("Extra instructions for this answer:\n" + Prompts.learnRule) == true)
+        check("learn follow-up: sent with the question under one heading", late?.added == [.learn] && late?.text.hasPrefix("Extra instructions for this answer:\n" + Prompts.learnRule) == true)
         check("learn follow-up: not sent again once it has gone", Prompts.extraInstructions(for: "why?", have: [.learn], learn: true) == nil)
         check("learn follow-up: nothing with Learn off", Prompts.extraInstructions(for: "why?", have: [], learn: false) == nil)
         let both = Prompts.extraInstructions(for: "Solve 2x^2 + 3x - 2 = 0", have: [], learn: true)
@@ -329,18 +234,6 @@ enum FeatureTests {
         let session = ClaudeSession(model: .sonnet, webSearch: false, features: [])
         session.didSendExtra(late!.added)
         check("learn follow-up: the session remembers it was sent", Prompts.extraInstructions(for: "why?", have: session.features, learn: true) == nil)
-        let quickLate = Prompts.quickExtraMaths(for: "why?", model: Settings.haikuID, haveRule: false, learn: true, haveLearnRule: false)
-        check("learn follow-up (quick): the rule alone, under the same heading", quickLate == "Extra instructions for this answer:\n" + Prompts.learnRule)
-        check("learn follow-up (quick): maths and Learn together make one heading",
-              Prompts.quickExtraMaths(for: "Solve 2x^2 + 3x - 2 = 0", model: Settings.haikuID, haveRule: false, learn: true, haveLearnRule: false)
-                .map { occurrences("Extra instructions", in: $0) == 1 && $0.contains(Prompts.mathsRule) && $0.contains(Prompts.learnRule) } == true)
-        check("learn follow-up (quick): not again, not off, and never a model on this Mac",
-              Prompts.quickExtraMaths(for: "why?", model: Settings.haikuID, haveRule: false, learn: true, haveLearnRule: true) == nil
-                && Prompts.quickExtraMaths(for: "why?", model: Settings.haikuID, haveRule: false, learn: false, haveLearnRule: false) == nil
-                && Prompts.quickExtraMaths(for: "why?", model: "qwen3:8b", haveRule: false, learn: true, haveLearnRule: false) == nil)
-        check("learn follow-up (quick): maths alone is unchanged",
-              Prompts.quickExtraMaths(for: "Solve 2x^2 + 3x - 2 = 0", model: Settings.haikuID, haveRule: false) == "Extra instructions for this answer:\n" + Prompts.mathsRule)
-
         // The popup, Learn mode off and on: no hint levels any more, a chat answers straight away either way.
         func chat(text: String = "Why is 2 + 2 four?", learn: Bool) -> (AskModel, () -> [String]) {
             let selection = Selection(text: text, appName: "Safari", context: ContextBox(resolved: nil), pid: 0, mouse: .zero)
@@ -356,41 +249,18 @@ enum FeatureTests {
             model.isStreaming = false
         }
         check("learn: no hint-level wording is left in any prompt",
-              [Prompts.learnRule, Prompts.system(webSearch: true, features: [.all, .learn]), Prompts.quickSystem(seeing: true, model: Settings.haikuID, features: [.all, .learn]),
-               Prompts.localSystem, Prompts.deeper, Prompts.emptySubmit].allSatisfy { !$0.lowercased().contains("hint") })
+              [Prompts.learnRule, Prompts.system(webSearch: true, features: [.all, .learn]), Prompts.deeper, Prompts.emptySubmit].allSatisfy { !$0.lowercased().contains("hint") })
         for learn in [false, true] {
             let (m, sent) = chat(learn: learn)
             m.draft = "why?"
             m.submit()
             check("learn \(learn ? "on" : "off"): a typed question goes straight out, unchanged", sent() == ["why?"] && m.turns.first?.question == "why?" && m.draft.isEmpty)
-            // A command typed into a blank chat acts and never reaches Claude; in a chat that has a turn it is a question.
-            let (cmdChat, cmdSent) = chat(learn: learn)
-            var offered: [String] = []
-            cmdChat.onCommand = { [unowned cmdChat] text in
-                offered.append(text)
-                // Round 19 (S2): the panel's own decision (`AgentRequest.typedPath`); only `.rule` is run in this fake.
-                return AgentRequest.typedPath(text, context: ActionContext(), sheets: ["Microeconomics terms"], hasTurns: !cmdChat.turns.isEmpty,
-                                              blocked: false, local: false) == .rule
-            }
-            cmdChat.draft = "open microeconomics note"
-            cmdChat.submit()
-            check("typed command, learn \(learn ? "on" : "off"): in a blank chat it acts, nothing goes to Claude, no turn is made",
-                  offered == ["open microeconomics note"] && cmdSent().isEmpty && cmdChat.turns.isEmpty && cmdChat.draft.isEmpty)
-            cmdChat.draft = "what is an open economy"
-            cmdChat.submit()
-            check("typed command, learn \(learn ? "on" : "off"): a question in the same blank chat still goes out",
-                  cmdSent() == ["what is an open economy"] && offered.count == 2)
-            finish(cmdChat)
-            cmdChat.draft = "open microeconomics note"
-            cmdChat.submit()
-            // Round 19 (S2): a box with turns offers its words to the same typed path: an exact rule still acts; chat words
-            // ("make it shorter") still go to Claude.
-            check("typed command, learn \(learn ? "on" : "off"): once the chat has a turn, an exact rule still acts and chat words stay a question",
-                  offered.count == 3 && cmdSent().last == "what is an open economy" && cmdChat.turns.count == 1)
-            cmdChat.draft = "make it shorter"
-            cmdChat.submit()
-            check("typed command, learn \(learn ? "on" : "off"): in a chat with a turn, \"make it shorter\" goes to Claude",
-                  offered.count == 4 && cmdSent().last == "make it shorter" && cmdChat.turns.count == 2)
+            // Typed words in a blank chat go only to the chat: no command runs on the way.
+            let (plain, plainSent) = chat(text: "", learn: learn)
+            plain.draft = "open microeconomics note"
+            plain.submit()
+            check("typed, learn \(learn ? "on" : "off"): in a blank chat a command-like line goes only to the chat",
+                  plainSent() == ["open microeconomics note"] && plain.turns.count == 1 && plain.draft.isEmpty)
             finish(m)
             check("learn \(learn ? "on" : "off"): Go deeper is there", m.canGoDeeper)
             let (e, eSent) = chat(learn: learn)
@@ -425,10 +295,6 @@ enum FeatureTests {
         other.onLearnChange = { settings.learnMode = $0 }
         other.toggleLearn()
         check("learn toggle: another open chat keeps the mode it started in", second.learnMode && !other.learnMode)
-
-        let (read, _) = chat(learn: true)
-        read.doc = .ready(name: "Book", detail: "")
-        check("learn on: a chat reading a whole document keeps its usual flow, no rule", !read.canToggleLearn && !read.learnApplies)
     }
 
     private final class SentBox { var prompts: [String] = [] }
@@ -474,6 +340,12 @@ enum FeatureTests {
         check("sector: unclear is nil", Sector.guess(from: "what does this mean") == nil)
         check("prompt: the meta rule lists the sectors", Prompts.metaRule(["Math", "Language"]).contains("Math, Language"))
         check("prompt: the system prompt carries the meta rule", Prompts.system(webSearch: false).contains("<meta title="))
+        check("prompt: every chat works a number out first and aims under the word limit", [Prompts.Features.all, [], [.learn], [.table]].allSatisfy { f in
+            [true, false].allSatisfy { web in
+                let system = Prompts.system(webSearch: web, features: f)
+                return system.contains(Prompts.calculateRule) && system.contains(Prompts.lengthRule)
+            }
+        })
     }
 
     private static func library(_ check: (String, Bool) -> Void) {
@@ -532,147 +404,6 @@ enum FeatureTests {
         let file = (try? String(contentsOf: Notebook.folder.appendingPathComponent("Math.md"), encoding: .utf8)) ?? ""
         check("notebook: a second note is appended", file.components(separatedBy: "## Parabola").count == 3 && file.hasPrefix("# Math"))
         Notebook.folder = saved
-    }
-
-    // MARK: - Calendar requests
-
-    private static func calendar(_ check: (String, Bool) -> Void) {
-        var cal = Calendar(identifier: .gregorian)
-        cal.timeZone = TimeZone(identifier: "UTC")!
-        cal.locale = Locale(identifier: "en_US")
-        cal.firstWeekday = 1
-        func date(_ y: Int, _ mo: Int, _ d: Int, _ h: Int = 0, _ mi: Int = 0) -> Date {
-            cal.date(from: DateComponents(year: y, month: mo, day: d, hour: h, minute: mi))!
-        }
-        let now = date(2026, 10, 13, 10, 0) // a Tuesday morning
-        func parse(_ s: String) -> CalendarIntent.Draft? { CalendarIntent.parse(s, now: now, calendar: cal) }
-
-        let user = parse(#"Hey add "doing this and this" to my calender at 8-9 on 8th of Jan 2027"#)
-        check("calendar: the example, title", user?.title == "Doing this and this")
-        check("calendar: the example, date and time", user?.start == date(2027, 1, 8, 8) && user?.end == date(2027, 1, 8, 9))
-        check("calendar: the example, am/pm was a guess, date wasn't", user?.guessedMeridiem == true && user?.missingDate == false && user?.allDay == false)
-
-        let dentist = parse("add dentist appointment to my calendar tomorrow at 3pm")
-        check("calendar: tomorrow at 3pm", dentist?.title == "Dentist appointment" && dentist?.start == date(2026, 10, 14, 15)
-              && dentist?.end == date(2026, 10, 14, 16) && dentist?.guessedMeridiem == false)
-        let meeting = parse("schedule a meeting with Anna next Tuesday 2-3pm")
-        check("calendar: 'next Tuesday' on a Tuesday is a week away", meeting?.start == date(2026, 10, 20, 14) && meeting?.end == date(2026, 10, 20, 15))
-        check("calendar: no 'calendar' word needed after 'schedule'", meeting?.title == "Meeting with Anna")
-        let study = parse("add study session to calendar Friday 6pm for 2 hours")
-        check("calendar: weekday and duration", study?.start == date(2026, 10, 16, 18) && study?.end == date(2026, 10, 16, 20) && study?.title == "Study session")
-        check("calendar: next Friday is next week's", parse("put lunch on my calendar next Friday at noon")?.start == date(2026, 10, 23, 12))
-        let march = parse(#"put "Lunch with Sam" on my calendar on 3/15"#)
-        check("calendar: M/D with no year is the next one, all day", march?.start == date(2027, 3, 15) && march?.allDay == true && march?.missingTime == true)
-        let party = parse("add birthday party to my calendar on January 8")
-        check("calendar: month and day, no year", party?.start == date(2027, 1, 8) && party?.allDay == true && party?.title == "Birthday party")
-        let gym = parse("add gym to my calendar at 7")
-        check("calendar: no date, time passed or not: tomorrow 7 AM guess", gym?.start == date(2026, 10, 14, 7) && gym?.guessedMeridiem == true && gym?.missingDate == true)
-        check("calendar: an evening time today stays today", parse("add dinner to my calendar at 7pm")?.start == date(2026, 10, 13, 19))
-        let block = parse("block 9 to 11 tomorrow for studying")
-        check("calendar: 'block' with a range", block?.start == date(2026, 10, 14, 9) && block?.end == date(2026, 10, 14, 11) && block?.title == "Studying")
-        let exam = parse(#"add "Exam" to my google calendar on 2027-02-03 at 14:00"#)
-        check("calendar: ISO date and 24-hour time", exam?.start == date(2027, 2, 3, 14) && exam?.end == date(2027, 2, 3, 15) && exam?.guessedMeridiem == false)
-        check("calendar: 11-1pm starts in the morning", parse("add class to my calendar tomorrow 11-1pm")?.start == date(2026, 10, 14, 11)
-              && parse("add class to my calendar tomorrow 11-1pm")?.end == date(2026, 10, 14, 13))
-        check("calendar: 8am to 9", parse("add run to my calendar tomorrow from 8am to 9")?.end == date(2026, 10, 14, 9))
-        check("calendar: past midnight runs into the next day", parse("add party to my calendar tomorrow 9pm-1")?.end == date(2026, 10, 15, 1))
-        check("calendar: the day after tomorrow", parse("add haircut to my calendar the day after tomorrow at 4pm")?.start == date(2026, 10, 15, 16))
-        check("calendar: in two weeks", parse("add checkup to my calendar in two weeks at 9am")?.start == date(2026, 10, 27, 9))
-        check("calendar: 'tonight' means this evening", parse("add movie to my calendar tonight at 8")?.start == date(2026, 10, 13, 20))
-        let spoken = parse("add doing this and this to my calendar at 8 to 9 on the 8th of January 2027.")
-        check("calendar: as the recognizer writes it (numerals, full stop), the title is clean",
-              spoken?.title == "Doing this and this" && spoken?.start == date(2027, 1, 8, 8))
-        let none = parse("add call mom to my calendar")
-        check("calendar: no date or time at all is flagged, not refused", none?.missingDate == true && none?.missingTime == true && none?.title == "Call mom")
-        check("calendar: questions aren't requests", parse("What's on my calendar tomorrow?") == nil
-              && parse("how do I schedule tasks in cron") == nil && parse("explain the Gregorian calendar") == nil
-              && parse("what does add to cart mean") == nil)
-        check("calendar: a question with a calendar word and a verb goes to Claude",
-              !CalendarIntent.looksLikeRequest("how do I make a calendar in Python", now: now)
-              && !CalendarIntent.looksLikeRequest("explain the agenda for this schedule", now: now)
-              && !CalendarIntent.looksLikeRequest("what did I put on my calendar yesterday", now: now)
-              && CalendarIntent.looksLikeRequest("can you put lunch on my calendar friday", now: now)
-              && CalendarIntent.looksLikeRequest("dentist tomorrow 3pm, add to calendar", now: now)
-              && CalendarIntent.looksLikeRequest("add call mom to my calendar", now: now))
-        let day = parse("block 9-17 tomorrow for revision")
-        check("calendar: a bare 24-hour range still works", day?.start == date(2026, 10, 14, 9) && day?.end == date(2026, 10, 14, 17))
-        let units = parse("schedule maths units 1-13 tomorrow")
-        check("calendar: 'units 1-13' is a count, not 1 to 13 o'clock", units?.allDay == true && units?.start == date(2026, 10, 14))
-        check("calendar: 'pages 10-20' is a count too", parse("add read pages 10-20 to my calendar tomorrow")?.allDay == true)
-        let late = parse("add party to my calendar tomorrow 11pm to 1am")
-        check("calendar: 11pm to 1am ends at 1am the next day", late?.start == date(2026, 10, 14, 23) && late?.end == date(2026, 10, 15, 1))
-        let mid = parse("add shift to my calendar tomorrow 8pm to midnight")
-        check("calendar: 8pm to midnight is a range", mid?.start == date(2026, 10, 14, 20) && mid?.end == date(2026, 10, 15, 0) && mid?.title == "Shift")
-        check("calendar: speech slips ('calender') still count", CalendarIntent.looksLikeRequest("add lunch to my calender tomorrow at 1", now: now))
-        let url = CalendarStore.googleURL(user!, calendar: cal)
-        check("calendar: Google link has the title and local times", url.absoluteString.contains("text=Doing%20this%20and%20this")
-              && url.absoluteString.contains("dates=20270108T080000/20270108T090000"))
-        check("calendar: all-day Google link ends the next day",
-              CalendarStore.googleURL(party!, calendar: cal).absoluteString.contains("dates=20270108/20270109"))
-    }
-
-    // MARK: - Quiz
-
-    private static func quiz(_ check: (String, Bool) -> Void) {
-        let json = """
-        {"title":"Parabolas","questions":[
-         {"q":"Which way does y = 2x² open?","options":["Up","Down","Left","Right"],"answer":0,"why":"a is positive."},
-         {"q":"Vertex of (x-1)²+3?","options":["(1,3)","(−1,3)","(1,−3)","(3,1)"],"answer":"(1,3)","why":"h=1, k=3."},
-         {"q":"Pick","options":["a","b","c","d"],"answer":"C"},
-         {"q":"Why does a flip it?","answer":"A negative a reflects it over the x-axis.","why":"Sign of a."},
-         {"q":"No answer given"}
-        ]}
-        """
-        let spec = QuizSpec.parse(json)
-        check("quiz: parses questions, drops the broken one", spec?.questions.count == 4)
-        check("quiz: numeric answer", spec?.questions[0].correct == 0 && spec?.questions[0].isChoice == true)
-        check("quiz: answer given as the option's text", spec?.questions[1].correct == 0)
-        check("quiz: answer given as a letter", spec?.questions[2].correct == 2 && spec?.questions[2].answer == "c")
-        check("quiz: short answer has no options", spec?.questions[3].isChoice == false && spec?.questions[3].answer.hasPrefix("A negative") == true)
-        check("quiz: garbage is nil", QuizSpec.parse("not json") == nil && QuizSpec.parse(#"{"questions":[]}"#) == nil)
-        check("quiz: boolean answers are ignored", QuizSpec.parse(#"{"questions":[{"q":"x","options":["a","b"],"answer":true}]}"#) == nil)
-
-        let answer = "Here you go.\n<quiz>\(json)</quiz>"
-        let pieces = Answer.pieces(answer)
-        check("quiz: becomes a quiz piece between text", pieces.count == 2 && {
-            if case .quiz = pieces[1] { return true } else { return false }
-        }())
-        check("quiz: unfinished shows 'writing a quiz'", Answer.pieces("Ok.\n<quiz>{\"title\":\"x", hidePartial: true).last == .writingQuiz)
-        check("quiz: plain text note", Answer.plainText(answer).contains("[a quiz was shown here]"))
-        check("quiz: asked as a lean Claude call", Router.plan(.init(prompt: Prompts.quiz, selection: "text", localMode: true)).lean
-              && Router.plan(.init(prompt: Prompts.quiz, selection: "text", localMode: true)).engine == .claude)
-        check("quiz: a local chat hands it to Claude", Router.needsEscalation(Prompts.quiz, from: .init(engine: .local, lean: false, why: "")))
-        check("quiz: a lean chat keeps it", !Router.needsEscalation(Prompts.quiz, from: .init(engine: .claude, lean: true, why: "")))
-        tokenChecks(check)
-        namingChecks(check)
-        videoIntentChecks(check)
-    }
-
-    /// "Summarize this video", typed or spoken, goes to the video summarizer and nothing else does.
-    static func videoIntentChecks(_ check: (String, Bool) -> Void) {
-        let yes: [String] = ["summarize this video", "Summarize the video", "can you summarize this youtube video for me",
-                             "give me a summary of this video", "tl;dr of this video", "recap the video", "what's this video about",
-                             "what is this youtube video about", "summarise the lecture", "summarize this tutorial",
-                             "key points of this video", "sum up this video please", "summarize the youtube tab"]
-        for t in yes { check("video: “\(t)” is a video request", VideoIntent.parse(t) == .youtube(id: nil)) }
-        check("video: a pasted link with a request names the video",
-              VideoIntent.parse("summarize https://www.youtube.com/watch?v=arj7oStGLkU") == .youtube(id: "arj7oStGLkU"))
-        check("video: a link on its own is a request too", VideoIntent.parse("https://youtu.be/arj7oStGLkU") == .youtube(id: "arj7oStGLkU"))
-        check("video: a link with an unrelated question isn't", VideoIntent.parse("is https://youtu.be/arj7oStGLkU safe for kids?") == nil)
-        check("video: “listen along” listens", VideoIntent.parse("listen along") == .listenAlong)
-        check("video: summarize what's playing listens", VideoIntent.parse("summarize what's playing") == .listenAlong
-              && VideoIntent.parse("summarize this podcast") == .listenAlong && VideoIntent.parse("recap this meeting") == .listenAlong)
-        let no: [String] = ["summarize this paragraph", "summarize chapter 4 of my econ textbook", "what does this word mean",
-                            "summarize this page", "tidy my desktop", "explain this", "why does ice float",
-                            "I watched a video yesterday and liked it", "what's the capital of France", "summarize"]
-        for t in no { check("video: “\(t)” isn't", VideoIntent.parse(t) == nil) }
-        check("video: voice sends it to the video summarizer", CommandCenter.route("summarize this video") == .video(.youtube(id: nil)))
-        check("video: …wake words and all", { if case .video = CommandCenter.route("Hey Merlin summarize this video") { return true } else { return false } }()
-              || CommandCenter.route(CommandCenter.cleaned("Hey Merlin summarize this video")) == .video(.youtube(id: nil)))
-        check("video: a textbook summary is a question", CommandCenter.route("summarize chapter 4 of my econ textbook") == .ask)
-        check("video: a plain question is still a question", CommandCenter.route("why does ice float") == .ask)
-        check("video: the explanations are plain words", VideoIntent.explain(.noBrowser).contains("listen along")
-              && VideoIntent.explain(.notAVideo).contains("front tab") && VideoIntent.explain(.needsPermission("Safari")).contains("Automation"))
     }
 
     /// Closing a chat names it, and what you named or filed yourself is never touched.
@@ -744,7 +475,6 @@ enum FeatureTests {
         let configs: [(String, String)] = [
             ("before: every rule in every chat", Prompts.system(webSearch: false, features: .all)),
             ("now: plain question (no voice/graph rules)", Prompts.system(webSearch: false, features: [])),
-            ("now: with graph rules (Visualize)", Prompts.system(webSearch: false, features: .graphs)),
         ]
         DispatchQueue.global().async {
             var base = 0
@@ -769,23 +499,16 @@ enum FeatureTests {
     static func tokenChecks(_ check: (String, Bool) -> Void) {
         let plain = Prompts.features(question: "What does this mean?", selection: "The committee adjourned until further notice.")
         check("tokens: a plain question needs neither voice nor graph rules", plain.isEmpty)
-        check("tokens: Pronounce brings the voice rule", Prompts.features(question: Prompts.pronounce, selection: "kitten").contains(.voice))
-        check("tokens: Visualize brings the graph rule", Prompts.features(question: Prompts.visualize, selection: "y = x^2").contains(.graphs))
-        check("tokens: Russian text brings the voice rule", Prompts.features(question: "Что это значит?", selection: "привет").contains(.voice))
-        check("tokens: 'plot' brings the graph rule", Prompts.features(question: "plot this for me", selection: "x").contains(.graphs))
         let lean = Prompts.system(webSearch: false, features: [])
         let full = Prompts.system(webSearch: false, features: .all)
-        check("tokens: the slim system prompt is clearly shorter (\(lean.count) vs \(full.count) characters)", lean.count < full.count * 6 / 10)
+        check("tokens: the slim system prompt is clearly shorter (\(lean.count) vs \(full.count) characters)", lean.count + Prompts.mathsRule.count <= full.count) // maths is the one rule in .all
         check("tokens: the slim prompt has no graph or say instructions", !lean.contains("<graph>") && !lean.contains("<say>"))
-        check("tokens: the full prompt has both", full.contains("<graph>") && full.contains("<say>"))
+        check("tokens: the full prompt has no graph or say instructions", !full.contains("<graph>") && !full.contains("<say>"))
         check("tokens: every prompt still asks for the title/sector line", lean.contains("<meta"))
-        let extra = Prompts.extraInstructions(for: Prompts.visualize, have: [])
-        check("tokens: a later graph question carries the graph rule (and the table rule that rides with it)",
-              extra?.text.contains("<graph>") == true && extra?.text.contains(Prompts.tableRule) == true && extra?.added == [.graphs, .table, .board])
-        check("tokens: nothing extra when the chat already has it", Prompts.extraInstructions(for: Prompts.visualize, have: [.all, .board]) == nil)
+        check("tokens: nothing extra when the chat already has it", Prompts.extraInstructions(for: "Solve x^2 = 4", have: [.all]) == nil)
         check("tokens: nothing extra for a plain follow-up", Prompts.extraInstructions(for: "why?", have: []) == nil)
         let smart = Router.Input(prompt: "Why does this happen?", selection: "Demand curves slope down.", smart: true)
-        check("smart: a highlighted question needs no screenshot or web", Router.plan(smart).lean && Router.plan(smart).engine == .claude)
+        check("smart: a highlighted question needs no screenshot or web", Router.plan(smart).lean)
         var off = smart; off.smart = false
         check("smart: off keeps the old full call", !Router.plan(off).lean)
         var onScreen = smart; onScreen.prompt = "What is this chart on my screen showing?"
@@ -803,8 +526,7 @@ enum FeatureTests {
 extension FeatureTests {
     private static var liveSession: ClaudeSession?
 
-    /// Merlin --libtest: a real Claude round trip. The first answer must carry a title and sector (no extra call),
-    /// and "Quiz me" must come back as a quiz Merlin can parse and grade.
+    /// Merlin --libtest: a real Claude round trip. The first answer must carry a title and sector (no extra call).
     static func liveLibraryTest() -> Never {
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
@@ -816,7 +538,6 @@ extension FeatureTests {
         let session = ClaudeSession(model: Settings.shared.model, webSearch: false)
         liveSession = session
         var answer = ""
-        var turn = 0
         var usage = ClaudeSession.Usage()
         session.onUsage = { usage = $0 }
         session.onEvent = { event in
@@ -826,33 +547,18 @@ extension FeatureTests {
             case .error(let m):
                 print("LIBTEST FAIL: \(m)")
                 exit(1)
-            case .unavailable: break
             case .turnDone:
-                if turn == 0 {
-                    print("--- first answer (\(usage.inputTokens + usage.cacheCreationTokens + usage.cacheReadTokens) in, \(usage.outputTokens) out)\n\(answer)")
-                    let meta = Answer.meta(in: answer)
-                    check("the first answer carries a title", !(meta?.title.isEmpty ?? true))
-                    check("…and a sector that is Math (got \(meta.map { Sector.normalize($0.sector, known: Library.shared.allSectors) } ?? "none"))",
-                          meta.map { Sector.normalize($0.sector, known: Library.shared.allSectors) } == "Math")
-                    check("…and nothing of it shows in the chat", !Answer.pieces(answer).contains {
-                        if case .text(let t) = $0 { return t.contains("<meta") } else { return false }
-                    })
-                    turn = 1
-                    answer = ""
-                    session.send(Prompts.quiz)
-                } else {
-                    print("--- quiz (\(usage.inputTokens + usage.cacheCreationTokens + usage.cacheReadTokens) in, \(usage.outputTokens) out)\n\(answer)")
-                    let pieces = Answer.pieces(answer)
-                    let json = pieces.compactMap { p -> String? in if case .quiz(let j) = p { return j } else { return nil } }.first
-                    let spec = json.flatMap(QuizSpec.parse)
-                    check("the quiz parses", spec != nil)
-                    check("…with 4 questions", spec?.questions.count == 4)
-                    check("…3 or more are multiple choice", (spec?.questions.filter(\.isChoice).count ?? 0) >= 3)
-                    check("…and no text outside the quiz", !pieces.contains { if case .text = $0 { return true } else { return false } })
-                    session.stop()
-                    print(failures == 0 ? "LIBTEST PASS" : "LIBTEST FAIL (\(failures))")
-                    exit(failures == 0 ? 0 : 1)
-                }
+                print("--- first answer (\(usage.inputTokens + usage.cacheCreationTokens + usage.cacheReadTokens) in, \(usage.outputTokens) out)\n\(answer)")
+                let meta = Answer.meta(in: answer)
+                check("the first answer carries a title", !(meta?.title.isEmpty ?? true))
+                check("…and a sector that is Math (got \(meta.map { Sector.normalize($0.sector, known: Library.shared.allSectors) } ?? "none"))",
+                      meta.map { Sector.normalize($0.sector, known: Library.shared.allSectors) } == "Math")
+                check("…and nothing of it shows in the chat", !Answer.pieces(answer).contains {
+                    if case .text(let t) = $0 { return t.contains("<meta") } else { return false }
+                })
+                session.stop()
+                print(failures == 0 ? "LIBTEST PASS" : "LIBTEST FAIL (\(failures))")
+                exit(failures == 0 ? 0 : 1)
             }
         }
         do { try session.start() } catch { print("LIBTEST FAIL: \(error.localizedDescription)"); exit(1) }
@@ -864,7 +570,7 @@ extension FeatureTests {
         exit(0)
     }
 
-    /// Merlin --libdemo <dir>: pictures of the quiz in four states and the History, Screenshots & Notebook window, filled with
+    /// Merlin --libdemo <dir>: pictures of the History, Screenshots & Notebook window, filled with
     /// sample chats in a temporary library (nothing of yours is touched or shown).
     @MainActor
     static func libraryDemo(directory: String) -> Never {
@@ -873,12 +579,6 @@ extension FeatureTests {
         let out = URL(fileURLWithPath: directory)
         try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
 
-        let quizJSON = """
-        {"title":"Parabolas","questions":[
-         {"q":"Which way does y = 2x² open?","options":["Up","Down","Left","Right"],"answer":0,"why":"a = 2 is positive, so it opens up."},
-         {"q":"What is the vertex of y = (x − 1)² + 3?","options":["(1, 3)","(−1, 3)","(1, −3)","(3, 1)"],"answer":0,"why":"Vertex form shows (h, k) directly."},
-         {"q":"Why does a negative a flip the parabola?","answer":"It reflects it across the x-axis, so it opens downward.","why":"The sign of a sets the direction."}]}
-        """
         func render(_ name: String, _ view: some View, width: CGFloat = 340, height: CGFloat? = nil) {
             let renderer = ImageRenderer(content: view.frame(width: width, height: height).padding(16)
                 .background(Color(nsColor: .windowBackgroundColor)))
@@ -887,11 +587,6 @@ extension FeatureTests {
             try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: out.appendingPathComponent(name))
             print("  saved \(name)")
         }
-        render("quiz-1-question.png", QuizView(source: quizJSON))
-        render("quiz-2-picked-wrong.png", QuizView(source: quizJSON, index: 0, picked: 1, marks: [0: false]))
-        render("quiz-3-short-answer.png", QuizView(source: quizJSON, index: 2, revealed: true))
-        render("quiz-4-score.png", QuizView(source: quizJSON, index: 3, marks: [0: false, 1: true, 2: false]))
-
         // A temporary library, so the window shows sample chats and never yours.
         let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("merlin-libdemo-\(UUID().uuidString)")
         let real = Library.shared.directory
@@ -1003,95 +698,12 @@ extension FeatureTests {
 
 
 extension FeatureTests {
-    /// Merlin --calendardemo <dir>: asks a chat (in a click-through test window) to add an event, and saves a picture of
-    /// the card. Nothing is added to any calendar and Merlin doesn't ask for calendar access.
-    @MainActor
-    static func calendarDemo(directory: String) -> Never {
-        let app = NSApplication.shared
-        app.setActivationPolicy(.accessory)
-        AskPanelController.demoMode = true
-        let out = URL(fileURLWithPath: directory)
-        try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
-        print("calendar access: \(CalendarStore.status.rawValue) (0 = not asked yet)")
-        let dock = AgentDock()
-        let screen = NSScreen.screens.first { $0.isBuiltIn } ?? NSScreen.main!
-        let point = TestSpot.mouse(on: screen)
-        dock.chatShortcut { Selection(text: "", appName: "Safari", context: ContextBox(resolved: nil), pid: 0, mouse: point) }
-        guard let agent = dock.debugAgents.last else { print("CALENDARDEMO FAIL"); exit(1) }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) {
-            agent.debugAsk(#"Hey add "doing this and this" to my calender at 8-9 on 8th of Jan 2027"#)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
-                if let image = agent.debugSnapshot() {
-                    try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?
-                        .write(to: out.appendingPathComponent("calendar-card.png"))
-                    print("  saved calendar-card.png")
-                }
-                print("phase: \(agent.phase), title: \(agent.title)")
-                agent.close()
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { print("CALENDARDEMO DONE"); exit(0) }
-            }
-        }
-        app.run()
-        exit(0)
-    }
 }
 
 extension FeatureTests {
-    /// Tab + Q talks to a chat (on key-down, until either key comes up). Tab is faked, never read from the keyboard.
-    static func talkChordChecks(_ check: (String, Bool) -> Void) {
-        let keys = Hotkeys()
-        keys.store = KeybindStore(memory: nil)
-        keys.schedule = { _, _ in }
-        keys.pointSettings = { (false, []) }
-        var tab = false
-        keys.tabHeld = { tab }
-        var log: [String] = []
-        keys.onTalkStart = { log.append("talk") }
-        keys.onTalkEnd = { log.append("end") }
-        func key(_ code: CGKeyCode, down: Bool, _ flags: CGEventFlags = [], repeating: Bool = false) -> Bool {
-            guard let e = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down) else { return false }
-            e.flags = flags
-            if repeating { e.setIntegerValueField(.keyboardEventAutorepeat, value: 1) }
-            if code == 48 { tab = down }
-            let swallowed = keys.handle(down ? .keyDown : .keyUp, e) == nil
-            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
-            return swallowed
-        }
-        let q: CGKeyCode = 12, a: CGKeyCode = 0, tabKey: CGKeyCode = 48
-        log = []
-        let first = key(tabKey, down: true)
-        let s1 = [key(q, down: true), key(q, down: false), key(tabKey, down: false)]
-        check("chord: Tab + Q talks to a chat, ending on Q up (\(log))", log == ["talk", "end"] && !first && s1.allSatisfy { $0 })
-        log = []
-        _ = key(tabKey, down: true)
-        _ = key(q, down: true)
-        let tabRepeats = [key(tabKey, down: true, repeating: true), key(tabKey, down: true, repeating: true)]
-        let qRepeat = key(q, down: true, repeating: true)
-        let tabUp = key(tabKey, down: false)
-        check("chord: while talking, Tab's repeats are swallowed (no stream of tabs)", tabRepeats.allSatisfy { $0 } && qRepeat)
-        check("chord: letting go of Tab first ends talk, and its key-up is swallowed", log == ["talk", "end"] && tabUp)
-        let after = [key(q, down: true, repeating: true), key(q, down: false)]
-        check("chord: Q still held after Tab is let go types nothing (repeats and key-up swallowed)", after.allSatisfy { $0 } && log == ["talk", "end"])
-        log = []
-        check("chord: a plain Q types normally", !key(q, down: true) && !key(q, down: false) && log.isEmpty)
-        check("chord: a plain A types normally", !key(a, down: true) && !key(a, down: false) && log.isEmpty)
-        check("chord: ⌘⇧V is left to the app you're in (paste and match style)",
-              !key(9, down: true, [.maskCommand, .maskShift]) && !key(9, down: false, [.maskCommand, .maskShift]) && log.isEmpty)
-        check("chord: a lone Tab still types a tab", !key(tabKey, down: true) && !key(tabKey, down: false) && log.isEmpty)
-        log = []
-        _ = key(tabKey, down: true)
-        _ = key(q, down: true) // Tab + Q pressed, Q's release is lost
-        _ = key(q, down: true) // pressed again
-        check("chord: after a lost Q release, pressing it again starts a new talk (\(log))", log == ["talk", "end", "talk"])
-        _ = key(q, down: false)
-        _ = key(tabKey, down: false)
-    }
-
     static func voiceUnitChecks(_ check: (String, Bool) -> Void) {
         let flags: CGEventFlags = [.maskAlternate, .maskShift]
         let cmdShift: CGEventFlags = [.maskCommand, .maskShift]
-        check("voice: Tab + Q is the talk chord", Hotkeys.action(keyCode: 12, flags: [], tabHeld: true) == .talk
-              && Hotkeys.action(keyCode: 12, flags: [], tabHeld: false) == nil)
         check("voice: Cmd+Shift+V is free again", Hotkeys.action(keyCode: 9, flags: cmdShift, tabHeld: false) == nil)
         check("voice: plain V and Cmd+V (paste) are left alone", Hotkeys.action(keyCode: 9, flags: [], tabHeld: false) == nil
               && Hotkeys.action(keyCode: 9, flags: .maskCommand, tabHeld: false) == nil)
@@ -1099,224 +711,13 @@ extension FeatureTests {
         check("voice: Option+Shift+Space is free again", Hotkeys.action(keyCode: 49, flags: [.maskAlternate, .maskShift], tabHeld: false) == nil)
         check("voice: Cmd+Shift+A and Cmd+Shift+C aren't Merlin's", Hotkeys.action(keyCode: 0, flags: cmdShift, tabHeld: false) == nil
               && Hotkeys.action(keyCode: 8, flags: cmdShift, tabHeld: false) == nil)
-        talkChordChecks(check)
-        check("voice: a question that mentions agents is still a question", CommandCenter.route("what is a principal agent problem") == .ask
-              && CommandCenter.route("show me pictures of cats") == .ask && CommandCenter.route("what do real estate agents do") == .ask)
         check("voice: the chat chord still works", Hotkeys.action(keyCode: 48, flags: flags, tabHeld: false) == .chat)
-        check("voice: wake words come off", CommandCenter.cleaned("Hey Merlin, add lunch to my calendar") == "add lunch to my calendar"
-              && CommandCenter.cleaned("okay margin what is entropy") == "what is entropy"
-              && CommandCenter.cleaned("okay merlin what is entropy") == "what is entropy"
-              && CommandCenter.cleaned("merlin") == ""
-              && CommandCenter.cleaned("hey add lunch") == "add lunch"
-              && CommandCenter.cleaned("margin") == "")
-        check("voice: 'marginal' and 'margin of error' keep their first word",
-              CommandCenter.cleaned("marginal cost of production") == "marginal cost of production"
-              && CommandCenter.cleaned("Margin of error in a poll") == "Margin of error in a poll"
-              && CommandCenter.cleaned("Margin, what is entropy") == "what is entropy")
-        check("voice: a question that merely contains 'margin' or 'merlin' keeps it", CommandCenter.cleaned("what is profit margin") == "what is profit margin")
-        check("voice: calendar request routes to the calendar", CommandCenter.route("add lunch to my calendar tomorrow at noon") == .calendar)
-        check("voice: a question routes to Claude", CommandCenter.route("why is the sky blue") == .ask)
-    }
-
-    /// Merlin --voicelag: how long each step of starting to listen takes on this Mac (no microphone, nothing recorded).
-    static func voiceLag() -> Never {
-        setvbuf(stdout, nil, _IONBF, 0)
-        let app = NSApplication.shared
-        app.setActivationPolicy(.accessory)
-        Task {
-            func ms(_ since: Date) -> String { String(format: "%.0f ms", Date().timeIntervalSince(since) * 1000) }
-            var t = Date()
-            let installed = await Transcription.isInstalled(.english)
-            print("is the English model installed? \(installed): \(ms(t))")
-            // The steps inside prepare, one by one.
-            do {
-                let locale = Locale(identifier: "en-US")
-                t = Date()
-                let supported = await SpeechTranscriber.supportedLocale(equivalentTo: locale)
-                print("  supportedLocale: \(ms(t))")
-                t = Date()
-                let transcriber = SpeechTranscriber(locale: supported ?? locale, transcriptionOptions: [], reportingOptions: [.volatileResults], attributeOptions: [.audioTimeRange])
-                print("  make transcriber: \(ms(t))")
-                t = Date()
-                let status = await AssetInventory.status(forModules: [transcriber])
-                print("  AssetInventory.status: \(status) (\(ms(t)))")
-                print("  installedLocales: \(await SpeechTranscriber.installedLocales.map { $0.identifier(.bcp47) })")
-                t = Date()
-                let request = try? await AssetInventory.assetInstallationRequest(supporting: [transcriber])
-                print("  assetInstallationRequest (\(request == nil ? "nothing to install" : "needs install")): \(ms(t))")
-                t = Date()
-                let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber])
-                print("  bestAvailableAudioFormat (\(format.map { "\($0.sampleRate) Hz" } ?? "nil")): \(ms(t))")
-                t = Date()
-                let analyzer = SpeechAnalyzer(modules: [transcriber])
-                try? await analyzer.prepareToAnalyze(in: format)
-                print("  prepareToAnalyze (first, cold): \(ms(t))")
-                await analyzer.cancelAndFinishNow()
-                for n in 2...3 {
-                    // A fresh transcriber and analyzer each time (a module can only belong to one analyzer).
-                    t = Date()
-                    let tr = SpeechTranscriber(locale: supported ?? locale, transcriptionOptions: [], reportingOptions: [.volatileResults], attributeOptions: [])
-                    let an = SpeechAnalyzer(modules: [tr])
-                    try? await an.prepareToAnalyze(in: format)
-                    print("  fresh transcriber + prepareToAnalyze #\(n): \(ms(t))")
-                    t = Date()
-                    let (seq, cont) = AsyncStream<AnalyzerInput>.makeStream()
-                    try? await an.start(inputSequence: seq)
-                    print("    analyzer.start: \(ms(t))")
-                    cont.finish()
-                    await an.cancelAndFinishNow()
-                }
-            }
-            exit(0)
-        }
-        app.run()
-        exit(0)
-    }
-
-    /// Merlin --voicecheck: what voice has to work with on this Mac, without recording or downloading anything.
-    static func voiceCheck() -> Never {
-        let app = NSApplication.shared
-        app.setActivationPolicy(.accessory)
-        let mic = AVCaptureDevice.authorizationStatus(for: .audio)
-        print("microphone permission: \(["not asked yet", "restricted", "denied", "allowed"][mic.rawValue])")
-        print("calendar permission: \(CalendarStore.status.rawValue) (3 = allowed, 0 = not asked yet)")
-        Task {
-            for lang in SpokenLanguage.allCases {
-                print("speech model for \(lang.title): \(await Transcription.isInstalled(lang) ? "installed" : "NOT installed (Merlin asks before downloading)")")
-            }
-            exit(0)
-        }
-        app.run()
-        exit(0)
-    }
-
-    /// Merlin --pilldemo <dir>: pictures of the voice pill in each state (no audio, nothing recorded).
-    @MainActor
-    static func pillDemo(directory: String) -> Never {
-        let app = NSApplication.shared
-        app.setActivationPolicy(.accessory)
-        let out = URL(fileURLWithPath: directory)
-        try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
-        let voice = VoiceController()
-        let states: [(String, VoiceController.Phase, String, Float)] = [
-            ("pill-listening", .listening, "add dinner with Anna to my calendar tomorrow at seven", 0.6),
-            ("pill-needs-model", .needsModel("English", .notOnMac), "", 0),
-            ("pill-model-not-ready", .needsModel("English", .notReady), "", 0),
-            ("pill-denied", .micDenied, "", 0),
-            ("pill-ready", .message("Ready. Hold Tab + Q to talk, let go to send."), "", 0),
-        ]
-        var i = 0
-        func next() {
-            guard i < states.count else { print("PILLDEMO DONE"); exit(0) }
-            let s = states[i]
-            voice.debugSet(s.1, text: s.2, level: s.3)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-                if let image = voice.debugPill.debugImage {
-                    try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: out.appendingPathComponent(s.0 + ".png"))
-                    print("  saved \(s.0).png")
-                }
-                i += 1
-                next()
-            }
-        }
-        next()
-        app.run()
-        exit(0)
-    }
-}
-
-extension FeatureTests {
-    private static var liveTranscription: Transcription?
-
-    /// Merlin --voicetest: the speech-to-text and calendar chain with a synthesized voice standing in for the microphone
-    /// (the same recognizer and the same words-to-event steps a real command uses). Needs the English speech model
-    /// to be installed already; it never downloads anything and never touches your calendar.
-    static func voiceTest(phrase: String? = nil) -> Never {
-        let app = NSApplication.shared
-        app.setActivationPolicy(.accessory)
-        var failures = 0
-        func check(_ name: String, _ ok: Bool) {
-            print((ok ? "ok   " : "FAIL ") + name)
-            if !ok { failures += 1 }
-        }
-        let sentence = phrase ?? "Hey Merlin, add doing this and this to my calendar at eight to nine on the eighth of January twenty twenty seven."
-        Task {
-            guard await Transcription.isInstalled(.english) else {
-                print("VOICETEST SKIPPED: the English speech model isn't installed (Merlin never downloads it without asking)")
-                exit(0)
-            }
-            let url = FileManager.default.temporaryDirectory.appendingPathComponent("merlin-voicetest-\(UUID().uuidString).m4a")
-            defer { try? FileManager.default.removeItem(at: url) }
-            let spoken: Speech.Rendered? = await withCheckedContinuation { cont in
-                Speech.render(SayRequest(text: sentence, lang: "en-US", ipa: nil), slow: false, to: url) { cont.resume(returning: try? $0.get()) }
-            }
-            check("a spoken sentence was synthesized", spoken != nil)
-            let t = Transcription(language: .english)
-            liveTranscription = t
-            do {
-                try await t.prepare { _ in }
-                try await t.transcribeFile(url) { _ in }
-            } catch {
-                print("VOICETEST FAIL: \(error.localizedDescription)")
-                exit(1)
-            }
-            let heard = t.lines.map(\.text).joined(separator: " ")
-            print("heard: \(heard)")
-            check("the recognizer heard something", !heard.isEmpty)
-            let cleaned = CommandCenter.cleaned(heard)
-            print("cleaned: \(cleaned)")
-            check("it routes to the calendar", CommandCenter.route(cleaned) == .calendar)
-            let draft = CalendarIntent.parse(cleaned)
-            print("event: \(String(describing: draft))")
-            var cal = Calendar.current
-            cal.timeZone = .current
-            check("the title survives", draft?.title.lowercased().contains("doing this and this") == true)
-            check("the date is 8 January 2027", draft.map { cal.dateComponents([.year, .month, .day], from: $0.start) } == DateComponents(year: 2027, month: 1, day: 8))
-            check("the time is 8 to 9", draft.map { cal.component(.hour, from: $0.start) == 8 && cal.component(.hour, from: $0.end) == 9 } ?? false)
-            print(failures == 0 ? "VOICETEST PASS" : "VOICETEST FAIL (\(failures))")
-            exit(failures == 0 ? 0 : 1)
-        }
-        app.run()
-        exit(0)
     }
 }
 
 // MARK: - Video requests typed in a chat
 
 extension FeatureTests {
-    /// Merlin --videochattest: typing a YouTube link with "summarize" into a chat turns it into a video agent for that video,
-    /// and a normal question is left alone. (No Claude call, no browser touched.)
-    static func videoChatTest() -> Never {
-        let app = NSApplication.shared
-        app.setActivationPolicy(.accessory)
-        AskPanelController.demoMode = true
-        var failures = 0
-        func check(_ name: String, _ ok: Bool) {
-            print((ok ? "ok   " : "FAIL ") + name)
-            if !ok { failures += 1 }
-        }
-        let screen = NSScreen.main ?? NSScreen.screens[0]
-        let mouse = TestSpot.mouse(on: screen)
-        let icon = NSRect(x: mouse.x, y: mouse.y, width: 26, height: 26)
-        let selection = Selection(text: "", appName: "Safari", context: ContextBox(resolved: nil), pid: 0, mouse: mouse)
-        let chat = AskPanelController(selection: selection, iconFrame: icon)
-        var opened: [VideoSource] = []
-        chat.onOpenVideo = { opened.append($0) }
-        chat.show()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
-            chat.debugAsk("please summarize https://www.youtube.com/watch?v=arj7oStGLkU")
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                check("a pasted link with “summarize” opens the video summarizer for that video", opened == [.youtube(id: "arj7oStGLkU")])
-                check("it didn't start a Claude question", chat.debugEngine == "none")
-                chat.close()
-                print(failures == 0 ? "VIDEOCHATTEST PASS" : "VIDEOCHATTEST FAIL (\(failures))")
-                exit(failures == 0 ? 0 : 1)
-            }
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 30) { print("VIDEOCHATTEST FAIL: timed out"); exit(2) }
-        app.run()
-        exit(0)
-    }
 }
 
 // MARK: - Naming a closed chat (live)
@@ -1368,7 +769,6 @@ extension FeatureTests {
             print(failures == 0 ? "NAMINGTEST PASS" : "NAMINGTEST FAIL (\(failures))")
             exit(failures == 0 ? 0 : 1)
         }
-        if CommandLine.arguments.contains("local") { ChatNaming.useLocal = { true }; print("   (naming on the Mac with Ollama; Claude only if that fails)") }
         ChatNaming.rename(econ.id, in: library, done: oneDone)
         ChatNaming.rename(russian.id, in: library, done: oneDone)
         library.rename(russian.id, to: "My Russian notes") // you rename it right after closing, before Claude answers
@@ -1380,276 +780,12 @@ extension FeatureTests {
 
 // MARK: - Dictation
 
-extension FeatureTests {
-    /// Merlin --voicedictation: the hold-to-talk recorder, fed synthesized speech in place of the microphone. Checks that
-    /// words said before the recognizer is ready aren't lost, that the text is ready quickly after you let go, and how
-    /// long it all takes. (The real microphone isn't touched: nothing is recorded.)
-    static func dictationTest() -> Never {
-        setvbuf(stdout, nil, _IONBF, 0)
-        let app = NSApplication.shared
-        app.setActivationPolicy(.accessory)
-        var failures = 0
-        func check(_ name: String, _ ok: Bool) {
-            print((ok ? "ok   " : "FAIL ") + name)
-            if !ok { failures += 1 }
-        }
-        func ms(_ since: Date) -> Int { Int(Date().timeIntervalSince(since) * 1000) }
-        let sentence = "Please organize my downloads folder and then find the elasticity PDF."
-        Task {
-            guard await Dictation.isInstalled() else {
-                print("DICTATIONTEST SKIPPED: the English speech model isn't installed (Merlin never downloads it without asking)")
-                exit(0)
-            }
-            let url = FileManager.default.temporaryDirectory.appendingPathComponent("merlin-dictation-\(UUID().uuidString).m4a")
-            defer { try? FileManager.default.removeItem(at: url) }
-            let rendered: Speech.Rendered? = await withCheckedContinuation { cont in
-                Speech.render(SayRequest(text: sentence, lang: "en-US", ipa: nil), slow: false, to: url) { cont.resume(returning: try? $0.get()) }
-            }
-            check("a spoken sentence was synthesized", rendered != nil)
-            guard let file = try? AVAudioFile(forReading: url) else { print("DICTATIONTEST FAIL: no audio"); exit(1) }
-            let format = file.processingFormat
-            var chunks: [AVAudioPCMBuffer] = []
-            while file.framePosition < file.length {
-                guard let b = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 2048) else { break }
-                try? file.read(into: b, frameCount: 2048)
-                if b.frameLength == 0 { break }
-                chunks.append(b)
-            }
-            print("  \(chunks.count) chunks of sound, \(Int(format.sampleRate)) Hz")
-
-            let t0 = Date()
-            await Dictation.warmUp()
-            print("  warm-up (once, at launch): \(ms(t0)) ms")
-
-            // 1. A press: everything is fed in at once, before the recognizer can possibly be ready.
-            var shown: [String] = []
-            var d = Dictation()
-            d.onText = { shown.append($0) }
-            d.debugStart(format: format)
-            for c in chunks { d.debugFeed(c) }
-            var t = Date()
-            let first = await d.finish()
-            print("  heard (words said while it was waking up): “\(first)”  — ready \(ms(t)) ms after letting go")
-            let lower = first.lowercased()
-            check("nothing said at the start was lost", lower.contains("organize") && lower.contains("downloads"))
-            check("the end was heard too", lower.contains("elasticity"))
-            check("the text was ready within 3 s of letting go", ms(t) < 3000)
-            check("words were shown while it went", !shown.isEmpty)
-
-            // 2. Another press straight after (the recognizer is warm now), fed at about twice real time.
-            d = Dictation()
-            d.debugStart(format: format)
-            try? await Task.sleep(nanoseconds: 300_000_000)
-            for c in chunks {
-                d.debugFeed(c)
-                try? await Task.sleep(nanoseconds: UInt64(Double(c.frameLength) / format.sampleRate * 0.5 * 1e9))
-            }
-            t = Date()
-            let second = await d.finish()
-            print("  second press: “\(second)”  — ready \(ms(t)) ms after letting go")
-            check("a second press works as well", second.lowercased().contains("organize") && second.lowercased().contains("elasticity"))
-            check("  and is quick (under 2 s after letting go)", ms(t) < 2000)
-
-            // 3. A tap with no speech.
-            d = Dictation()
-            d.debugStart(format: format)
-            t = Date()
-            let nothing = await d.finish()
-            check("silence gives an empty result, quickly (\(ms(t)) ms)", nothing.isEmpty && ms(t) < 3000)
-
-            // 4. Held the keys but said nothing: a second of silence from the microphone.
-            d = Dictation()
-            d.debugStart(format: format)
-            var quiet = 0
-            while quiet < Int(format.sampleRate) {
-                if let b = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 2048) {
-                    b.frameLength = 2048 // zeros
-                    for ch in 0..<Int(format.channelCount) { memset(b.floatChannelData![ch], 0, 2048 * MemoryLayout<Float>.size) }
-                    d.debugFeed(b)
-                }
-                quiet += 2048
-                try? await Task.sleep(nanoseconds: 20_000_000)
-            }
-            t = Date()
-            let hush = await d.finish()
-            check("a second of silence gives an empty result, quickly (\(ms(t)) ms)", hush.isEmpty && ms(t) < 4000)
-
-            print(failures == 0 ? "DICTATIONTEST PASS" : "DICTATIONTEST FAIL (\(failures))")
-            exit(failures == 0 ? 0 : 1)
-        }
-        app.run()
-        exit(0)
-    }
-}
-
 // MARK: - Documents
 
 extension FeatureTests {
-    /// A PDF whose pages carry `texts`, either as real text or (to imitate a scan) as a picture of the text.
-    private static func makePDF(_ texts: [String], asPicture: Bool) -> URL {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("merlin-doc-\(UUID().uuidString).pdf")
-        var box = CGRect(x: 0, y: 0, width: 612, height: 792)
-        guard let ctx = CGContext(url as CFURL, mediaBox: &box, nil) else { return url }
-        let style = NSMutableParagraphStyle()
-        style.lineBreakMode = .byWordWrapping
-        let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: asPicture ? 22 : 12), .foregroundColor: NSColor.black, .paragraphStyle: style]
-        for text in texts {
-            ctx.beginPDFPage(nil)
-            let area = box.insetBy(dx: 50, dy: 60)
-            if asPicture {
-                // Draw the text into a bitmap, then the bitmap onto the page: no text layer, like a scan.
-                let scale: CGFloat = 2
-                let w = Int(area.width * scale), h = Int(area.height * scale)
-                if let bmp = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
-                                       space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) {
-                    bmp.setFillColor(NSColor.white.cgColor)
-                    bmp.fill(CGRect(x: 0, y: 0, width: w, height: h))
-                    bmp.scaleBy(x: scale, y: scale)
-                    let g = NSGraphicsContext(cgContext: bmp, flipped: false)
-                    NSGraphicsContext.saveGraphicsState()
-                    NSGraphicsContext.current = g
-                    (text as NSString).draw(in: CGRect(x: 0, y: 0, width: area.width, height: area.height), withAttributes: attrs)
-                    NSGraphicsContext.restoreGraphicsState()
-                    if let image = bmp.makeImage() { ctx.draw(image, in: area) }
-                }
-            } else {
-                let g = NSGraphicsContext(cgContext: ctx, flipped: false)
-                NSGraphicsContext.saveGraphicsState()
-                NSGraphicsContext.current = g
-                (text as NSString).draw(in: area, withAttributes: attrs)
-                NSGraphicsContext.restoreGraphicsState()
-            }
-            ctx.endPDFPage()
-        }
-        ctx.closePDF()
-        return url
-    }
-
-    private static func documents(_ check: (String, Bool) -> Void) {
-        // Cutting text up
-        let essay = (1...30).map { "Paragraph \($0) is about topic number \($0) and says something specific about it." }.joined(separator: "\n\n")
-        let cut = DocIndex.passages(from: essay, size: 400)
-        check("doc: text is cut into passages near the target size", cut.count > 3 && cut.allSatisfy { $0.text.count <= 800 })
-        let long = String(repeating: "A sentence that goes on. ", count: 200)
-        check("doc: one huge paragraph is cut at sentence ends", DocIndex.passages(from: long, size: 500).count >= 5)
-        check("doc: tiny scraps are dropped", DocIndex.passages(from: "ok\n\nhi").isEmpty)
-
-        // Finding the right parts (BM25)
-        let book = DocIndex(title: "Econ", kind: "PDF", pageCount: 4, passages: [
-            Passage(text: "Opportunity cost is the value of the next best alternative that you give up when you make a choice.", page: 1),
-            Passage(text: "Elasticity measures how much quantity demanded responds to a change in price. Elastic demand is sensitive to price.", page: 2),
-            Passage(text: "A monopoly is a market with a single seller who can set prices above marginal cost.", page: 3),
-            Passage(text: "Gross domestic product adds up the value of final goods and services produced in a country.", page: 4),
-        ])
-        check("doc: finds the page about elasticity", book.relevant(to: "What does price elasticity of demand mean?", limit: 1).first?.page == 2)
-        check("doc: finds opportunity cost", book.relevant(to: "explain opportunity cost", limit: 1).first?.page == 1)
-        check("doc: results come back in page order", book.relevant(to: "price demand monopoly", limit: 3).map(\.page) == [2, 3])
-        check("doc: nothing matches means nothing found", book.relevant(to: "photosynthesis chlorophyll").isEmpty)
-        check("doc: overview spreads over the document", book.overview(budget: 1800).count == 4 && DocIndex(title: "", kind: "", pageCount: nil, passages: []).overview().isEmpty)
-        check("doc: passages carry page numbers to Claude", DocIndex.render([Passage(text: "Hello", page: 12)]) == "[p. 12] Hello")
-        let prompt = Prompts.firstWithDocument(app: "Preview", doc: book, selection: "", passages: book.relevant(to: "elasticity", limit: 1),
-                                               question: "What is it?", overview: false)
-        check("doc: the prompt names the document and its size, and asks for page citations", prompt.contains("«Econ»") && prompt.contains("4 pages") && prompt.contains("cite pages"))
-        check("doc: the prompt holds the passage, not the whole book", prompt.contains("Elasticity") && !prompt.contains("monopoly"))
-        check("doc: a follow-up without matches is just the question", Prompts.withPassages("Why?", [], overview: false) == "Why?")
-        check("doc: a document chat is a lean Claude call", Router.plan(.init(prompt: "x", selection: "", isBlank: true, hasDocument: true)).lean)
-
-        // Web pages
-        let html = "<html><head><title>Entropy &amp; Heat</title><style>p{color:red}</style><script>var x=1;</script></head><body><nav>Menu Home</nav><h1>Entropy</h1><p>Entropy measures disorder.&nbsp;It rises.</p><p>Second law &#8212; always.</p><footer>Copyright</footer></body></html>"
-        let (title, text) = HTMLText.extract(html)
-        check("doc: web title", title == "Entropy & Heat")
-        check("doc: web text has the content", text.contains("Entropy measures disorder. It rises.") && text.contains("Second law — always."))
-        check("doc: scripts, styles, menus and footers are dropped", !text.contains("var x") && !text.contains("color:red") && !text.contains("Menu Home") && !text.contains("Copyright"))
-        let longPage = "<html><head>\n<script>\nvar tracker = 1;\n</script>\n<style>\nbody {\n  margin: 0;\n}\n</style></head><body>\n<!-- a\ncomment -->\n<nav>\n<a>Menu Home</a>\n</nav>\n<p>Entropy measures disorder.</p>\n</body></html>"
-        let longText = HTMLText.extract(longPage).text
-        check("doc: scripts, styles, comments and menus that span lines are dropped too",
-              longText.contains("Entropy measures disorder.") && !longText.contains("tracker") && !longText.contains("margin: 0") && !longText.contains("comment") && !longText.contains("Menu Home"))
-        let formPage = "<html><body><form>\n<nav>\nMenu Home\n</nav>\n<p>" + String(repeating: "Entropy measures disorder. ", count: 20) + "</p>\n</form></body></html>"
-        let formText = HTMLText.extract(formPage).text
-        check("doc: a page wrapped in one <form> keeps its text", formText.contains("Entropy measures disorder.") && !formText.contains("Menu Home"))
-        check("doc: names for chips", PageReader.displayName(URL(string: "https://www.example.com/a")!) == "example.com"
-              && PageReader.displayName(URL(fileURLWithPath: "/tmp/Textbook.pdf")) == "Textbook.pdf")
-        check("doc: what can be read", PageReader.isReadable(URL(fileURLWithPath: "/a/b.pdf")) && PageReader.isReadable(URL(string: "https://x.com")!)
-              && !PageReader.isReadable(URL(fileURLWithPath: "/a/b.zip")) && !PageReader.isReadable(URL(string: "ftp://x.com")!))
-
-        // A real PDF with a text layer: 12 pages, one topic each
-        let topics = ["photosynthesis in green plants", "the French revolution of 1789", "quadratic equations and parabolas", "supply and demand curves",
-                      "newtonian gravity and orbits", "the Roman Republic", "cell division and mitosis", "plate tectonics", "the water cycle",
-                      "compound interest", "the periodic table", "Shakespeare's sonnets"]
-        let pdfURL = makePDF(topics.enumerated().map { "Chapter \($0.offset + 1). This page explains \($0.element) in some detail, with several sentences about \($0.element)." }, asPicture: false)
-        defer { try? FileManager.default.removeItem(at: pdfURL) }
-        let pdf = PageReader.readFile(pdfURL)
-        check("pdf: reads every page of a text PDF", pdf?.pageCount == 12 && pdf?.kind == "PDF" && (pdf?.passages.count ?? 0) >= 12)
-        check("pdf: finds page 3 for parabolas", pdf?.relevant(to: "how do parabolas work", limit: 1).first?.page == 3)
-        check("pdf: finds page 8 for plate tectonics", pdf?.relevant(to: "tell me about tectonics", limit: 1).first?.page == 8)
-
-        // A scanned PDF (a picture of text): read with on-device character recognition
-        let scanURL = makePDF(["Mitochondria are the powerhouse of the cell. They produce ATP through respiration.",
-                               "The Treaty of Westphalia ended the Thirty Years War in 1648."], asPicture: true)
-        defer { try? FileManager.default.removeItem(at: scanURL) }
-        let scan = PageReader.readFile(scanURL)
-        let scanText = scan?.passages.map(\.text).joined(separator: " ").lowercased() ?? ""
-        check("pdf: a scan has no text layer but is still read", scanText.contains("mitochondria") && scanText.contains("westphalia"))
-        check("pdf: the scan is noted", scan?.note?.contains("scanned") == true)
-        check("pdf: scan pages keep their numbers", scan?.relevant(to: "westphalia treaty", limit: 1).first?.page == 2)
-    }
 }
 
 extension FeatureTests {
-    private static var docSession: ClaudeSession?
-
-    /// Merlin --doctest: a 40-page PDF, a question about one page, a real Claude answer from only the matching passages.
-    static func liveDocumentTest() -> Never {
-        let app = NSApplication.shared
-        app.setActivationPolicy(.accessory)
-        var failures = 0
-        func check(_ name: String, _ ok: Bool) {
-            print((ok ? "ok   " : "FAIL ") + name)
-            if !ok { failures += 1 }
-        }
-        let filler = ["tides", "volcanoes", "bridges", "bees", "glaciers", "railways", "coffee", "lenses", "deserts", "satellites"]
-        var pages = (1...40).map { n in
-            "Chapter \(n). \(filler[n % filler.count].capitalized) are discussed here at length. " + String(repeating: "The author describes \(filler[n % filler.count]) and gives examples of \(filler[n % filler.count]). ", count: 6)
-        }
-        pages[16] = "Chapter 17. The Treaty of Zorbania, signed in 1873, ended the Salt War. Its key term was that the river Quell became the border, and both nations agreed to a 12-year ban on fortifications along it. " + String(repeating: "Historians consider the Quell border a model of negotiated peace. ", count: 4)
-        let url = makePDF(pages, asPicture: false)
-        defer { try? FileManager.default.removeItem(at: url) }
-        guard let doc = PageReader.readFile(url) else { print("DOCTEST FAIL: couldn't read the PDF"); exit(1) }
-        let question = "What did the treaty say about fortifications?"
-        let found = doc.relevant(to: question)
-        check("the right page is among the matches", found.contains { $0.page == 17 })
-        let sent = Prompts.firstWithDocument(app: "Preview", doc: doc, selection: "", passages: found, question: question, overview: false)
-        let wholeBook = doc.characters
-        print("document: \(doc.passages.count) passages, \(wholeBook) characters; sending \(found.count) passages, \(sent.count) characters (\(100 * sent.count / max(1, wholeBook))% of it)")
-        check("only a fraction of the document is sent", sent.count * 5 < wholeBook)
-
-        let session = ClaudeSession(model: Settings.shared.model, webSearch: false)
-        docSession = session
-        var answer = ""
-        var usage = ClaudeSession.Usage()
-        session.onUsage = { usage = $0 }
-        session.onEvent = { event in
-            switch event {
-            case .delta(let t): answer += t
-            case .error(let m): print("DOCTEST FAIL: \(m)"); exit(1)
-            case .turnDone:
-                print("--- answer (\(usage.inputTokens + usage.cacheCreationTokens + usage.cacheReadTokens) tokens in, \(usage.outputTokens) out)\n\(answer)")
-                let lower = answer.lowercased()
-                check("the answer has the 12-year ban", lower.contains("12") || lower.contains("twelve"))
-                check("…and cites page 17", lower.contains("17"))
-                check("…and was a small call (under 5,000 input tokens)", usage.inputTokens + usage.cacheCreationTokens + usage.cacheReadTokens < 5000)
-                session.stop()
-                print(failures == 0 ? "DOCTEST PASS" : "DOCTEST FAIL (\(failures))")
-                exit(failures == 0 ? 0 : 1)
-            default: break
-            }
-        }
-        do { try session.start() } catch { print("DOCTEST FAIL: \(error.localizedDescription)"); exit(1) }
-        session.send(sent)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 120) { print("DOCTEST FAIL: timed out"); exit(2) }
-        app.run()
-        exit(0)
-    }
 }
 
 // MARK: - Screenshot titles, one-shot Claude calls
@@ -1668,14 +804,6 @@ extension FeatureTests {
         if case .success(let r) = ClaudeOneShot.parse(Data("[\(envelope)]".utf8)) { check("oneshot: array form", r.text == "[\"A title\"]") } else { check("oneshot: array form", false) }
         check("oneshot: an error result fails", { if case .failure = ClaudeOneShot.parse(Data(#"{"type":"result","subtype":"error_max_turns","is_error":true,"result":"nope"}"#.utf8)) { return true } else { return false } }())
         check("oneshot: JSON found inside chatter", (ClaudeOneShot.json(from: "Here: [\"a\", \"b\"] done") as? [String]) == ["a", "b"])
-    }
-}
-
-extension FeatureTests {
-    private static func voiceRouting(_ check: (String, Bool) -> Void) {
-        check("voice: calendar still wins", CommandCenter.route("add tidy desktop to my calendar tomorrow at 9") == .calendar)
-        check("voice: a file job is just a question now", CommandCenter.route("tidy my desktop") == .ask)
-        check("voice: a question still goes to Claude", CommandCenter.route("why does ice float") == .ask)
     }
 }
 

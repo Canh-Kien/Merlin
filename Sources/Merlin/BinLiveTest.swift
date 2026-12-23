@@ -5,7 +5,7 @@ import SwiftUI
 extension FeatureTests {
     /// --bintest: the dashboard's clear button and the Bin, end to end, on a throwaway library. Nothing of yours is touched and
     /// nothing shows: the window is invisible, passes your clicks through, and never takes the keyboard. Real clicks are sent to the
-    /// window at the spots where the buttons are drawn: every row in the Notebook, Chats, Screenshots and All lists must have a clear
+    /// window at the spots where the buttons are drawn: every card in the Notes, Screenshots and All grids must have a clear
     /// button on its right; pressing it moves that thing to the Bin and offers Undo; the Bin lists it with Restore and Delete forever.
     /// (The Delete-key part needs the keyboard for a moment, so it only runs with MERLIN_BINTEST_KEYS=1, and then the window shows.)
     static func liveBinTest() -> Never {
@@ -81,7 +81,7 @@ extension FeatureTests {
         func ids(_ prefix: String) -> Set<UUID> {
             Set(DashboardProbe.frames.keys.filter { $0.hasPrefix(prefix + ":") }.compactMap { UUID(uuidString: String($0.dropFirst(prefix.count + 1))) })
         }
-        /// Each row's button sits on the right half of its row, level with it.
+        /// Each card's button sits on the right half of its card, inside it.
         func onTheRight(_ id: UUID, _ action: String) -> Bool {
             guard let card = frame("card:\(id)"), let button = frame("\(action):\(id)") else { return false }
             return button.minX > card.midX && button.maxX <= card.maxX && abs(button.midY - card.midY) < card.height / 2
@@ -96,7 +96,7 @@ extension FeatureTests {
             await pump(3) { ids("clear").count == notesBefore }
             let noteIDs = Set(Library.shared.notes.map(\.id))
             check("notebook: every note has a clear button (\(ids("clear").count) buttons for \(notesBefore) notes)", ids("clear") == noteIDs && notesBefore == 3)
-            check("notebook: ...on the right of its row", noteIDs.allSatisfy { onTheRight($0, "clear") })
+            check("notebook: ...on the right of its card", noteIDs.allSatisfy { onTheRight($0, "clear") })
             let note = Library.shared.notes.first!
             check("notebook: clicking the first one", click("clear:\(note.id)"))
             await pump(2) { Library.shared.notes.count == notesBefore - 1 }
@@ -114,16 +114,16 @@ extension FeatureTests {
             let chatIDs = Set(Library.shared.chats.map(\.id))
             await pump(3) { ids("clear") == chatIDs }
             await pump(0.3) { false }
-            check("chats: every chat has a clear button, on the right of its row", ids("clear") == chatIDs && chatIDs.allSatisfy { onTheRight($0, "clear") })
+            check("chats: every chat has a clear button, on the right of its card", ids("clear") == chatIDs && chatIDs.allSatisfy { onTheRight($0, "clear") })
             state.mode = .screenshots
             let shotIDs = Set(Library.shared.screenshots.map(\.id))
             await pump(3) { ids("clear") == shotIDs }
             await pump(0.3) { false }
-            check("screenshots: every screenshot has a clear button, on the right of its row", ids("clear") == shotIDs && shotIDs.allSatisfy { onTheRight($0, "clear") })
+            check("screenshots: every screenshot has a clear button, on the right of its card", ids("clear") == shotIDs && shotIDs.allSatisfy { onTheRight($0, "clear") })
             state.mode = .all
             await pump(3) { ids("clear") == chatIDs.union(noteIDs).union(shotIDs) }
             await pump(0.3) { false }
-            check("all: every row, whatever it is, has one", ids("clear") == chatIDs.union(noteIDs).union(shotIDs))
+            check("all: every card, whatever it is, has one", ids("clear") == chatIDs.union(noteIDs).union(shotIDs))
 
             // Clear a chat from All, then find it in the Bin.
             let chat = Library.shared.chats.first!
@@ -133,7 +133,7 @@ extension FeatureTests {
             state.mode = .bin
             await pump(3) { ids("restore") == [chat.id] }
             await pump(0.3) { false } // let the list settle before clicking where things are
-            check("bin: it's listed with Restore and Delete forever on its row", ids("restore") == [chat.id] && ids("forever") == [chat.id]
+            check("bin: it's listed with Restore and Delete forever on its card", ids("restore") == [chat.id] && ids("forever") == [chat.id]
                   && onTheRight(chat.id, "restore") && onTheRight(chat.id, "forever"))
             click("restore:\(chat.id)")
             await pump(2) { Library.shared.binned.isEmpty }
@@ -173,9 +173,9 @@ extension FeatureTests {
             await pump(1) { live.debugWindow?.isKeyWindow == true }
             click("card:\(target.id)")
             await pump(1) { state.selection?.id == target.id }
-            check("keys: clicking a row selects it", state.selection == ItemRef(kind: .note, id: target.id))
+            check("keys: clicking a card opens it", state.opened && state.selection == ItemRef(kind: .note, id: target.id))
             await pump(1) { DashboardProbe.listFocused }
-            check("keys: the list has the keyboard after a click", DashboardProbe.listFocused)
+            check("keys: the page has the keyboard after a click", DashboardProbe.listFocused)
             await pump(0.4) { false }
             /// A key press, sent straight to the window as the keyboard would.
             @MainActor func press(_ chars: String, keyCode: UInt16) {
@@ -187,16 +187,19 @@ extension FeatureTests {
                 }
             }
             let notesNow = Library.shared.notes.map(\.id)
-            press("\u{F701}", keyCode: 125) // down arrow
+            press("\u{1B}", keyCode: 53) // Esc
+            await pump(1) { !state.opened }
+            check("keys: Esc goes back to the grid, on the same card", !state.opened && state.selection?.id == target.id)
+            press("\u{F703}", keyCode: 124) // right arrow
             await pump(1) { state.selection?.id != target.id }
-            check("keys: the down arrow moves to the next row", state.selection?.id == notesNow.dropFirst().first)
-            press("\u{F700}", keyCode: 126) // up arrow
+            check("keys: the right arrow moves to the next card", state.selection?.id == notesNow.dropFirst().first)
+            press("\u{F702}", keyCode: 123) // left arrow
             await pump(1) { state.selection?.id == target.id }
-            check("keys: the up arrow moves back", state.selection?.id == target.id)
+            check("keys: the left arrow moves back", state.selection?.id == target.id && !state.opened)
             press("\u{8}", keyCode: 51) // Backspace
             await pump(2) { Library.shared.binItem(target.id) != nil }
-            check("keys: the Delete key moves the selected note to the Bin", Library.shared.binItem(target.id)?.kind == .note)
-            check("keys: ...and the next note is shown instead", state.selection != nil && state.selection?.id != target.id)
+            check("keys: the Delete key moves the highlighted note to the Bin", Library.shared.binItem(target.id)?.kind == .note)
+            check("keys: ...and the highlight goes to the next note", state.selection != nil && state.selection?.id != target.id)
             let second = state.selection!.id
             // The Edit menu's Delete (what AppKit sends down the chain for a Backspace nothing else took).
             NSApp.sendAction(#selector(NSText.delete(_:)), to: nil, from: nil)

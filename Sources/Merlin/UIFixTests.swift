@@ -17,24 +17,9 @@ extension FeatureTests {
         return png
     }
 
-    /// The edge panel's place (it replaced the sidebar), the chat limit, the screenshot inbox (finding, keeping and labeling),
-    /// and the dashboard's store.
+    /// The chat sidebar, the chat limit, the screenshot inbox (finding, keeping and labeling), and the dashboard's store.
     static func uiFixChecks(_ check: (String, Bool) -> Void) {
-        // The edge panel's frame: at the middle of the right edge of its screen, and always on that screen.
-        let laptop = NSRect(x: 0, y: 0, width: 1440, height: 875)
-        let external = NSRect(x: 1440, y: 0, width: 1920, height: 1055)
-        for (name, screen) in [("laptop", laptop), ("second screen", external)] {
-            let window = EdgePanelLayout.windowFrame(screen: screen)
-            let list = EdgePanelLayout.listFrame(window: window, card: EdgePanelLayout.listSize(rows: EdgePanelLayout.maxRows, newNoteRow: true))
-            let box = EdgePanelLayout.discFrame(window: window)
-            let dock = EdgePanelLayout.dockFrame(window: window)
-            check("edge panel (\(name)): its window ends at the screen's right edge", window.maxX == screen.maxX)
-            check("edge panel (\(name)): the disc and the dock are flush with the edge and the list sits 171 pt left of the ring's items, all centred on the screen",
-                  box.maxX == screen.maxX && dock.maxX == screen.maxX && abs(list.maxX - (dock.minX - EdgePanelLayout.cardGap)) < 0.01
-                  && abs(list.midY - screen.midY) < 1 && abs(box.midY - screen.midY) < 1 && abs(dock.midY - screen.midY) < 1)
-            check("edge panel (\(name)): the disc and the whole dock fit on the screen", screen.contains(box) && screen.contains(dock))
-            check("edge panel (\(name)): the tallest list fits on the screen", screen.contains(list))
-        }
+        MainActor.assumeIsolated { sidebarChecks(check) }
         check("chats: room for ten", Settings.shared.maxAgents == 10)
 
         // Labels: from the window's title, then the heading in the picture, then the app.
@@ -118,9 +103,8 @@ extension FeatureTests {
         defer { try? fm.removeItem(at: libDir) }
         let library = Library(directory: libDir)
         let inbox = ScreenshotInbox(library: library)
-        let savedLocal = ScreenshotInbox.useLocal, savedGenerate = ScreenshotInbox.localGenerate, savedClaude = ChatNaming.claudeRun
-        defer { ScreenshotInbox.useLocal = savedLocal; ScreenshotInbox.localGenerate = savedGenerate; ChatNaming.claudeRun = savedClaude }
-        ScreenshotInbox.useLocal = { false }
+        let savedClaude = ChatNaming.claudeRun
+        defer { ChatNaming.claudeRun = savedClaude }
 
         let png = wordsPNG("Quarterly Budget Report")
         let original = folder.appendingPathComponent("Screenshot 2026-10-14 at 11.11.11.png")
@@ -128,7 +112,7 @@ extension FeatureTests {
         var kept: ScreenshotRecord?
         inbox.onKept = { kept = $0 }
         inbox.keep(file: original, created: Date(), context: ScreenWhere(app: "Preview", bundleID: "com.apple.Preview", windowTitle: "Budget 2026.pdf — Preview", pid: 0))
-        pump(20) { kept != nil }
+        pump(120) { kept != nil } // the first text recognition of a run can be slow
         check("keep: the screenshot is saved to the dashboard", kept != nil && library.screenshots.count == 1)
         if let kept {
             check("keep: it's labeled by its window", kept.title == "Budget 2026.pdf" && kept.app == "Preview" && kept.source == .system)
@@ -160,30 +144,21 @@ extension FeatureTests {
         check("snip: a Tab+\\ snip is kept too", snip?.source == .snip && library.screenshots.count == count + 1 && snip?.originalPath == nil)
         check("snip: with no window title, the heading in the picture labels it", snip?.title.lowercased().contains("conjugation") == true)
 
-        // The model on this Mac writes a better title, unless you named it.
+        // Re-label: Claude writes a better title, unless you named it.
         guard let target = library.screenshots.first(where: { $0.source == .snip }) else { return }
-        ScreenshotInbox.useLocal = { true }
-        var asked = ""
-        ScreenshotInbox.localGenerate = { system, prompt, done in asked = prompt; done(#"{"title": "Spanish verb conjugation chart", "sector": "Language"}"#) }
-        var refined = false
-        inbox.refine(target) { refined = true }
-        pump(3) { refined }
-        check("label: the on-Mac model is told the app and what's written in it", asked.contains("App: Safari") && asked.lowercased().contains("conjugation"))
-        check("label: its title and subject replace the quick ones",
-              library.screenshot(target.id)?.title == "Spanish verb conjugation chart" && library.screenshot(target.id)?.sector == "Language")
-        library.rename(screenshot: target.id, to: "My own name")
-        refined = false
-        inbox.refine(library.screenshot(target.id)!) { refined = true }
-        pump(1) { refined }
-        check("label: a name you typed is never replaced", library.screenshot(target.id)?.title == "My own name" && library.screenshot(target.id)?.titleLocked == true)
-        ScreenshotInbox.useLocal = { false }
-        var calls = 0
-        ChatNaming.claudeRun = { _, _, _, done in calls += 1; done(fakeReply(#"{"title": "Conjugation chart", "sector": "Language"}"#, tokens: 400)) }
-        library.unlockTitle(screenshot: target.id)
+        var calls = 0, asked = ""
+        ChatNaming.claudeRun = { prompt, _, _, done in calls += 1; asked = prompt; done(fakeReply(#"{"title": "Conjugation chart", "sector": "Language"}"#, tokens: 400)) }
         var spent = -1
         inbox.relabel(target.id) { spent = $0 }
         pump(3) { spent >= 0 }
-        check("relabel: with Local Mode off, Claude does it once and says what it cost", calls == 1 && spent == 400 && library.screenshot(target.id)?.title == "Conjugation chart")
+        check("label: Claude is told the app and what's written in it", asked.contains("App: Safari") && asked.lowercased().contains("conjugation"))
+        check("relabel: Claude does it once and says what it cost", calls == 1 && spent == 400 && library.screenshot(target.id)?.title == "Conjugation chart"
+              && library.screenshot(target.id)?.sector == "Language")
+        library.rename(screenshot: target.id, to: "My own name")
+        spent = -1
+        inbox.relabel(target.id) { spent = $0 }
+        pump(3) { spent >= 0 }
+        check("label: a name you typed is never replaced", library.screenshot(target.id)?.title == "My own name" && library.screenshot(target.id)?.titleLocked == true)
 
         // The store: rename, sector, delete.
         library.move(screenshot: target.id, toSector: "History")
@@ -231,7 +206,10 @@ extension FeatureTests {
             window.show(mode: .screenshots)
             check("history: the screenshots section opens", window.debugMode == .screenshots)
             window.toggle()
-            check("history: ⌘⇧L in the screenshots section shows chats rather than hiding", window.debugMode == .all && window.isVisible)
+            check("history: ⌘⇧L puts it away, whatever type is showing", !window.isVisible)
+            window.show(mode: .bin)
+            window.toggle()
+            check("history: ⌘⇧L over the Bin shows the Library rather than hiding", window.debugMode == .all && window.isVisible)
             window.toggle()
             check("history: ⌘⇧L again puts it away", !window.isVisible)
             check("history: still not the active app", !NSRunningApplication.current.isActive)
@@ -257,8 +235,6 @@ extension FeatureTests {
         Settings.shared.saveScreenshots = true
         Settings.shared.paused = false
         ScreenshotInbox.folderOverride = folder
-        let savedLocal = ScreenshotInbox.useLocal
-        ScreenshotInbox.useLocal = { false }
         let library = Library(directory: libDir)
         let inbox = ScreenshotInbox(library: library)
         var failures = 0
@@ -275,7 +251,6 @@ extension FeatureTests {
         func finish() -> Never {
             inbox.stop()
             ScreenshotInbox.folderOverride = nil
-            ScreenshotInbox.useLocal = savedLocal
             Settings.shared.saveScreenshots = wasSave
             Settings.shared.lastScreenshotScan = wasScan
             Settings.shared.paused = wasPaused

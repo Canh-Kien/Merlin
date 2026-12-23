@@ -60,11 +60,7 @@ enum ChatNaming {
         return (title, sector)
     }
 
-    /// How the two engines are reached (replaced in tests).
-    static var useLocal: () -> Bool = { Settings.shared.localMode && OllamaClient.shared.status.isUsable }
-    static var localGenerate: (_ system: String, _ prompt: String, _ done: @escaping (String?) -> Void) -> Void = { system, prompt, done in
-        OllamaClient.shared.generate(system: system, prompt: prompt, completion: done)
-    }
+    /// How the model is reached (replaced in tests).
     static var claudeRun: (_ prompt: String, _ system: String, _ model: ModelChoice, _ done: @escaping (Result<ClaudeOneShot.Reply, ClaudeOneShot.Failure>) -> Void) -> Void = { prompt, system, model, done in
         ClaudeOneShot.run(prompt, system: system, model: model, timeout: 60) { result in
             if case .success(let reply) = result { UsageLog.recordHousekeeping(.naming, usage: reply.usage) }
@@ -72,27 +68,15 @@ enum ChatNaming {
         }
     }
 
-    /// Names the saved chat `id` in the background. With Local Mode on and Ollama there, the on-Mac model does it (no Claude
-    /// tokens); if it isn't there or its answer is no good, Haiku does. `done` (main queue) says what it cost in Claude tokens.
+    /// Names the saved chat `id` in the background, with Haiku. `done` (main queue) says what it cost in Claude tokens.
     static func rename(_ id: UUID, in library: Library = .shared, model: ModelChoice = .haiku, done: ((Int) -> Void)? = nil) {
         guard let record = library.chat(id) else { return }
         let prompt = digest(record)
         let system = system(sectors: library.allSectors, hints: library.sectorHintsForPrompt)
-        func viaClaude() {
-            claudeRun(prompt, system, model) { result in
-                guard case .success(let reply) = result else { return done?(0) ?? () }
-                if let named = parse(reply.text) { library.applyAutoName(id, title: named.title, sector: named.sector) }
-                done?(reply.tokens)
-            }
-        }
-        guard useLocal() else { return viaClaude() }
-        localGenerate(system, prompt) { text in
-            if let text, let named = parse(text), named.title != nil {
-                library.applyAutoName(id, title: named.title, sector: named.sector)
-                done?(0)
-            } else {
-                viaClaude()
-            }
+        claudeRun(prompt, system, model) { result in
+            guard case .success(let reply) = result else { return done?(0) ?? () }
+            if let named = parse(reply.text) { library.applyAutoName(id, title: named.title, sector: named.sector) }
+            done?(reply.tokens)
         }
     }
 }

@@ -53,8 +53,7 @@ final class FrontAppTracker {
 
 // MARK: - Labels
 
-/// What a screenshot is called. The label comes from its context: the window's title, then the heading found in the picture;
-/// with Local Mode on, the model on this Mac reads both and writes a proper title (no Claude tokens).
+/// What a screenshot is called. The label comes from its context: the window's title, then the heading found in the picture.
 enum ScreenshotLabel {
     /// "Page title – Google Chrome" → "Page title". Nothing left (or just the app's name) → "".
     static func cleanWindowTitle(_ raw: String, app: String) -> String {
@@ -150,11 +149,6 @@ enum ScreenshotLabel {
 final class ScreenshotInbox {
     static let shared = ScreenshotInbox()
 
-    /// How the on-Mac model is reached (replaced in tests).
-    static var useLocal: () -> Bool = { Settings.shared.localMode && OllamaClient.shared.status.isUsable }
-    static var localGenerate: (_ system: String, _ prompt: String, _ done: @escaping (String?) -> Void) -> Void = { system, prompt, done in
-        OllamaClient.shared.generate(system: system, prompt: prompt, maxTokens: 120, completion: done)
-    }
     /// The longest side of a kept picture, in pixels.
     static let maxEdge: CGFloat = 2000
     static let maxTextLength = 4000
@@ -430,47 +424,22 @@ final class ScreenshotInbox {
         DispatchQueue.main.async { [self] in
             library.add(kept)
             onKept?(kept)
-            refine(kept)
         }
         return kept
     }
 
     // MARK: Better labels
 
-    /// With Local Mode on, the model on this Mac reads the context and writes a title (no Claude tokens). Anything you named
-    /// yourself is left alone.
-    func refine(_ record: ScreenshotRecord, done: (() -> Void)? = nil) {
-        guard !record.titleLocked, Self.useLocal(), record.text.count + record.windowTitle.count >= 12 else { return done?() ?? () }
-        let system = ScreenshotLabel.system(sectors: library.allSectors)
-        let prompt = ScreenshotLabel.prompt(app: record.app, windowTitle: record.windowTitle, text: record.text)
-        let id = record.id
-        Self.localGenerate(system, prompt) { [library] text in
-            if let text, let named = ChatNaming.parse(text) { library.applyScreenshotLabel(id, title: named.title, sector: named.sector) }
-            done?()
-        }
-    }
-
-    /// "Re-label": the on-Mac model if it's on, else Claude (a small Haiku call, about 400 tokens). Replaces the title unless
+    /// "Re-label": Claude (a small Haiku call, about 400 tokens). Replaces the title unless
     /// it's one you typed (taking the lock off is up to you).
     func relabel(_ id: UUID, done: @escaping (_ claudeTokens: Int) -> Void) {
         guard let record = library.screenshot(id) else { return done(0) }
         let system = ScreenshotLabel.system(sectors: library.allSectors)
         let prompt = ScreenshotLabel.prompt(app: record.app, windowTitle: record.windowTitle, text: record.text)
-        func viaClaude() {
-            ChatNaming.claudeRun(prompt, system, .haiku) { [library] result in
-                guard case .success(let reply) = result else { return done(0) }
-                if let named = ChatNaming.parse(reply.text) { library.applyScreenshotLabel(id, title: named.title, sector: named.sector) }
-                done(reply.tokens)
-            }
-        }
-        guard Self.useLocal() else { return viaClaude() }
-        Self.localGenerate(system, prompt) { [library] text in
-            if let text, let named = ChatNaming.parse(text), named.title != nil {
-                library.applyScreenshotLabel(id, title: named.title, sector: named.sector)
-                done(0)
-            } else {
-                viaClaude()
-            }
+        ChatNaming.claudeRun(prompt, system, .haiku) { [library] result in
+            guard case .success(let reply) = result else { return done(0) }
+            if let named = ChatNaming.parse(reply.text) { library.applyScreenshotLabel(id, title: named.title, sector: named.sector) }
+            done(reply.tokens)
         }
     }
 }

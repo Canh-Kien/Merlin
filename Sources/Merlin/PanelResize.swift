@@ -11,7 +11,7 @@ struct PanelResize {
     static let band: CGFloat = 6
     static let corner: CGFloat = 14
     /// The header strip that moves the window (same as `ChatPanel.startsDrag`).
-    static let header: CGFloat = 40
+    static let header: CGFloat = 56
     static let minSize = CGSize(width: 360, height: 260)
 
     /// The zone under `p` (window coordinates, origin bottom-left) in a window of `size`. Nil: not a resize zone.
@@ -102,8 +102,8 @@ enum ChatStartSize {
 
     /// A saved width that is invalid or wider than `maxWidth` (a filled screen saved by an old build, say) is rejected:
     /// the chat opens at the default width. The saved value itself is left alone.
-    static func resolve(saved: CGSize?, isVideo: Bool, screen: CGRect) -> CGFloat? {
-        guard let saved, !isVideo else { return nil } // a video summary starts at the large auto size
+    static func resolve(saved: CGSize?, screen: CGRect) -> CGFloat? {
+        guard let saved else { return nil }
         let w = saved.width
         guard w.isFinite, w > 0, w <= maxWidth(screen: screen) else { return nil }
         return max(PanelResize.minSize.width, w)

@@ -70,6 +70,25 @@ extension FeatureTests {
         }
         check("theme: ink (7:1), secondary and tertiary (4.5:1) read on every surface\(inkWorstName)", inkOK)
 
+        // The card look (the chat popup and the Library): see-through fills, so each is laid over the solid card first.
+        func over(_ top: NSColor, _ base: NSColor) -> NSColor { // blended in sRGB, as the screen does it
+            let a = top.alphaComponent
+            func mix(_ t: CGFloat, _ b: CGFloat) -> CGFloat { t * a + b * (1 - a) }
+            return NSColor(srgbRed: mix(top.redComponent, base.redComponent), green: mix(top.greenComponent, base.greenComponent),
+                           blue: mix(top.blueComponent, base.blueComponent), alpha: 1)
+        }
+        let card = Theme.cardSolid.dark
+        var cardOK = true, cardBad = ""
+        for (sn, bg) in [("card", card), ("field", over(Theme.cardFill.dark, card)), ("inset", Theme.cardInset.dark),
+                         ("selected", over(Theme.cardSelected.dark, card))] {
+            for (tn, token, need) in [("ink", Theme.ink, 7.0), ("secondary", Theme.inkSecondary, 4.5), ("tertiary", Theme.inkTertiary, 4.5)] {
+                if sn == "selected" && tn == "tertiary" { continue } // meta on a selected row is secondary ink
+                let r = AccentTheme.contrast(token.dark, bg)
+                if r < need { cardOK = false; cardBad += " \(tn) on \(sn) \(String(format: "%.2f", r))" }
+            }
+        }
+        check("theme: the card's inks read on the card, its fields and selected rows\(cardBad)", cardOK)
+
         let suite = UserDefaults(suiteName: "merlin.theme.test.\(UUID().uuidString)")!
         let store = ThemeStore(defaults: suite, appliesToApp: false)
         check("theme: a fresh store follows the music (cyan) and the system",
@@ -96,7 +115,5 @@ extension FeatureTests {
         let changed = hex(Theme.accent.dark) == hex(AccentTheme(hue: 0.65).fill) && hex(Theme.accent.dark) != 0x00E5FF
         shared.setAccent(before)
         check("theme: Theme.accent follows the chosen colour, and restores", changed && hex(Theme.accent.dark) == 0x00E5FF)
-        shared.setMusicAccent(.red)
-        check("theme: the music accent never changes in a test run", hex(Theme.accent.dark) == 0x00E5FF)
     }
 }

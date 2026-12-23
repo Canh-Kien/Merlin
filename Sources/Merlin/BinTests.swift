@@ -54,6 +54,25 @@ extension FeatureTests {
         let aFile = dir.appendingPathComponent("chats/\(a.id.uuidString).json")
         check("bin: starts empty", library.binned.isEmpty)
 
+        // Older versions kept a chat's diagrams and videos in Visuals/<chat id>: deleting the chat for good removes them.
+        for way in ["delete forever", "empty", "purge"] {
+            let old = chat("Visuals \(way)")
+            let folder = dir.appendingPathComponent("Visuals/\(old.id.uuidString)", isDirectory: true)
+            try? fm.createDirectory(at: folder, withIntermediateDirectories: true)
+            library.save(old)
+            library.delete(chat: old.id)
+            library.flush()
+            let keptInBin = fm.fileExists(atPath: folder.path)
+            switch way {
+            case "delete forever": library.deleteForever(old.id)
+            case "empty": library.emptyBin()
+            default: library.purgeBin(now: Date().addingTimeInterval(31 * 86_400))
+            }
+            library.flush()
+            check("bin: \(way) removes the chat's Visuals folder, not before", keptInBin && !fm.fileExists(atPath: folder.path))
+        }
+        library.flush()
+
         // A chat: delete → Bin → restore.
         library.delete(chat: a.id)
         library.flush()
@@ -210,8 +229,11 @@ extension FeatureTests {
         check("dashboard: clearing offers Undo for just that", state.toast?.text == "Chat moved to the Bin" && state.toast?.undo == [chats[0].id])
         state.clear(ref(chats[2]), next: nil)
         check("dashboard: clearing a row that isn't selected leaves the selection alone", state.selection == ref(chats[1]) && lib.binItem(chats[2].id) != nil)
+        check("dashboard: clearing one after another offers one Undo for both", state.toast?.text == "2 items moved to the Bin" && state.toast?.undo == [chats[0].id, chats[2].id])
         let toast = state.toast!
         state.undo(toast)
+        check("dashboard: that Undo brings the first one back too", lib.chat(chats[0].id) != nil && lib.binItem(chats[0].id) == nil)
+        lib.delete(chat: chats[0].id)
         check("dashboard: Undo puts it back and dismisses the message", lib.chat(chats[2].id) != nil && lib.binItem(chats[2].id) == nil && state.toast == nil)
         state.clear(ItemRef(kind: .note, id: note.id))
         check("dashboard: a note is cleared the same way", lib.notes.isEmpty && lib.binItem(note.id)?.kind == .note && state.toast?.text == "Note moved to the Bin")

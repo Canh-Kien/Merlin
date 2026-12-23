@@ -15,7 +15,6 @@ enum Highlights {
     /// Stand-ins for a mark's two ends while a line goes through markdown, maths and the typesetter (private-use characters,
     /// away from the ones MathPretty uses). The answer view turns them into a highlighted run and never shows them.
     static let open: Character = "\u{E010}", close: Character = "\u{E011}"
-    private static let openU: UInt16 = 0xE010, closeU: UInt16 = 0xE011
 
     /// The tint behind a marked word: the app's accent at low opacity (it follows Settings → Appearance), stronger in dark.
     static func tint(dark: Bool) -> Color { Theme.accent.color.opacity(dark ? 0.30 : 0.38) }

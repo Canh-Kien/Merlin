@@ -1,7 +1,7 @@
 import Foundation
 
-/// A private record of what each answer used, kept on this Mac, so "Token Savings…" can show what Local mode and
-/// lean calls saved. It holds numbers and labels only, never what you highlighted or asked.
+/// A private record of what each answer used, kept on this Mac, so "Token Savings…" can show what lean calls saved
+/// (and what older versions' Local mode saved). It holds numbers and labels only, never what you highlighted or asked.
 enum UsageLog {
     struct Entry: Codable, Equatable {
         var time = Date()
@@ -48,15 +48,8 @@ enum UsageLog {
     // From the measurements in LOCAL-MODEL-REPORT.md (input plus output tokens, cached input counted in full): a
     // question with no screenshot and no web tools costs about 3.5k tokens; the screenshot adds about 2.0k and the
     // web tools about 1.5k.
-    static let questionTokens = 3500
-    static let followUpTokens = 3600
     static let screenshotTokens = 2000
     static let webToolTokens = 1500
-
-    /// A local answer replaces a Claude call that would have carried the screenshot and web tools (if they're on).
-    static func savedByLocal(followUp: Bool, screenshot: Bool, web: Bool) -> Int {
-        (followUp ? followUpTokens : questionTokens) + savedByLean(screenshot: screenshot, web: web)
-    }
 
     /// A lean Claude call leaves out the screenshot and the web tools (the ones that were on).
     static func savedByLean(screenshot: Bool, web: Bool) -> Int {
@@ -143,10 +136,7 @@ enum UsageLog {
         return [section("Last 7 days", week), section("All time (since \(since))", all),
                 """
                 The Claude figures are counted by Claude itself, cached input included. The savings are estimates: \
-                each answer on your Mac stands in for a Claude call of about 3.5k tokens, plus about 2k if a \
-                screenshot would have gone with it and about 1.5k if web search would have been on. A lean call \
-                saves just the screenshot and web search. Answers you sent on to Claude count as \
-                no saving.
+                a lean call leaves out the screenshot (about 2k tokens) and web search (about 1.5k).
                 """].joined(separator: "\n\n")
     }
 
@@ -154,8 +144,8 @@ enum UsageLog {
         func n(_ v: Int) -> String { v.formatted(.number.grouping(.automatic)) }
         var lines = [title,
                      "• Claude answered \(s.claudeAnswers)" + (s.leanCalls > 0 ? " (\(s.leanCalls) of them lean)" : "")
-                         + ", using \(n(s.claudeTokens)) tokens (about $\(String(format: "%.2f", s.claudeCost)) at API prices)",
-                     "• Your Mac answered \(s.localAnswers), using none of your Claude tokens"]
+                         + ", using \(n(s.claudeTokens)) tokens (about $\(String(format: "%.2f", s.claudeCost)) at API prices)"]
+        if s.localAnswers > 0 { lines.append("• Your Mac answered \(s.localAnswers), using none of your Claude tokens") }
         if s.saved > 0 {
             lines.append("• Estimated tokens saved: about \(n(s.saved)), roughly \(s.savedPercent)% of what these would have used")
         }

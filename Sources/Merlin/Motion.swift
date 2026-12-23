@@ -20,35 +20,6 @@ enum Motion {
     static let snappy = functional
     static let smooth = functional
     static let quick = small
-    // The edge panel (R3). Values checked against motion.dev's guidance; the spec's own values are kept.
-    /// Slide in from the screen edge, and the list card opening: 0.22 s on a strong ease-out (0.16, 1, 0.3, 1).
-    static let edgeIn = Animation.timingCurve(0.16, 1, 0.3, 1, duration: 0.22)
-    /// Slide out: 0.16 s, faster than the entry, speeding up as it leaves (0.4, 0, 1, 1).
-    static let edgeOut = Animation.timingCurve(0.4, 0, 1, 1, duration: 0.16)
-    /// A round item changing state (hover, active): 0.12 s ease-out.
-    static let edgeState = Animation.easeOut(duration: 0.12)
-    /// The box growing into its list: one shape changing size, 0.28 s, no bounce.
-    static let edgeGrow = Animation.spring(duration: 0.28, bounce: 0)
-    /// The rise under the pointer: a spring with no bounce.
-    static let edgeRise = Animation.spring(duration: 0.25, bounce: 0)
-    /// Rows fade in one after another, 30 ms apart, capped so the last starts within 0.12 s (the whole list stays under 0.3 s).
-    static func edgeStagger(_ index: Int) -> Double { Double(min(index, 4)) * 0.03 }
-    /// The ring items' entrance: a springy pop with a little overshoot (motion.dev "Radial menu").
-    static let edgePop = Animation.spring(duration: 0.42, bounce: 0.32)
-    /// The dock's colours following the song's cover (and back to emerald): one 0.4 s ease-in-out crossfade.
-    static let edgePalette = Animation.easeInOut(duration: 0.4)
-    /// `edgePalette`, or nil (an instant change) under `still` and Reduce Motion. The one place the palette animates from.
-    static var edgePaletteAnimation: Animation? { still || reduceMotion ? nil : edgePalette }
-    /// The cover disc turns once in this many seconds while a song plays (never under `still` or Reduce Motion).
-    static let edgeSpinPeriod: Double = 9
-    /// The beat strings follow the music with a spring: a fast attack (about 40 ms to the top, damping ratio 0.8)...
-    static let stringsAttack: (stiffness: Double, damping: Double) = (1600, 64)
-    /// ...and a slower release (about 250 ms, damping ratio 0.64): near motion.dev's punchy 200/18, so the strings
-    /// bounce a little after each beat.
-    static let stringsRelease: (stiffness: Double, damping: Double) = (220, 19)
-    /// The strings settle back to their calm shape when the song pauses: `edgeIn`'s length and curve (0.22 s, 0.16, 1, 0.3, 1).
-    static let edgeSettleDuration: Double = 0.22
-    static let edgeSettleCurve = UnitCurve.bezier(startControlPoint: UnitPoint(x: 0.16, y: 1), endControlPoint: UnitPoint(x: 0.3, y: 1))
     /// `a`, or a 0.12 s ease-out when Reduce Motion is on (pair with opacity-only changes).
     static func animation(_ a: Animation) -> Animation { reduceMotion ? .easeOut(duration: 0.12) : a }
 
@@ -235,9 +206,6 @@ final class Ghost {
         }
         CATransaction.commit()
     }
-
-    /// Removes the ghost immediately (e.g. its window closed mid-animation).
-    func dismiss() { window.orderOut(nil) }
 
     private static func anim(_ keyPath: String, from: Any) -> CABasicAnimation {
         let a = CABasicAnimation(keyPath: keyPath)

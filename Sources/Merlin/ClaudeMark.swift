@@ -1,7 +1,7 @@
 import AppKit
 
 /// Merlin's mark: a Claude-style spark (a starburst of rounded rays), drawn in code so it stays
-/// crisp at every size. Used for the trigger bubble, the menu bar, the app icon and the sidebar circles.
+/// crisp at every size. Used for the chat header, the menu bar, the app icon and the sidebar circles.
 enum ClaudeMark {
     /// Twelve rays, slightly irregular like a hand-drawn spark: (angle in degrees, length 0…1).
     private static let rays: [(angle: CGFloat, length: CGFloat)] = [

@@ -121,10 +121,6 @@ extension FeatureTests {
                   return m.earlierExchanges().first?.answer == plain
               }())
 
-        let quiz = QuizSpec.parse(#"{"title":"T","questions":[{"q":"What is the ==chain rule==?","options":["A ==rule==","B"],"answer":"A ==rule==","why":"It is ==composition=="}]}"#)
-        check("highlight: a quiz's question, options, answer and why have no marks",
-              quiz?.questions.first.map { $0.text == "What is the chain rule?" && $0.options == ["A rule", "B"] && $0.answer == "A rule" && $0.correct == 0 && $0.why == "It is composition" } == true)
-
         // Drawn: the tint is behind the marked word, and only then.
         let on = tintPixels("The ==derivative== is a rate.", dark: false), off = tintPixels("The derivative is a rate.", dark: false)
         check("highlight: the marked word is drawn on a tint (light)", on > off + 150)

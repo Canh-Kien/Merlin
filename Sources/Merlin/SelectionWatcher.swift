@@ -2,10 +2,12 @@ import AppKit
 
 /// Watches global mouse events and reports when the user has probably just highlighted text.
 final class SelectionWatcher {
-    /// Selection plus the mouse-up point (Cocoa screen coordinates).
-    var onSelection: ((Selection, NSPoint) -> Void)?
+    enum Dismiss { case click, scroll, key }
+
+    /// Selection plus where the drag began and ended (Cocoa screen coordinates).
+    var onSelection: ((Selection, NSPoint, NSPoint) -> Void)?
     /// The user clicked, typed or scrolled somewhere else.
-    var onDismissSignal: (() -> Void)?
+    var onDismissSignal: ((Dismiss) -> Void)?
 
     private var monitors: [Any] = []
     private var downPoint: NSPoint = .zero
@@ -19,11 +21,12 @@ final class SelectionWatcher {
         add(.leftMouseDown) { [weak self] e in self?.mouseDown(e) }
         add(.leftMouseDragged) { [weak self] _ in self?.mouseDragged() }
         add(.leftMouseUp) { [weak self] e in self?.mouseUp(e) }
-        add([.rightMouseDown, .scrollWheel]) { [weak self] _ in self?.onDismissSignal?() }
+        add(.rightMouseDown) { [weak self] _ in self?.onDismissSignal?(.click) }
+        add(.scrollWheel) { [weak self] _ in self?.onDismissSignal?(.scroll) }
         add(.keyDown) { [weak self] e in
             if Date() < SelectionReader.syntheticCopyUntil, e.keyCode == 8, e.modifierFlags.contains(.command) { return }
             self?.generation += 1
-            self?.onDismissSignal?()
+            self?.onDismissSignal?(.key)
         }
     }
 
@@ -42,7 +45,7 @@ final class SelectionWatcher {
         downPoint = NSEvent.mouseLocation
         dragged = false
         generation += 1
-        onDismissSignal?()
+        onDismissSignal?(.click)
     }
 
     private func mouseDragged() {
@@ -57,7 +60,7 @@ final class SelectionWatcher {
               app.processIdentifier != ProcessInfo.processInfo.processIdentifier,
               !Settings.shared.excludedBundleIDs.contains(app.bundleIdentifier ?? "") else { return }
 
-        let point = NSEvent.mouseLocation
+        let point = NSEvent.mouseLocation, start = downPoint
         generation += 1
         let gen = generation
         // Give the app a moment to finalize the selection (double-click word snapping etc).
@@ -65,7 +68,7 @@ final class SelectionWatcher {
             guard let self, gen == self.generation else { return }
             SelectionReader.read(app: app, mouse: point) { [weak self] selection in
                 guard let self, gen == self.generation, let selection else { return }
-                self.onSelection?(selection, point)
+                self.onSelection?(selection, start, point)
             }
         }
     }

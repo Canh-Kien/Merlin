@@ -1,16 +1,16 @@
 # Library redesign, round 2: "Commonplace book" (2026-10-29)
 
-Kien's verdict on the live app (dark mode, real data: 84 items, 25 chats, 59 screenshots, 143 in Bin) is "still looks really tacky". He's right. This is the judge's diagnosis and the target design. It builds on `DIRECTION-MARGINALIA.md`, whose tokens and rules still apply.
+Kien's verdict on the live app (dark mode) is "still looks really tacky". He's right. This is the judge's diagnosis and the target design. It builds on `DIRECTION-MARGINALIA.md`, whose tokens and rules still apply.
 
 ## Diagnosis (from the real screenshot, not fake data)
 1. **Most of the window is empty.** With nothing selected, the right ~50% shows one tiny centred line. The window has no focal point.
 2. **The rows repeat themselves.** Every row ends with a coloured chip plus a day ("Math · Mon", "Math · Mon", "Math · Mon"). Eight identical chips in a column read as noise, not information.
-3. **Two taxonomies compete in the sidebar.** "Sectors" and "Types" both filter, the counts don't add up (All 84, Chats 25), and it's not clear which filter is active.
+3. **Two taxonomies compete in the sidebar.** "Sectors" and "Types" both filter, the counts don't add up, and it's not clear which filter is active.
 4. **The selection and hover colours are off.** The selected nav row is a muddy olive (yellow wash over ink). Row hover is a bluish grey that isn't in the palette.
 5. **The search focus ring is loud.** A thick yellow ring around search is the brightest thing on screen, apart from New Chat.
-6. **There is no type hierarchy.** Sidebar, row titles and snippets are all ~15pt, with only weight changing. Titles are raw ("answer", "how to do 10 b").
+6. **There is no type hierarchy.** Sidebar, row titles and snippets are all ~15pt, with only weight changing. Titles are raw.
 7. **The dots look the same.** Math and Language are both pink, and Other is grey.
-8. **Bin (143) dwarfs the library (84).** It's a scary number in the sidebar.
+8. **The Bin count dwarfs the library count.** It's a scary number in the sidebar.
 9. **Nothing moves.** Filtering, selecting and deleting all snap with no motion.
 
 ## Target design

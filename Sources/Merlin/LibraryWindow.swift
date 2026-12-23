@@ -1,8 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// Where the dashboard hands off to windows other agents own. The app sets these; until it does, the sidebar's "New sector" row
-/// does nothing and Settings falls back to the old menu.
+/// How the app opens the sector editor and the settings. Until it sets these, the Library opens its own settings page.
 enum LibraryHooks {
     static var openSectorEditor: (() -> Void)?
     static var openSettings: (() -> Void)?
@@ -60,9 +59,9 @@ final class LibraryWindow {
     /// For a test running while you work: the window is invisible, passes your clicks through, and never takes the keyboard.
     var quiet = false
 
-    /// ⌘⇧L: opens the history, or puts it away if it's showing (its settings page too).
+    /// ⌘⇧L: opens the Library, or puts it away if it's showing (its settings page too). Over the Bin it shows the Library again.
     func toggle() {
-        if let window, window.isVisible, state.mode == .all || state.page == .settings {
+        if let window, window.isVisible, state.mode != .bin || state.page == .settings {
             window.orderOut(nil)
         } else {
             show()
@@ -79,34 +78,16 @@ final class LibraryWindow {
 
     func show(notebook: Bool = false) { show(mode: notebook ? .notebook : .all) }
 
-    /// Opens the Library on one sheet (a named note): Notes, with that sheet picked. For the edge panel and "open … note".
-    func show(sheet id: UUID) {
-        guard Library.shared.sheet(id) != nil else { return }
-        show(mode: .notebook)
-        state.sector = nil
-        state.query = ""
-        state.browsing = true
-        state.selection = ItemRef(kind: .note, id: id)
-        state.anchor = state.selection
-    }
-
-    /// The edge panel's "New note": the Library opens on Notes with its name box open (the panel itself can't take typing).
-    func showNewSheet() {
-        show(mode: .notebook)
-        state.sector = nil
-        state.query = ""
-        state.browsing = true
-        // After the Notes list is on screen, so its + button sees the request.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in self?.state.newSheetRequest += 1 }
-    }
-
     func show(mode: LibraryState.Mode, takeKeyboard: Bool = true) {
         if mode == .all, !isVisible {
-            // A plain "open the Library" lands where Settings say. (The menu's Notebook, Screenshots and Bin go where they name.)
+            // A plain "open the Library" lands where Settings say. (The menu's Notes, Screenshots and Bin go where they name.)
             // "Last used" is what the state already holds while the app runs; a fresh launch restores it from Settings.
             let s = Settings.shared
             if s.libraryDefaultView != .last || window == nil { state.apply(defaultView: s.libraryDefaultView, last: s.libraryLastView) }
+        } else if mode == .all {
+            state.mode = .all
         } else {
+            state.goHome() // a clean list: no item page, search or sector left from before
             state.mode = mode
         }
         state.closeSettings() // asking for a part of the Library shows the Library, not its settings
@@ -138,7 +119,9 @@ final class LibraryWindow {
         w.title = "Merlin Dashboard"
         w.titleVisibility = .hidden
         w.titlebarAppearsTransparent = true // the dashboard draws its own top bar; the window's three buttons float over it
-        w.backgroundColor = Ink.nsLowest
+        w.appearance = NSAppearance(named: .darkAqua) // the card is dark in light mode too (menus and traffic lights follow)
+        w.isOpaque = false
+        w.backgroundColor = .clear // `libraryLook` draws the frosted card behind the content
         w.isMovableByWindowBackground = true
         w.setContentSize(size)
         w.minSize = LibraryPanel.floor
@@ -197,39 +180,56 @@ final class LibraryState: ObservableObject {
         var undo: [UUID]
     }
 
-    /// Counts up to open the Notes list's "New note" name box from outside (the edge panel's "New note" row).
-    @Published var newSheetRequest = 0
+    /// The Bin is showing, in place of everything you keep.
+    @Published private(set) var inBin = false
+    /// Show only chats, only notes, only screenshots. Nil: every kind. (The chips above the grid.)
+    @Published var kind: BinItem.Kind? { didSet { if kind != oldValue { rememberView() } } }
 
-    @Published var mode: Mode = .all {
-        didSet {
-            guard mode != oldValue else { return }
-            browsing = true
+    /// The part of the Library showing, as the rest of the app names it. Setting another one starts it clean: no sector, nothing
+    /// picked. (The chips set `kind` instead, which keeps the sector and the search.)
+    var mode: Mode {
+        get {
+            if inBin { return .bin }
+            switch kind {
+            case .note: return .notebook
+            case .screenshot: return .screenshots
+            case .chat, nil: return .all
+            }
+        }
+        set {
+            guard newValue != mode else { return }
+            if inBin != (newValue == .bin) { // a search or an open item in the Bin is not one in the Library
+                query = ""
+                opened = false
+            }
             sector = nil
-            kind = nil
             multi = []
             selecting = false
-            if let s = selection, !Self.shows(s.kind, in: mode) { selection = nil }
+            inBin = newValue == .bin
+            kind = newValue == .notebook ? .note : (newValue == .screenshots ? .screenshot : nil)
+            if let s = selection, !Self.shows(s.kind, in: newValue) { selection = nil }
             rememberView()
         }
     }
-    /// In the mixed views (All, Bin): show only chats, only notes…
-    @Published var kind: BinItem.Kind?
     @Published var sector: String?
     @Published var query = ""
+    /// The card with the highlight, and, while `opened`, the item whose page is showing.
     @Published var selection: ItemRef? {
-        didSet { if let selection, !multi.contains(selection) { multi = [] } }
+        didSet {
+            if let selection { if !multi.contains(selection) { multi = [] } } else { opened = false }
+        }
     }
-    /// More than one row picked (⌘-click, ⇧-click). Empty when it's just `selection`.
+    /// The item page is showing, in place of the grid.
+    @Published var opened = false
+    /// Cards picked with ⌘-click or ⇧-click.
     @Published var multi: Set<ItemRef> = []
-    /// The row a ⇧-click extends from.
+    /// The card a ⇧-click extends from.
     var anchor: ItemRef?
-    /// False while the Desk is showing (nothing picked, no scope chosen); true once you open a scope or a sector.
-    @Published var browsing = false { didSet { if browsing != oldValue { rememberView() } } }
     /// What a drag in progress carries.
     @Published var dragging: [ItemRef] = []
     /// ⌘⇧M: bumped so the open page shows its Move to… list.
     @Published var moveRequest = 0
-    /// Only for --uishots, to photograph states that need a pointer: a hovered row, a lifted row and a sector being dropped on.
+    /// Only for --uishots, to photograph states that need a pointer: a hovered card, a lifted card and a sector being dropped on.
     @Published var debugHover: ItemRef?
     @Published var debugLift: ItemRef?
     @Published var debugDropTarget: String?
@@ -242,6 +242,11 @@ final class LibraryState: ObservableObject {
     init() {
         NotificationCenter.default.addObserver(forName: Library.changed, object: nil, queue: .main) { [weak self] _ in
             self?.revision += 1
+        }
+        // The sector you are in was renamed or merged: follow it. Deleted: back to all items.
+        NotificationCenter.default.addObserver(forName: Library.sectorReplaced, object: nil, queue: .main) { [weak self] note in
+            guard let self, let old = note.userInfo?["old"] as? String, let new = note.userInfo?["new"] as? String, self.sector == old else { return }
+            self.sector = new == Sector.other ? nil : new
         }
     }
 
@@ -263,9 +268,8 @@ final class LibraryState: ObservableObject {
     /// Where those numbers come from (pictures and tests pass made-up ones).
     var settingsDataSource: () -> LibrarySettingsData = { .live() }
 
-    /// Whether the Library's own keys (⌘K, ⌘N, ⌘⌫, ⌘⇧M, Esc to the Desk…) may act: never while the settings page covers it.
-    /// (Not while a sheet's text is being edited: ⌘⌫ there deletes text, it must not bin the sheet.)
-    var acceptsLibraryShortcuts: Bool { page == .library && !SheetDetail.editingNow }
+    /// Whether the Library's own keys (⌘K, ⌘N, ⌘⌫, ⌘⇧M…) may act: never while the settings page covers it.
+    var acceptsLibraryShortcuts: Bool { page == .library }
 
     /// Shows the settings page, at `section`. Already open: just switches section. Nothing about the Library changes.
     func openSettings(section: LibrarySettingsView.Section = .general) {
@@ -284,42 +288,67 @@ final class LibraryState: ObservableObject {
         page = .library
     }
 
-    /// Esc: from the settings page, back to the Library; in the Library, back to the Desk.
-    func escape() {
-        if page == .settings { closeSettings() } else { goDesk() }
+    /// Esc, one level at a time: the settings page, picking several, the item page, the search, the sector. False when there is
+    /// nothing left to step out of.
+    @discardableResult
+    func escape() -> Bool {
+        if page == .settings { closeSettings() }
+        else if selecting { selecting = false }
+        else if !multi.isEmpty { multi = [] }
+        else if opened { opened = false }
+        else if !query.isEmpty { query = "" }
+        else if sector != nil { sector = nil }
+        else { return false }
+        return true
     }
 
-    /// Back to the Desk: nothing picked, no scope.
-    func goDesk() {
+    /// Shows one item's page. A link to something the present view can't show leaves that view.
+    func open(_ ref: ItemRef) {
+        if inBin, Library.shared.binItem(ref.id) == nil { mode = .all }
+        if !inBin, let kind, kind != ref.kind { self.kind = nil }
+        selecting = false
+        multi = []
+        selection = ref
+        anchor = ref
+        opened = true
+    }
+
+    /// Opens a sector. The chosen type stays if the sector has some (`holding`: the kinds it has), else it's every type.
+    func openSector(_ name: String, holding kinds: Set<BinItem.Kind>) {
+        if inBin { mode = .all }
+        if let kind, !kinds.contains(kind) { self.kind = nil }
+        selecting = false
+        multi = []
+        opened = false
+        sector = name
+    }
+
+    /// Back to All items: everything, no search, nothing picked.
+    func goHome() {
         selection = nil; multi = []; anchor = nil; selecting = false
-        sector = nil; kind = nil; query = ""
-        if mode != .all { mode = .all }
-        browsing = false
+        sector = nil; query = ""
+        inBin = false
+        kind = nil
+        rememberView()
     }
 
-    var isDesk: Bool { selection == nil && !browsing && mode != .bin }
-
-    /// Where the Library was last left, for the "Last used" setting. The Bin and the Desk both come back as the Desk.
+    /// Where the Library was last left, for the "Last used" setting. The Bin comes back as All items.
     private func rememberView() {
-        let key = (isDesk || mode == .bin) ? "desk" : "\(mode)"
+        let key = !inBin && kind == .chat ? "chats" : (inBin ? "all" : "\(mode)")
         if lastViewStore.libraryLastView != key { lastViewStore.libraryLastView = key }
     }
     /// Where "Last used" is written (a test passes a throwaway, so it never touches your preferences).
     var lastViewStore: Settings = .shared
 
-    /// Opens on what the Library settings say: the Desk, All, or wherever it was last left.
+    /// Opens on what the Library settings say: All items ("desk" is its old name), or wherever it was last left.
     func apply(defaultView: LibraryDefaultView, last: String) {
-        switch defaultView {
-        case .desk: goDesk()
-        case .all: goDesk(); mode = .all
-        case .last:
-            switch last {
-            case "all": goDesk(); mode = .all
-            case "chats": goDesk(); mode = .all; browsing = true // (the old "Chats" view is All now)
-            case "notebook": goDesk(); mode = .notebook
-            case "screenshots": goDesk(); mode = .screenshots
-            default: goDesk()
-            }
+        goHome()
+        guard defaultView == .last else { return }
+        switch last {
+        case "chats": kind = Library.shared.chats.isEmpty ? nil : .chat // (an old value too: never open on an empty page)
+        case "notebook": kind = .note
+        case "screenshots": kind = .screenshot
+        default: break // "all", the old "desk", nothing saved yet
         }
     }
 
@@ -332,17 +361,18 @@ final class LibraryState: ObservableObject {
         }
     }
 
+    // One chat, note or screenshot by its id. Setting one opens its page.
     var selectedChat: UUID? {
         get { selection?.kind == .chat ? selection?.id : nil }
-        set { selection = newValue.map { ItemRef(kind: .chat, id: $0) } }
+        set { if let id = newValue { open(ItemRef(kind: .chat, id: id)) } else { selection = nil } }
     }
     var selectedNote: UUID? {
         get { selection?.kind == .note ? selection?.id : nil }
-        set { selection = newValue.map { ItemRef(kind: .note, id: $0) } }
+        set { if let id = newValue { open(ItemRef(kind: .note, id: id)) } else { selection = nil } }
     }
     var selectedScreenshot: UUID? {
         get { selection?.kind == .screenshot ? selection?.id : nil }
-        set { selection = newValue.map { ItemRef(kind: .screenshot, id: $0) } }
+        set { if let id = newValue { open(ItemRef(kind: .screenshot, id: id)) } else { selection = nil } }
     }
 
     /// Says what just happened, with a way back, for a few seconds.
@@ -362,7 +392,7 @@ final class LibraryState: ObservableObject {
         switch ref.kind {
         case .chat:
             guard let c = library.chat(ref.id) else { return }
-            guard !c.starred else { announce("Starred chats can't be deleted. Unstar it first.", undo: []); return }
+            guard !c.starred else { announce("Starred, so it stays. Unstar it first.", undo: []); return }
             library.delete(chat: ref.id); noun = "Chat"
         case .note:
             guard library.notes.contains(where: { $0.id == ref.id }) else { return }
@@ -372,7 +402,12 @@ final class LibraryState: ObservableObject {
             library.delete(screenshot: ref.id); noun = "Screenshot"
         }
         if selection == ref { selection = next }
-        announce("\(noun) moved to the Bin", undo: [ref.id])
+        // One after another: the message counts them, and Undo brings all of them back.
+        if let last = toast, !last.undo.isEmpty {
+            announce("\(last.undo.count + 1) items moved to the Bin", undo: last.undo + [ref.id])
+        } else {
+            announce("\(noun) moved to the Bin", undo: [ref.id])
+        }
     }
 
     /// Moves several things to the Bin at once, with one Undo.
@@ -391,7 +426,7 @@ final class LibraryState: ObservableObject {
             }
         }
         guard !ids.isEmpty else {
-            if keptStarred > 0 { announce("Starred chats can't be deleted. Unstar them first.", undo: []) }
+            if keptStarred > 0 { announce("Starred, so they stay. Unstar them first.", undo: []) }
             return
         }
         multi = []
@@ -404,7 +439,7 @@ final class LibraryState: ObservableObject {
 
     // MARK: Select mode (mass delete)
 
-    /// "Select" mode: rows get a checkbox, one click picks or drops a row, and the bar at the top deletes the lot.
+    /// "Select" mode: cards get a tick, one click picks or drops a card, and the bar above the grid acts on the lot.
     @Published var selecting = false {
         didSet { if !selecting { picked = [] } }
     }
@@ -432,6 +467,12 @@ final class LibraryState: ObservableObject {
         selecting = false
         guard !refs.isEmpty else { return }
         clearMany(refs, next: nil)
+    }
+
+    /// What the bar above the grid acts on: the ticked cards, or the ones picked with ⌘-click and ⇧-click. In the grid's order.
+    func chosen(in feed: [FeedItem]) -> [ItemRef] {
+        let set = selecting ? picked : multi
+        return feed.map(\.ref).filter { set.contains($0) }
     }
 
     /// Puts something back from the Bin.
@@ -476,15 +517,15 @@ enum Bin {
 
 /// The dashboard's colours: the Instrument tokens under their old short names. Sidebar = surface, panes = canvas, hairlines for structure.
 enum Ink {
-    static let lowest = Theme.canvas.color
-    static let surface = Theme.canvas.color
-    /// Sidebars and cards.
-    static let side = Theme.surface.color
-    static let low = Theme.surfaceRaised.color
-    static let container = Theme.surfaceRaised.color
-    /// Selected rows (inkTertiary falls to 4.1 on it: meta text there is `onVariant`).
-    static let high = Theme.surfaceSelected.color
-    static let strong = Theme.hairlineStrong.color
+    /// Opaque, for anything that floats over other content or must hide what scrolls under it.
+    static let solid = Theme.cardSolid.color
+    /// The sidebar: one faint step up.
+    static let side = Theme.cardHover.color
+    static let low = Theme.cardFill.color
+    /// Hovered and selected rows and cards (inkTertiary is weak on a selected row: meta text there is `onVariant`).
+    static let hover = Theme.cardHover.color
+    static let high = Theme.cardSelected.color
+    static let strong = Theme.cardOutline.color
     static let outline = Theme.inkTertiary.color
     static let onSurface = Theme.ink.color
     static let onVariant = Theme.inkSecondary.color
@@ -496,8 +537,7 @@ enum Ink {
     static let wash = Theme.accentWash.color
     static let error = Theme.alert.color
     /// Hairlines between panes and rows.
-    static let edge = Theme.hairline.color
-    static let nsLowest = Theme.canvas.ns
+    static let edge = Theme.cardBorder.color
 }
 
 extension Font {
@@ -514,76 +554,38 @@ func sectorGlyph(_ name: String, size: CGFloat = 14, active: Bool = false, anima
 }
 
 /// The one list/sidebar mark: a 14pt glyph in an 18pt cell (same left inset and size everywhere), nudged up half a point so its centre
-/// sits on the text's cap height rather than its line box. Desk tiles use 20pt, tags 12pt; those are their own contexts.
+/// sits on the text's cap height rather than its line box. Tags use 12pt.
 func sectorMark(_ name: String, active: Bool = false) -> some View {
     sectorGlyph(name, size: 14, active: active).frame(width: 18, height: 18).offset(y: -0.5)
 }
 
 
-enum SectorOrder {
-    private static var cache: [String: Int] = [:]
-    private static var stamp = -1
-
-    static func index(of name: String) -> Int {
-        let library = Library.shared
-        let now = library.chats.count &* 7919 &+ library.notes.count &* 104_729 &+ library.screenshots.count &* 15_485_863 &+ library.directory.path.hashValue
-        if now != stamp {
-            stamp = now
-            cache = Dictionary(library.allSectors.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
-        }
-        if let i = cache[name] { return i }
-        let stable = name.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) & 0xFFFF } // (hashValue changes every launch)
-        return Sector.defaults.count + stable % 8
-    }
-}
-
-/// A rounded box with a 1px border drawn as two fills (a stroke leaves notches where it meets itself).
+/// A rounded box with a 1px border (a stroke: the card's fills are see-through, so a border fill would show through).
 extension View {
     func boxed(_ fill: Color, radius: CGFloat = Theme.Radius.chip, border: Color = Ink.edge) -> some View {
-        background(RoundedRectangle(cornerRadius: radius, style: .continuous).fill(fill).padding(1)
-            .background(RoundedRectangle(cornerRadius: radius, style: .continuous).fill(border)))
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        return background(shape.fill(fill).overlay(shape.strokeBorder(border, lineWidth: 1)))
     }
 
-    /// Primary button look: accent fill, onAccent text, radius 6.
+    /// Primary button look: the card's filled white pill.
     func primaryButtonLook(height: CGFloat = 26) -> some View {
-        font(.mUI.weight(.medium)).foregroundStyle(Ink.onAccent)
-            .padding(.horizontal, 12).frame(height: height)
-            .background(RoundedRectangle(cornerRadius: Theme.Radius.chip, style: .continuous).fill(Ink.accent))
+        font(.mUI.weight(.medium)).pillLook(height: height, filled: true)
     }
 
-    /// Secondary button look: raised fill with a hairline (two fills), radius 6.
+    /// Secondary button look: the card's outline pill.
     func secondaryButtonLook(height: CGFloat = 28, tint: Color = Ink.onSurface) -> some View {
         font(.geist(12, .semibold)).foregroundStyle(tint)
             .padding(.horizontal, 12).frame(height: height)
-            .boxed(Ink.low, radius: Theme.Radius.chip)
+            .overlay(Capsule(style: .circular).strokeBorder(Theme.cardOutline.color, lineWidth: 1))
+            .contentShape(Capsule(style: .circular))
     }
 
-    /// An input: raised fill, hairline border that strengthens on focus, and a 1px accent underline that sweeps in from the left.
-    func libField(focused: Bool, radius: CGFloat = Theme.Radius.control) -> some View {
-        boxed(Ink.low, radius: radius, border: focused ? Ink.strong : Ink.edge)
-            .overlay(alignment: .bottom) { FocusUnderline(on: focused).padding(.horizontal, 1).padding(.bottom, 0) }
+    /// An input: the card's composer pill.
+    func libField(focused: Bool) -> some View {
+        composerPill(focused: focused)
             .animation(LibMotion.hover, value: focused)
     }
 
-    /// Fades in and rises 6pt, `index` × 30 ms after the view appears (capped at 8 steps).
-    func bootIn(_ index: Int) -> some View { modifier(BootIn(index: index)) }
-}
-
-/// The 1px accent line under a focused field: it sweeps in from the left (and out again).
-struct FocusUnderline: View {
-    let on: Bool
-    var body: some View {
-        GeometryReader { g in
-            Rectangle().fill(Ink.accent)
-                .frame(width: on ? g.size.width : 0, height: 1)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .opacity(on ? 1 : 0)
-        }
-        .frame(height: 1)
-        .clipShape(Rectangle())
-        .animation(LibMotion.still ? nil : Motion.animation(Motion.smooth), value: on)
-        .accessibilityHidden(true)
-    }
 }
 
 /// `⌘K` as a keyboard tag: mono text in a 1px hairline box, radius 3.
@@ -592,8 +594,9 @@ struct Kbd: View {
     init(_ text: String) { self.text = text }
     var body: some View {
         Text(text).font(.mMeta).tracking(0.4).foregroundStyle(Ink.outline)
-            .padding(.horizontal, 4).padding(.vertical, 1)
-            .boxed(Ink.low, radius: Theme.Radius.chip)
+            .padding(.horizontal, 5).padding(.vertical, 1)
+            .background(Capsule(style: .circular).fill(Ink.low))
+            .overlay(Capsule(style: .circular).strokeBorder(Ink.edge, lineWidth: 1))
             .accessibilityHidden(true)
     }
 }
@@ -665,44 +668,6 @@ struct DecodeText: View {
     }
 }
 
-/// A quote from the page: a 2px neutral bar at the left, Geist Italic in secondary ink, a "Selection · Safari" label above.
-struct LibQuote: View {
-    let text: String
-    var app = ""
-    var lineLimit: Int?
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 0) {
-            Rectangle().fill(Ink.strong).frame(width: 2)
-            VStack(alignment: .leading, spacing: 6) {
-                Text(app.isEmpty ? "Selection" : "Selection · \(app)").mLabelStyle().lineLimit(1)
-                Text(text).font(.mQuote).foregroundStyle(Ink.onVariant).lineSpacing(3).lineLimit(lineLimit)
-                    .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
-            }
-            .padding(.leading, 12)
-            Spacer(minLength: 0)
-        }
-        .fixedSize(horizontal: false, vertical: true)
-        .help(text)
-    }
-}
-
-/// Detail open: blur 8 -> 0, fade and a 12pt slide from the right.
-private struct BlurSlide: ViewModifier {
-    let amount: Double // 1 = hidden, 0 = shown
-    func body(content: Content) -> some View {
-        content.blur(radius: 8 * amount).opacity(1 - amount).offset(x: 12 * amount)
-    }
-}
-
-extension AnyTransition {
-    static var detailOpen: AnyTransition {
-        LibMotion.reduce || LibMotion.still
-            ? .opacity
-            : .asymmetric(insertion: .modifier(active: BlurSlide(amount: 1), identity: BlurSlide(amount: 0)), removal: .opacity)
-    }
-}
-
 /// Where the dashboard's buttons are drawn, so --bintest can click them. Only filled in while a test runs.
 enum DashboardProbe {
     static var enabled = false
@@ -742,8 +707,6 @@ struct FeedItem: Identifiable, Equatable {
     var thumb: URL?
     /// Days until it's deleted for good (Bin only).
     var daysLeft: Int?
-    /// A chat you have been quizzed on.
-    var quizzed = false
     /// What was highlighted (the stand-in for a bad title).
     var quote = ""
     /// A starred chat: pinned to the top, and it can't be deleted.
@@ -755,12 +718,12 @@ struct FeedItem: Identifiable, Equatable {
         switch ref.kind {
         case .chat: return "Chat"
         case .note: return "Note"
-        case .screenshot: return "Shot"
+        case .screenshot: return "Screenshot"
         }
     }
 
-    /// The dot beside the sector: a sector's own color.
-    var dot: Color { sectorColor(sector) }
+    /// Whether it can be filed under another sector (a note stays where it was made).
+    var movable: Bool { ref.kind != .note }
 
     /// What kind of thing it is, for the lists that mix them.
     var symbol: String {
@@ -774,7 +737,6 @@ struct FeedItem: Identifiable, Equatable {
     init(chat: ChatRecord) {
         ref = ItemRef(kind: .chat, id: chat.id)
         title = chat.title; sector = chat.sector; snippet = chat.snippet; date = chat.updated
-        quizzed = !chat.quizzes.isEmpty
         quote = chat.quote
         starred = chat.starred
     }
@@ -807,6 +769,24 @@ struct FeedGroup: Identifiable {
 }
 
 enum Feed {
+    /// Everything that matches a search, of every kind: what you keep, or what's in the Bin.
+    static func items(in library: Library, bin: Bool = false, query: String = "", sector: String? = nil) -> [FeedItem] {
+        if bin { return library.search(bin: query).map { FeedItem(binned: $0, library: library) } }
+        return library.search(chats: query, sector: sector).map(FeedItem.init(chat:))
+            + library.search(notes: query, sector: sector).map(FeedItem.init(note:))
+            + library.search(screenshots: query, sector: sector).map { FeedItem(shot: $0, library: library) }
+    }
+
+    /// How many of each kind (the numbers on the chips).
+    static func counts(_ items: [FeedItem]) -> [BinItem.Kind: Int] {
+        Dictionary(items.map { ($0.ref.kind, 1) }, uniquingKeysWith: +)
+    }
+
+    /// One kind (or all of them) in the order the grid draws and the arrow keys walk.
+    static func ordered(_ items: [FeedItem], kind: BinItem.Kind?, newestFirst: Bool) -> [FeedItem] {
+        starredFirst(items.filter { kind == nil || $0.ref.kind == kind }.sorted { newestFirst ? $0.date > $1.date : $0.date < $1.date })
+    }
+
     /// Starred rows first, each half keeping its order.
     static func starredFirst(_ items: [FeedItem]) -> [FeedItem] {
         items.filter(\.starred) + items.filter { !$0.starred }
@@ -900,43 +880,13 @@ enum Feed {
 enum LibMotion {
     static var still: Bool { Motion.still || DashboardProbe.enabled }
     static var reduce: Bool { Motion.reduceMotion }
-    /// Panels: the detail opening, the Desk and the list trading places.
+    /// Panels: the item page and the grid trading places.
     static var panel: Animation? { still ? nil : Motion.animation(Motion.smooth) }
+    /// Cards closing the gap after one leaves. That is movement, so Reduce Motion gets none.
+    static var reflow: Animation? { reduce ? nil : panel }
     /// Small controls: the selection bar, a row collapsing, counts rolling.
     static var small: Animation? { still ? nil : Motion.animation(Motion.small) } // 0.2 s; layout (rows folding, lists) uses `panel`
     static var hover: Animation? { still ? nil : .easeOut(duration: 0.12) }
-}
-
-/// Boot / stagger: fades in and rises, 30 ms apart (the first 8 only).
-private struct BootIn: ViewModifier {
-    let index: Int
-    var rise: CGFloat = 6
-    @State private var shown: Bool
-
-    init(index: Int, rise: CGFloat = 6) {
-        self.index = index
-        self.rise = rise
-        _shown = State(initialValue: LibMotion.still || index >= 8)
-    }
-
-    func body(content: Content) -> some View {
-        content
-            .opacity(shown ? 1 : 0)
-            .offset(y: shown || LibMotion.reduce ? 0 : rise)
-            .onAppear {
-                guard !shown else { return }
-                let a = Motion.animation(.easeOut(duration: 0.26)).delay(LibMotion.reduce ? 0 : Double(index) * 0.03)
-                withAnimation(a) { shown = true }
-            }
-    }
-}
-
-/// A row leaving: its height folds away while it fades.
-private struct Fold: ViewModifier {
-    let amount: Double // 1 = gone
-    func body(content: Content) -> some View {
-        content.opacity(1 - amount).scaleEffect(x: 1, y: max(0.001, 1 - amount), anchor: .top)
-    }
 }
 
 // MARK: - The window
@@ -984,7 +934,7 @@ struct LibraryShell: View {
             .disabled(onLibrary)
             .accessibilityHidden(onLibrary)
         }
-        .background(Ink.lowest)
+        .libraryLook()
         .ignoresSafeArea(.container, edges: .top) // both pages take the title bar's place; the window's buttons float over them
         .onPreferenceChange(ProbeKey.self) { DashboardProbe.frames = $0 } // tests: where things are on both pages
         .onExitCommand { state.escape() }
@@ -997,260 +947,222 @@ struct LibraryShell: View {
     }
 }
 
+/// The Library: the sidebar (All items, your sectors, the Bin, Settings) and one page beside it. The page is a grid of cards with
+/// one search field and the type chips above it, or the item you opened. The grid stays alive under an open item, so going back
+/// finds it at the same scroll position.
 struct LibraryView: View {
     @ObservedObject var state: LibraryState
     let onAsk: (_ selection: String, _ prompt: String) -> Void
     var onAskImage: (_ jpeg: Data, _ appName: String) -> Void = { _, _ in }
     var onNewChat: () -> Void = {}
     @State private var confirmEmpty = false
-    @State private var newSheetOpen = false
-    @State private var assistantOpen = LibraryView.debugAssistantOpen
-    /// Pictures open the Assistant's card this way.
-    nonisolated(unsafe) static var debugAssistantOpen = false
+    /// The one item "Delete forever" asks about, and what to show after it.
+    @State private var forever: (ref: ItemRef, next: ItemRef?)?
     @FocusState private var searchFocused: Bool
-    @FocusState private var listFocused: Bool
-    /// Whether the list had the cursor when the settings page covered the Library (it gets it back on return).
-    @State private var listWasFocused = false
-    @Namespace private var rowSelection
+    /// The page (the grid, or an open item) has the keyboard: arrows, Return, Delete, 1-9.
+    @FocusState private var pageFocused: Bool
+    /// Whether the page had the keyboard when the settings covered the Library (it gets it back on return).
+    @State private var pageWasFocused = false
+    /// How many cards a row holds, as last drawn (the up and down arrows jump by it).
+    @State private var columns = 1
+    /// A card to scroll to: the keyboard, or an item page's previous and next, went past what's in view.
+    @State private var reveal: ItemRef?
+    /// The card whose Move to… list is open (⌘⇧M in the grid).
+    @State private var movingCard: ItemRef?
     @Namespace private var navSelection
+    @State private var newChatHover = false
+    @AppStorage("libraryRowDensity") private var density = LibraryRowDensity.comfortable.rawValue
+    @AppStorage("libraryShowPreviews") private var showPreviews = false
 
     private var library: Library { Library.shared }
+    private var inBin: Bool { state.inBin }
+    /// Picking several, either way: the ticks of Select, or ⌘-click and ⇧-click.
+    private var picking: Bool { !inBin && (state.selecting || !state.multi.isEmpty) }
 
     var body: some View {
         let _ = state.revision // refresh when the library changes
-        let feed = state.isDesk ? [] : makeFeed()
+        let items = Feed.items(in: library, bin: inBin, query: state.query, sector: state.sector)
+        let feed = Feed.ordered(items, kind: state.kind, newestFirst: state.newestFirst)
+        let item = openItem
         HStack(spacing: 0) {
-            sidebar.frame(width: 224).zIndex(1)
+            sidebar.frame(width: 208).zIndex(1)
             VLine()
             ZStack {
-                if state.isDesk {
-                    DeskView(library: library, onOpen: { openFromDesk($0) }, onSector: { open(.all, sector: $0) },
-                             onNewChat: onNewChat)
-                        .transition(.opacity)
-                } else {
-                    HStack(spacing: 0) {
-                        listPane(feed).frame(width: 336)
-                        VLine()
-                        detailPane(feed).frame(maxWidth: .infinity, maxHeight: .infinity)
-                    }
-                    .transition(.opacity)
+                gridPage(items, feed)
+                    .opacity(item == nil ? 1 : 0)
+                    .allowsHitTesting(item == nil)
+                    .disabled(item != nil)
+                    .accessibilityHidden(item != nil)
+                if let item {
+                    itemPage(item, feed).id(item).transition(.opacity)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .animation(LibMotion.panel, value: state.isDesk)
-        }
-        .background(Ink.lowest)
-        .overlay(alignment: .bottomLeading) {
-            if assistantOpen {
-                AssistantCard { setAssistant(false) }
-                    .probe("assistant-card")
-                    .padding(.leading, 236).padding(.bottom, 16)
-                    .padding(.top, 40) // in a short window it shrinks rather than losing its top (and its close button) above the window
-                    .transition(LibMotion.reduce ? .opacity : .opacity.combined(with: .scale(scale: 0.95, anchor: .bottomLeading)))
+            .clipped()
+            .overlay(alignment: .bottom) { toast }
+            .focusable()
+            .focused($pageFocused)
+            .focusEffectDisabled()
+            .defaultFocus($pageFocused, true)
+            .onKeyPress(.leftArrow) { arrow(.left, feed) }
+            .onKeyPress(.rightArrow) { arrow(.right, feed) }
+            .onKeyPress(.upArrow) { arrow(.up, feed) }
+            .onKeyPress(.downArrow) { arrow(.down, feed) }
+            .onKeyPress(.return) { returnKey(feed) }
+            .onKeyPress(.space) { state.selecting ? returnKey(feed) : .ignored }
+            .onKeyPress(.escape) { !typing && state.escape() ? .handled : .ignored }
+            .onKeyPress(characters: CharacterSet(charactersIn: "123456789"), phases: .down) { sectorKey($0) }
+            // Backspace, fn-Delete, and the Edit menu's Delete: all move what's highlighted to the Bin (never in the Bin itself).
+            .onKeyPress(keys: [.delete, .deleteForward, KeyEquivalent("\u{7F}"), KeyEquivalent("\u{8}")], phases: .down) { _ in // one press, one item: a held key must not empty the grid
+                !typing && moveToBin(in: feed) ? .handled : .ignored
             }
+            .onDeleteCommand { if !typing { _ = moveToBin(in: feed) } }
         }
         // (Probe frames are read by LibraryShell, around both pages: two readers would overwrite each other.)
         .ignoresSafeArea(.container, edges: .top) // the sidebar takes the title bar's place
-        .onChange(of: state.searchFocus) { _, _ in if state.acceptsLibraryShortcuts { searchFocused = true } }
-        .onChange(of: listFocused) { _, focused in DashboardProbe.listFocused = focused }
-        // The settings page covering the Library takes the keyboard with it; back again, the list gets its cursor back.
+        .onChange(of: state.searchFocus) { _, _ in
+            guard state.acceptsLibraryShortcuts else { return }
+            state.opened = false // the search is above the grid
+            DispatchQueue.main.async { searchFocused = true } // (once the grid is enabled again)
+        }
+        .onChange(of: pageFocused) { _, focused in DashboardProbe.listFocused = focused }
+        // The settings page covering the Library takes the keyboard with it; back again, the page gets it back.
         .onChange(of: state.page) { _, page in
             if page == .settings {
-                listWasFocused = listFocused
+                pageWasFocused = pageFocused
                 searchFocused = false
-                listFocused = false
-            } else if listWasFocused {
-                listFocused = true
+                pageFocused = false
+            } else if pageWasFocused {
+                pageFocused = true
             }
         }
-        .onChange(of: state.query) { _, q in if !q.isEmpty { state.browsing = true } }
-        // (Esc is handled by LibraryShell, which knows whether the settings page is covering the Library.)
-        .background(Button("") { if state.acceptsLibraryShortcuts { state.moveRequest += 1 } }.merlinShortcut(.libraryMove).opacity(0).frame(width: 0, height: 0))
+        // An open item that's gone (emptied from the Bin, cleaned up) leaves the grid, not a blank page.
+        .onChange(of: state.revision) { _, _ in if state.opened && openItem == nil { state.selection = nil } }
+        // The Library's own shortcuts, live on both the grid and an item page.
+        .background(shortcut(.libraryNewChat) { onNewChat() })
+        .background(shortcut(.librarySearch) { state.searchFocus += 1 })
+        .background(shortcut(.librarySearchAlt) { state.searchFocus += 1 })
+        .background(shortcut(.libraryMove) { moveShortcut() })
+        .background(shortcut(.libraryBin) {
+            // In a text box these keys clear the line, as everywhere on the Mac.
+            if typing { NSApp.sendAction(#selector(NSResponder.deleteToBeginningOfLine(_:)), to: nil, from: nil) } else { _ = moveToBin(in: feed) }
+        })
         .confirmationDialog("Empty the Bin?", isPresented: $confirmEmpty) {
             Button("Delete everything in the Bin for good", role: .destructive) {
                 Bin.empty()
                 state.selection = nil
             }
         } message: { Text("\(library.binned.count) item\(library.binned.count == 1 ? "" : "s") will be deleted for good. This can't be undone.") }
+        .confirmationDialog("Delete this for good?", isPresented: Binding(get: { forever != nil }, set: { if !$0 { forever = nil } })) {
+            Button("Delete forever", role: .destructive) {
+                if let item = forever { withAnimation(LibMotion.reflow) { state.deleteForever(item.ref, next: item.next) } }
+                forever = nil
+            }
+        } message: { Text("This can't be undone.") }
     }
 
-    // MARK: Going places
-
-    /// Opens or closes the Assistant card. It grows in from its button over 0.3 s and leaves faster (about 0.2 s).
-    private func setAssistant(_ open: Bool) {
-        withAnimation(LibMotion.still ? nil : Motion.animation(open ? Motion.functional : Motion.exit)) { assistantOpen = open }
+    /// Nothing brings it back, so it asks first (a test that presses the button itself can't answer a dialog).
+    private func deleteForever(_ ref: ItemRef, next: ItemRef?) {
+        if DashboardProbe.enabled { state.deleteForever(ref, next: next) } else { forever = (ref, next) }
     }
 
-    /// Opens a scope (and a sector inside it) and shows its first thing, so the right side is never empty.
-    private func open(_ mode: LibraryState.Mode, sector: String? = nil) {
-        withAnimation(LibMotion.panel) {
-            state.mode = mode
-            state.sector = sector
-            state.browsing = true
-            let feed = makeFeed()
-            if let sel = state.selection, feed.contains(where: { $0.ref == sel }) { return }
-            state.selection = feed.first?.ref
-            state.anchor = state.selection
+    /// An unseen button that holds a shortcut; it does nothing while the settings page covers the Library.
+    private func shortcut(_ command: ShortcutCommand, _ action: @escaping () -> Void) -> some View {
+        Button("") { if state.acceptsLibraryShortcuts { action() } }
+            .merlinShortcut(command).opacity(0).frame(width: 0, height: 0).accessibilityHidden(true)
+    }
+
+    /// The item whose page is showing, if it's really there.
+    private var openItem: ItemRef? {
+        guard state.opened, let ref = state.selection else { return nil }
+        if inBin { return library.binItem(ref.id) == nil ? nil : ref }
+        switch ref.kind {
+        case .chat: return library.chat(ref.id) == nil ? nil : ref
+        case .note: return library.notes.contains { $0.id == ref.id } ? ref : nil
+        case .screenshot: return library.screenshot(ref.id) == nil ? nil : ref
         }
-    }
-
-    private func openFromDesk(_ ref: ItemRef) {
-        withAnimation(LibMotion.panel) {
-            state.browsing = true
-            state.selection = ref
-            state.anchor = ref
-        }
-        listFocused = true
     }
 
     // MARK: Sidebar
 
-    private var activeKey: String {
-        if state.isDesk { return "desk" }
-        if let s = state.sector { return "sector:" + s }
-        return "mode:\(state.mode)"
-    }
-
     private var sidebar: some View {
         VStack(spacing: 0) {
-            Color.clear.frame(height: 34) // the window's close, minimize and zoom buttons
-            HStack(spacing: 8) {
-                searchField
-                newChatButton
+            Color.clear.frame(height: 40) // the window's close, minimize and zoom buttons
+            HStack(spacing: 10) {
+                SparkMark(busy: false).frame(width: 18)
+                Text("Merlin").font(.geist(14, .bold)).foregroundStyle(Ink.onSurface)
+                Spacer(minLength: 0)
             }
-            .padding(.horizontal, 12).padding(.bottom, 12)
-            .bootIn(0)
+            .padding(.horizontal, 20).padding(.bottom, 12)
+            .allowsHitTesting(false)
+            NavRow(symbol: "square.grid.2x2", activeSymbol: "square.grid.2x2.fill", title: "All items",
+                   count: library.chats.count + library.notes.count + library.screenshots.count,
+                   active: !inBin && state.sector == nil, ns: navSelection) { go { state.goHome() } }
+                .probe("nav-all")
+                .padding(.horizontal, 10)
+            SectionLabel(title: "Sectors") {
+                Button("Edit", action: editSectors).buttonStyle(LibPressStyle()).mLabelStyle()
+                    .help("Rename, add or remove sectors").accessibilityLabel("Edit sectors")
+            }
+            .padding(.horizontal, 20).padding(.top, 20).padding(.bottom, 6)
             ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    VStack(spacing: 2) {
-                        NavRow(symbol: "square.grid.2x2", activeSymbol: "square.grid.2x2.fill", title: "Desk", count: 0, active: state.isDesk, ns: navSelection) {
-                            withAnimation(LibMotion.panel) { state.goDesk() }
-                        }
+                VStack(spacing: 2) {
+                    ForEach(sectorRows, id: \.name) { s in
+                        SectorRow(name: s.name, count: s.count, active: !inBin && state.sector == s.name, ns: navSelection,
+                                  forcedTarget: state.debugDropTarget == s.name,
+                                  onTap: { go { openSector(s.name) } },
+                                  onDrop: { dropOn(s.name) })
+                            .transition(LibMotion.reduce ? .opacity : .opacity.combined(with: .offset(y: -4)))
                     }
-                    .padding(.horizontal, 10).padding(.top, 2)
-                    .bootIn(1)
-
-                    sidebarHeader("Library").bootIn(2) // (no count here: the All row right below already shows it)
-                    VStack(spacing: 2) {
-                        navRow("square.stack.3d.up", "square.stack.3d.up.fill", "All", library.chats.count + library.notes.count + library.screenshots.count, .all)
-                        navRow("book", "book.fill", "Notes", library.notes.count, .notebook)
-                        navRow("camera.viewfinder", "camera.viewfinder", "Screenshots", library.screenshots.count, .screenshots)
-                    }
-                    .padding(.horizontal, 10)
-                    .bootIn(3)
-
-                    if state.mode != .bin {
-                        sidebarHeader("Sectors", count: sectorRows.count, trailing: LibraryHooks.openSectorEditor.map { edit in
-                            AnyView(Button("Edit", action: edit).buttonStyle(.plain).mLabelStyle()
-                                .foregroundStyle(Ink.onVariant).help("Edit sectors").accessibilityLabel("Edit sectors"))
-                        }).bootIn(4)
-                        VStack(spacing: 1) {
-                            ForEach(sectorRows, id: \.name) { s in
-                                sectorRow(s.name, s.count)
-                                    .transition(LibMotion.reduce ? .opacity : .opacity.combined(with: .offset(y: -4)))
-                            }
-                            NewSectorRow { LibraryHooks.openSectorEditor?() }
-                        }
-                        // Sectors are added and removed from the editor and the Assistant, so the list animates itself.
-                        // The value is every sector in the library, not the rows showing: switching All / Notes /
-                        // Screenshots is done many times a day and must stay instant.
-                        .animation(LibMotion.panel, value: library.usedSectors.map(\.name) + library.usedScreenshotSectors.map(\.name))
-                        .padding(.horizontal, 10)
-                        .bootIn(5)
-                    }
+                    NewSectorRow(action: editSectors)
                 }
-                .padding(.bottom, 12)
+                // Sectors are added and removed from the editor and the Assistant, so the list animates itself.
+                .animation(LibMotion.panel, value: sectorRows.map(\.name))
+                .padding(.horizontal, 10).padding(.bottom, 14)
             }
-            .mask(VStack(spacing: 0) { // the list fades out above the Assistant instead of being cut off
+            .mask(VStack(spacing: 0) { // the list fades out above the bottom rows instead of being cut off
                 Color.black
-                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 18)
+                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 14)
             })
-            Rectangle().fill(Ink.edge).frame(height: 1).padding(.horizontal, 16).padding(.top, 4)
-            AssistantOrbButton(open: assistantOpen) { setAssistant(!assistantOpen) }
-                .probe("assistant-orb")
-                .padding(.horizontal, 10).padding(.top, 8)
-                .bootIn(6)
-            LibrarySettingsRow(open: state.page == .settings) {
-                if let open = LibraryHooks.openSettings { open() } else { state.openSettings() }
+            HLine().padding(.horizontal, 16).padding(.bottom, 8)
+            VStack(spacing: 2) {
+                NavRow(symbol: "trash", activeSymbol: "trash.fill", title: "Bin", count: library.binned.count, active: inBin, ns: navSelection) {
+                    go { state.goHome(); state.mode = .bin }
+                }
+                .probe("nav-bin")
+                NavRow(symbol: "gearshape", activeSymbol: "gearshape.fill", title: "Settings", active: false, ns: navSelection) {
+                    if let open = LibraryHooks.openSettings { open() } else { state.openSettings() }
+                }
+                .help("Settings (\(ShortcutCommand.libraryOpenSettings.hint))")
+                .probe("settings-row")
             }
-            .probe("settings-row")
-            .padding(.horizontal, 10).padding(.top, 2).padding(.bottom, 10)
-            .bootIn(6)
+            .padding(.horizontal, 10).padding(.bottom, 10)
         }
-        .animation(LibMotion.small, value: activeKey)
         .background(Ink.side)
     }
 
-    /// New chat: a neutral bordered button (the lime is kept for one primary per view). It folds away while the search field has the cursor.
-    private var newChatButton: some View {
-        Button { if state.acceptsLibraryShortcuts { onNewChat() } } label: {
-            Image(systemName: "plus").font(.system(size: 12, weight: .semibold)).foregroundStyle(Ink.onSurface)
-                .frame(width: 28, height: 28)
-                .boxed(Ink.low, radius: Theme.Radius.chip)
-        }
-        .buttonStyle(LibPressStyle())
-        .merlinShortcut(.libraryNewChat, help: "New chat")
-        .accessibilityLabel("New Chat")
-        .frame(width: searchFocused ? 0 : 28)
-        .opacity(searchFocused ? 0 : 1)
-        .clipped()
-        .padding(.leading, searchFocused ? -8 : 0)
-        .animation(LibMotion.still ? nil : Motion.animation(Motion.smooth), value: searchFocused)
+    /// Goes somewhere by a click: the page cross-fades and takes the keyboard.
+    private func go(_ change: () -> Void) {
+        withAnimation(LibMotion.panel, change)
+        pageFocused = true
     }
 
-    private var searchField: some View {
-        HStack(spacing: 7) {
-            Image(systemName: "magnifyingglass").font(.system(size: 11)).foregroundStyle(Ink.outline)
-            TextField("Search", text: $state.query)
-                .textFieldStyle(.plain).font(.mUI).foregroundStyle(Ink.onSurface)
-                .focused($searchFocused)
-                .onKeyPress(.escape) {
-                    if !state.query.isEmpty { state.query = "" } else { searchFocused = false }
-                    return .handled
-                }
-            if state.query.isEmpty {
-                ShortcutKbd(.librarySearch)
-            } else {
-                Button { state.query = "" } label: { Image(systemName: "xmark.circle.fill").font(.system(size: 11)).foregroundStyle(Ink.outline) }
-                    .buttonStyle(.plain).help("Clear the search").accessibilityLabel("Clear the search")
-            }
-        }
-        .padding(.horizontal, 9)
-        .frame(height: 28)
-        .libField(focused: searchFocused)
-        .background(Button("") { if state.acceptsLibraryShortcuts { state.searchFocus += 1 } }.merlinShortcut(.librarySearch).opacity(0).frame(width: 0, height: 0))
-        .background(Button("") { if state.acceptsLibraryShortcuts { state.searchFocus += 1 } }.merlinShortcut(.librarySearchAlt).opacity(0).frame(width: 0, height: 0))
+    private func editSectors() {
+        if let edit = LibraryHooks.openSectorEditor { edit() } else { state.openSettings(section: .sectors) }
     }
 
-    private func sidebarHeader(_ title: String, count: Int? = nil, trailing: AnyView? = nil) -> some View {
-        SectionLabel(title: title, count: count) { trailing }
-            .padding(.horizontal, 20).padding(.top, 18).padding(.bottom, 6)
-    }
-
-    private func navRow(_ symbol: String, _ activeSymbol: String, _ title: String, _ count: Int, _ mode: LibraryState.Mode, glyph: GlyphKind? = nil) -> some View {
-        NavRow(symbol: symbol, activeSymbol: activeSymbol, title: title, count: count, glyph: glyph,
-               active: !state.isDesk && state.mode == mode && state.sector == nil, ns: navSelection) {
-            open(mode)
-        }
-    }
-
-    private func sectorRow(_ name: String, _ count: Int) -> some View {
-        SectorRow(name: name, count: count, active: !state.isDesk && state.sector == name, ns: navSelection,
-                  forcedTarget: state.debugDropTarget == name,
-                  onTap: { open(state.isDesk || state.mode == .bin ? .all : state.mode, sector: state.sector == name ? nil : name) },
-                  onDrop: { dropOn(name) })
-    }
-
-    /// The sectors in use for what's showing, with how many each holds.
+    /// The sectors with something in them, and how much. (The open one stays in the list when its last item leaves.)
     private var sectorRows: [(name: String, count: Int)] {
-        switch state.isDesk ? .all : state.mode {
-        case .notebook: return library.usedSectors.map { ($0.name, $0.notes) }.filter { $0.1 > 0 }
-        case .screenshots: return library.usedScreenshotSectors.map { ($0.name, $0.count) }
-        case .all: return library.usedSectors.map { s in
-            (s.name, s.chats + s.notes + library.screenshots.filter { $0.sector == s.name }.count)
-        } + library.usedScreenshotSectors.filter { s in !library.usedSectors.contains { $0.name == s.name } }.map { ($0.name, $0.count) }
-        case .bin: return []
+        var held: [String: Int] = [:]
+        for s in library.chats.map(\.sector) + library.notes.map(\.sector) + library.screenshots.map(\.sector) { held[s, default: 0] += 1 }
+        return library.allSectors.compactMap { name in
+            let n = held[name] ?? 0
+            return n > 0 || state.sector == name ? (name, n) : nil
         }
+    }
+
+    private func openSector(_ name: String) {
+        state.openSector(name, holding: Set(Feed.items(in: library, sector: name).map(\.ref.kind)))
     }
 
     // MARK: Moving things between sectors
@@ -1278,529 +1190,382 @@ struct LibraryView: View {
         let refs = state.dragging
         state.dragging = []
         guard !refs.isEmpty else { return false }
-        return withAnimation(LibMotion.panel) { moveItems(refs, to: sector) } > 0
+        return withAnimation(LibMotion.reflow) { moveItems(refs, to: sector) } > 0
     }
 
-    private func selectedRefs(in feed: [FeedItem]) -> [ItemRef] {
-        if state.multi.count > 1 { return feed.map(\.ref).filter { state.multi.contains($0) } }
-        return state.selection.map { [$0] } ?? []
+    /// ⌘⇧M: the open page or the selection bar shows its Move to… list, or the highlighted card does.
+    private func moveShortcut() {
+        if state.opened || picking { state.moveRequest += 1 }
+        else if !inBin, let ref = state.selection, ref.kind != .note { movingCard = ref }
     }
 
-    // MARK: List
+    // MARK: The grid's page
 
-    /// What the middle column shows, in order.
-    private func makeFeed() -> [FeedItem] {
-        let q = state.query, sec = state.sector
-        var out: [FeedItem] = []
-        func wants(_ k: BinItem.Kind) -> Bool { state.kind == nil || state.kind == k }
-        switch state.mode {
-        case .notebook: out = library.search(notes: q, sector: sec).map(FeedItem.init(note:))
-        case .screenshots: out = library.search(screenshots: q, sector: sec).map { FeedItem(shot: $0, library: library) }
-        case .all:
-            if wants(.chat) { out += library.search(chats: q, sector: sec).map(FeedItem.init(chat:)) }
-            if wants(.note) { out += library.search(notes: q, sector: sec).map(FeedItem.init(note:)) }
-            if wants(.screenshot) { out += library.search(screenshots: q, sector: sec).map { FeedItem(shot: $0, library: library) } }
-        case .bin: out = library.search(bin: q, kind: state.kind).map { FeedItem(binned: $0, library: library) }
-        }
-        out.sort { state.newestFirst ? $0.date > $1.date : $0.date < $1.date }
-        return Feed.starredFirst(out) // (the arrow keys and ⇧-click follow this order, so it must match what's drawn)
-    }
-
-    private var listTitle: String {
-        switch state.mode {
-        case .all: return state.sector ?? "All"
-        case .notebook: return state.sector ?? "Notes"
-        case .screenshots: return state.sector ?? "Screenshots"
-        case .bin: return "Bin"
-        }
-    }
-
-    private func listPane(_ feed: [FeedItem]) -> some View {
-        VStack(spacing: 0) {
-            listHeader(feed)
-            if state.mode == .bin { binBanner }
+    private func gridPage(_ items: [FeedItem], _ feed: [FeedItem]) -> some View {
+        // Nothing saved at all: no chips to choose from, just how to begin.
+        let blank = !inBin && library.chats.isEmpty && library.notes.isEmpty && library.screenshots.isEmpty
+        return VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                searchField(feed)
+                newChatButton
+            }
+            .padding(.top, 16).padding(.bottom, 12)
+            .padding(.horizontal, 24)
+            if !blank {
+                Group {
+                    if picking { selectionBar(feed) } else { controls(items, feed) }
+                }
+                .frame(height: 28)
+                .padding(.horizontal, 24).padding(.bottom, 12)
+            }
             if feed.isEmpty {
-                emptyList
+                if !blank { pageTitle.padding(.horizontal, 24).padding(.top, 8) }
+                emptyPage(blank: blank)
             } else {
-                feedList(feed)
-            }
-        }
-        .background(Ink.lowest)
-        .background(Button("") { if state.acceptsLibraryShortcuts { _ = clearSelected(in: feed) } }.merlinShortcut(.libraryBin).opacity(0).frame(width: 0, height: 0))
-        .overlay(alignment: .bottom) {
-            if let toast = state.toast {
-                UndoBar(toast: toast, onUndo: { state.undo(toast) }, onClose: { withAnimation(DashboardProbe.enabled ? nil : .default) { state.toast = nil } })
-                    .padding(10)
-                    .transition(DashboardProbe.enabled ? AnyTransition.identity : AnyTransition.move(edge: .bottom).combined(with: .opacity)) // (a test needs it where it ends up, at once)
+                grid(feed)
             }
         }
     }
 
-    private func listHeader(_ feed: [FeedItem]) -> some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                if state.selecting && state.mode != .bin {
-                    selectBar(feed)
-                } else {
-                    if state.mode == .bin {
-                        KindPicker(kind: $state.kind)
-                    } else {
-                        if let s = state.sector { sectorMark(s, active: true) }
-                        Text(listTitle).font(.mUI.weight(.semibold)).foregroundStyle(Ink.onSurface).lineLimit(1)
-                        if let n = Theme.count(feed.count) {
-                            Text(n).libCount()
-                                .contentTransition(.numericText()).animation(LibMotion.small, value: feed.count)
-                        }
-                    }
-                    Spacer(minLength: 4)
-                    if state.mode == .notebook {
-                        BarIconButton(symbol: "plus", help: "New note (a named note you can add to)") { newSheetOpen = true }
-                            .popover(isPresented: $newSheetOpen, arrowEdge: .bottom) {
-                                NewSheetField { name in
-                                    newSheetOpen = false
-                                    guard let s = library.createSheet(named: name) else { return }
-                                    withAnimation(LibMotion.panel) {
-                                        state.sector = nil; state.query = ""; state.browsing = true
-                                        state.selection = ItemRef(kind: .note, id: s.id); state.anchor = state.selection
-                                    }
-                                }
-                                .padding(12).frame(width: 320)
-                            }
-                            .probe("new-sheet")
-                            .onChange(of: state.newSheetRequest) { _, _ in newSheetOpen = true }                    }
-                    if state.mode != .bin && !feed.isEmpty {
-                        // Always in view, and labelled: this is how you clear many at once.
-                        Button { withAnimation(LibMotion.panel) { state.selecting = true; state.multi = [] } } label: {
-                            Text("Select").font(.geist(12, .semibold)).foregroundStyle(Ink.onVariant)
-                                .padding(.horizontal, 8).frame(height: 24)
-                        }
-                        .buttonStyle(LibPressStyle())
-                        .help("Pick several to delete at once").accessibilityLabel("Select several").probe("select-mode")
-                    }
-                    BarIconButton(symbol: "arrow.up.arrow.down", help: state.newestFirst ? "Newest first (click for oldest first)" : "Oldest first (click for newest first)") {
-                        state.newestFirst.toggle()
-                    }
+    private func searchField(_ feed: [FeedItem]) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "magnifyingglass").font(.system(size: 13)).foregroundStyle(Ink.onVariant)
+            TextField("", text: $state.query)
+                .textFieldStyle(.plain).font(.geist(14)).foregroundStyle(Ink.onSurface)
+                .quietPrompt(searchPrompt, shown: state.query.isEmpty, font: .geist(14))
+                .accessibilityLabel(searchPrompt)
+                .focused($searchFocused)
+                // Return only highlights the first match: the cursor stays here, so Backspace still fixes the search. ↓ goes to the cards.
+                .onSubmit { highlightFirst(feed); searchFocused = true }
+                .onKeyPress(.downArrow) { enterGrid(feed); return .handled }
+                .onKeyPress(.escape) {
+                    if !state.query.isEmpty { state.query = "" } else { pageFocused = true }
+                    return .handled
+                }
+            if state.query.isEmpty {
+                ShortcutKbd(.librarySearch)
+            } else {
+                Button { state.query = "" } label: {
+                    Image(systemName: "xmark.circle.fill").font(.system(size: 13)).foregroundStyle(Ink.onVariant)
+                        .frame(width: 24, height: 24).contentShape(Circle())
+                }
+                .buttonStyle(LibPressStyle()).help("Clear the search").accessibilityLabel("Clear the search")
+            }
+        }
+        .padding(.leading, 14).padding(.trailing, state.query.isEmpty ? 14 : 8)
+        .frame(height: 38)
+        .libField(focused: searchFocused)
+    }
+
+    private var searchPrompt: String {
+        if inBin { return "Search the Bin" }
+        return state.sector.map { "Search in \($0)" } ?? "Search everything"
+    }
+
+    /// From the search to its results: the first card gets the highlight, and the keyboard.
+    private func highlightFirst(_ feed: [FeedItem]) {
+        guard let first = feed.first else { return }
+        state.selection = first.ref
+        state.anchor = first.ref
+        reveal = first.ref
+    }
+
+    private func enterGrid(_ feed: [FeedItem]) {
+        guard !feed.isEmpty else { return }
+        highlightFirst(feed)
+        pageFocused = true
+    }
+
+    private var newChatButton: some View {
+        Button { onNewChat() } label: {
+            Image(systemName: "plus").font(.system(size: 14, weight: .semibold)).foregroundStyle(Ink.onSurface)
+                .roundOutline(size: 38, hovering: newChatHover)
+        }
+        .buttonStyle(LibPressStyle())
+        .onHover { newChatHover = $0 }
+        .animation(LibMotion.hover, value: newChatHover)
+        .help("New chat (\(ShortcutCommand.libraryNewChat.hint))")
+        .accessibilityLabel("New chat")
+    }
+
+    private func controls(_ items: [FeedItem], _ feed: [FeedItem]) -> some View {
+        HStack(spacing: 8) {
+            TypeChips(kind: state.kind, counts: Feed.counts(items)) { kind in
+                state.kind = kind // instant: it's pressed many times a day
+                pageFocused = true
+            }
+            Spacer(minLength: 8)
+            if !inBin && !feed.isEmpty {
+                Button { state.selecting = true } label: { Text("Select").secondaryButtonLook(height: 28) }
+                    .buttonStyle(LibPressStyle())
+                    .help("Pick several to move or delete").accessibilityLabel("Select several").probe("select-mode")
+            }
+            BarIconButton(symbol: state.newestFirst ? "arrow.down" : "arrow.up",
+                          help: state.newestFirst ? "Newest first. Click for oldest." : "Oldest first. Click for newest.") {
+                state.newestFirst.toggle()
+            }
+        }
+    }
+
+    private func selectionBar(_ feed: [FeedItem]) -> some View {
+        let refs = state.chosen(in: feed)
+        let deletable = Set(feed.filter(LibraryState.deletable).map(\.ref))
+        return SelectionBar(count: refs.count, movable: refs.filter { $0.kind != .note }.count,
+                            allTicked: !deletable.isEmpty && deletable.isSubset(of: refs), moveRequest: state.moveRequest,
+                            onAll: {
+                                if state.selecting { state.toggleAll(in: feed) }
+                                else { state.multi = deletable.isSubset(of: refs) ? [] : deletable }
+                            },
+                            onMove: { moveItems(refs, to: $0); state.selecting = false; state.multi = [] },
+                            onClear: { withAnimation(LibMotion.reflow) { _ = moveToBin(in: feed) } },
+                            onCancel: { state.selecting = false; state.multi = [] })
+    }
+
+    /// The page's name; in the Bin also what happens to the things in it, and Empty.
+    private var pageTitle: some View {
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(inBin ? "Bin" : state.sector ?? "All items").mDisplayStyle().foregroundStyle(Ink.onSurface).lineLimit(1)
+                    .accessibilityAddTraits(.isHeader)
+                if inBin {
+                    Text(Library.binDays > 0 ? "Items are deleted for good after \(Library.binDays) days." : "Items stay here until you empty the Bin.")
+                        .font(.mUI).foregroundStyle(Ink.onVariant)
                 }
             }
-            .padding(.horizontal, 12).frame(height: 46)
-            HLine()
-        }
-        .padding(.top, 6)
-        .background(Ink.lowest)
-    }
-
-    /// What replaces the list title while you pick rows: Cancel, how many, All, and the delete button.
-    private func selectBar(_ feed: [FeedItem]) -> some View {
-        let allTicked = !feed.filter(LibraryState.deletable).isEmpty && state.picked == Set(feed.filter(LibraryState.deletable).map(\.ref))
-        let n = state.picked.count
-        return HStack(spacing: 8) {
-            Button("Cancel") { withAnimation(LibMotion.panel) { state.selecting = false } }
-                .buttonStyle(.plain).font(.geist(12, .semibold)).foregroundStyle(Ink.onVariant)
-                .accessibilityLabel("Cancel selecting").probe("select-cancel")
-            Text(n == 0 ? "Pick items" : "\(n) selected").font(.mUI.weight(.semibold)).foregroundStyle(Ink.onSurface).lineLimit(1)
-                .contentTransition(.numericText()).animation(LibMotion.small, value: n)
-            Spacer(minLength: 4)
-            Button(allTicked ? "None" : "All") { state.toggleAll(in: feed) }
-                .buttonStyle(.plain).font(.geist(12, .semibold)).foregroundStyle(Ink.onVariant)
-                .help(allTicked ? "Untick everything" : "Tick everything in this list (starred chats are skipped)")
-                .accessibilityLabel(allTicked ? "Select none" : "Select all").probe("select-all")
-            Button { withAnimation(LibMotion.panel) { state.deletePicked(in: feed) } } label: {
-                Text(n == 0 ? "Delete" : "Delete \(n)").font(.geist(12, .semibold))
-                    .foregroundStyle(n == 0 ? Ink.outline : Ink.error)
-                    .padding(.horizontal, 8).frame(height: 24)
-            }
-            .buttonStyle(LibPressStyle()).disabled(n == 0)
-            .help("Move the ticked items to the Bin (Undo is on the bar that appears)")
-            .accessibilityLabel("Delete selected").probe("select-delete")
-        }
-    }
-
-    private var binBanner: some View {
-        HStack(spacing: 8) {
-            Text(Library.binDays > 0 ? "Empties after \(Library.binDays) days" : "Empties when you empty it")
-                .mLabelStyle().lineLimit(1)
-            Spacer(minLength: 4)
-            if !library.binned.isEmpty {
-                Button("Empty") { confirmEmpty = true }
-                    .buttonStyle(.plain).font(.geist(12, .semibold)).foregroundStyle(Ink.error)
+            Spacer(minLength: 8)
+            if inBin && !library.binned.isEmpty {
+                Button { confirmEmpty = true } label: { Text("Empty Bin").secondaryButtonLook(height: 28, tint: Ink.error) }
+                    .buttonStyle(LibPressStyle())
                     .help("Delete everything in the Bin for good").accessibilityLabel("Empty the Bin")
             }
         }
-        .padding(.horizontal, 12).padding(.vertical, 8)
-        .background(Ink.side)
-        .overlay(alignment: .bottom) { HLine() }
     }
 
-    private var emptyList: some View {
-        let text: String
-        let glyph: GlyphKind
-        let line: String
-        var symbol: String?
-        let searching = !state.query.isEmpty
-        switch state.mode {
-        case .bin:
-            text = searching ? "Nothing in the Bin matches." : "Anything you delete waits here \(Library.binDays > 0 ? "for \(Library.binDays) days" : "until you empty it")."
-            glyph = .scan
-            if !searching { symbol = "trash" } // a still bin: the dashed ring read as "loading"
-            line = searching ? "No results" : "Bin empty"
-        case .screenshots:
-            glyph = .scan
-            text = library.screenshots.isEmpty
-                ? (Settings.shared.saveScreenshots
-                   ? "Screenshots you take (⌘⇧3, ⌘⇧4, ⌘⇧5 or Tab+\\) show up here on their own, labeled by what's in them."
-                   : "Saving screenshots is off. Turn it on from Settings, at the bottom left.")
-                : "No screenshots match."
-            line = library.screenshots.isEmpty ? "No screenshots" : "No results"
-        case .notebook:
-            glyph = library.notes.isEmpty ? .void : .scan
-            text = library.notes.isEmpty ? "Tap Keep under an answer to save it here." : "No notes match."
-            line = library.notes.isEmpty ? "No notes" : "No results"
-        case .all:
-            let blank = library.chats.isEmpty && library.notes.isEmpty && library.screenshots.isEmpty
-            glyph = blank ? .void : .scan
-            text = blank ? "Chats, notes and screenshots show up here as you make them." : "Nothing matches."
-            line = blank ? "Library empty" : "No results"
-        }
-        return EmptyNote(text: text, glyph: glyph, line: line, symbol: symbol)
-    }
-
-    private func feedList(_ feed: [FeedItem]) -> some View {
+    private func grid(_ feed: [FeedItem]) -> some View {
         let groups = Feed.groups(feed)
-        let mixed = state.mode == .all || state.mode == .bin
+        let compact = density == LibraryRowDensity.compact.rawValue
         let sectors = library.allSectors
-        let scope = "\(state.mode)-\(state.sector ?? "")-\(state.kind?.rawValue ?? "")"
-        let indexOf = Dictionary(feed.enumerated().map { ($1.ref, $0) }, uniquingKeysWith: { a, _ in a })
-        return ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(spacing: 2, pinnedViews: [.sectionHeaders]) {
-                    ForEach(groups) { group in
-                        Section {
-                            ForEach(group.items) { item in
-                                FeedCard(item: item,
-                                         selected: state.selecting ? state.picked.contains(item.ref)
-                                             : (state.multi.isEmpty ? state.selection == item.ref : state.multi.contains(item.ref)),
-                                         lone: state.multi.isEmpty && !state.selecting,
-                                         checkMode: state.selecting && state.mode != .bin,
-                                         onStar: { library.setStarred(item.ref.id, !item.starred) },
-                                         showKind: mixed, inBin: state.mode == .bin, hideMark: state.sector != nil,
-                                         hovered: state.debugHover == item.ref, lifted: state.debugLift == item.ref || state.dragging.contains(item.ref),
-                                         dragCount: state.dragging.count, index: indexOf[item.ref] ?? 99, ns: rowSelection, sectors: sectors,
-                                         onSelect: { if state.selecting && state.mode != .bin { state.toggle(item) } else { pick(item.ref, in: feed) } },
-                                         onClear: { state.clear(item.ref, next: neighbor(of: item.ref, in: feed)) },
-                                         onRestore: { state.restore(item.ref, next: neighbor(of: item.ref, in: feed)) },
-                                         onForever: { state.deleteForever(item.ref, next: neighbor(of: item.ref, in: feed)) },
-                                         onMove: { moveItems(selectedRefs(in: feed).contains(item.ref) ? selectedRefs(in: feed) : [item.ref], to: $0) },
-                                         onDragStart: {
-                                             guard state.mode != .bin else { return }
-                                             let carried = state.multi.contains(item.ref) ? feed.map(\.ref).filter { state.multi.contains($0) } : [item.ref]
-                                             state.dragging = carried
-                                         },
-                                         onPointerBack: { if !state.dragging.isEmpty { state.dragging = [] } })
-                                    .id(item.ref)
-                                    .transition(LibMotion.reduce || LibMotion.still ? .opacity
-                                                : .asymmetric(insertion: .identity, removal: .modifier(active: Fold(amount: 1), identity: Fold(amount: 0))))
-                            }
-                        } header: {
-                            HStack(spacing: 6) {
-                                Text(group.label).mLabelStyle()
-                                Spacer(minLength: 0)
-                                if let n = Theme.count(group.items.count) {
-                                    Text(n).libCount().contentTransition(.numericText())
-                                        .animation(LibMotion.small, value: group.items.count)
+        let chosen = Set(state.chosen(in: feed))
+        return GeometryReader { g in
+            let count = LibGrid.columns(width: g.size.width - LibGrid.margin * 2, minimum: LibGrid.minimum(compact: compact))
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        pageTitle.padding(.horizontal, LibGrid.inset).padding(.top, 8).id("top")
+                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: LibGrid.spacing, alignment: .top), count: count),
+                                  alignment: .leading, spacing: LibGrid.spacing) {
+                            ForEach(groups) { group in
+                                Section {
+                                    ForEach(group.items) { card($0, feed, chosen: chosen, compact: compact, sectors: sectors).id($0.ref) }
+                                } header: {
+                                    Text(group.label).mLabelStyle()
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .padding(.horizontal, LibGrid.inset).padding(.top, 18).padding(.bottom, 2)
+                                        .accessibilityAddTraits(.isHeader)
                                 }
                             }
-                            .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 5)
-                            .frame(maxWidth: .infinity)
-                            .background(Ink.lowest)
                         }
                     }
+                    .padding(.horizontal, LibGrid.margin).padding(.bottom, 24)
+                    // Another place in the sidebar shows its cards at once; without this, cards in both would fly to their new spots.
+                    .transaction(value: "\(inBin)-\(state.sector ?? "")") { $0.animation = nil }
                 }
-                .id(scope)
-                .animation(LibMotion.panel, value: feed.map(\.ref)) // rows folding in and out is layout: 0.3 s
-                .animation(LibMotion.small, value: state.selection)
+                .onChange(of: reveal) { _, ref in
+                    guard let ref else { return }
+                    proxy.scrollTo(ref)
+                    reveal = nil
+                }
+                // Another list starts at its top. (Coming back from an item doesn't change these, so it stays where it was.)
+                .onChange(of: [state.query, state.sector ?? "", "\(state.mode)", "\(String(describing: state.kind))", "\(state.newestFirst)"]) { _, _ in
+                    proxy.scrollTo("top", anchor: .top)
+                }
             }
-            .focusable()
-            .focused($listFocused)
-            .focusEffectDisabled()
-            .onKeyPress(.downArrow) { move(1, in: feed, proxy); return .handled }
-            .onKeyPress(.upArrow) { move(-1, in: feed, proxy); return .handled }
-            .onKeyPress(.return) {
-                if state.selection == nil, let first = feed.first { state.selection = first.ref }
-                return .handled
-            }
-            .onKeyPress(.escape) {
-                if state.selecting { withAnimation(LibMotion.panel) { state.selecting = false }; return .handled }
-                if state.multi.count > 1 { state.multi = [] } else { withAnimation(LibMotion.panel) { state.goDesk() } }
-                return .handled
-            }
-            .onKeyPress(characters: CharacterSet(charactersIn: "123456789"), phases: .down) { press in
-                guard state.mode != .bin, let n = Int(press.characters), n >= 1, n <= sectorRows.count else { return .ignored }
-                let name = sectorRows[n - 1].name
-                open(state.mode, sector: name)
-                return .handled
-            }
-            // Backspace, fn-Delete, and the Edit menu's Delete: all move the selected row to the Bin (never in the Bin itself).
-            .onKeyPress(keys: [.delete, .deleteForward, KeyEquivalent("\u{7F}"), KeyEquivalent("\u{8}")]) { _ in
-                clearSelected(in: feed) ? .handled : .ignored
-            }
-            .onDeleteCommand { _ = clearSelected(in: feed) }
-        }
-    }
-    /// A click: on its own it picks the row; with ⌘ it adds or drops the row; with ⇧ it takes everything from the last pick.
-    private func pick(_ ref: ItemRef, in feed: [FeedItem]) {
-        let flags = NSApp.currentEvent?.modifierFlags ?? []
-        listFocused = true
-        if flags.contains(.command) && state.mode != .bin {
-            var set = state.multi.isEmpty ? Set(state.selection.map { [$0] } ?? []) : state.multi
-            if set.contains(ref) { set.remove(ref) } else { set.insert(ref) }
-            state.anchor = ref
-            state.selection = set.contains(ref) ? ref : set.first
-            state.multi = set.count > 1 ? set : []
-        } else if flags.contains(.shift), state.mode != .bin, let anchor = state.anchor ?? state.selection,
-                  let a = feed.firstIndex(where: { $0.ref == anchor }), let b = feed.firstIndex(where: { $0.ref == ref }) {
-            let set = Set(feed[min(a, b)...max(a, b)].map(\.ref))
-            state.selection = ref
-            state.multi = set.count > 1 ? set : []
-        } else {
-            state.multi = []
-            state.selection = ref
-            state.anchor = ref
+            .onChange(of: count, initial: true) { _, n in columns = n }
         }
     }
 
-    /// Moves the selected row (or rows) to the Bin. False if there's nothing to move (nothing selected, or we're looking at the Bin).
-    private func clearSelected(in feed: [FeedItem]) -> Bool {
-        guard state.mode != .bin else { return false }
-        if state.multi.count > 1 {
-            let refs = selectedRefs(in: feed)
-            let next = feed.map(\.ref).last(where: { r in !refs.contains(r) && (feed.firstIndex { $0.ref == r } ?? 0) > (feed.firstIndex { $0.ref == refs.last } ?? 0) })
-                ?? feed.map(\.ref).last(where: { !refs.contains($0) })
-            state.clearMany(refs, next: next)
+    private func card(_ item: FeedItem, _ feed: [FeedItem], chosen: Set<ItemRef>, compact: Bool, sectors: [String]) -> some View {
+        let ref = item.ref
+        // What an action on this card carries: every picked card when it's one of them, else just itself.
+        let carried = { chosen.contains(ref) ? state.chosen(in: feed) : [ref] }
+        return LibraryCard(item: item, highlighted: state.selection == ref, ticked: picking ? chosen.contains(ref) : nil, inBin: inBin,
+                           showSector: state.sector == nil, compact: compact, showPreview: showPreviews,
+                           hovered: state.debugHover == ref, lifted: state.debugLift == ref || state.dragging.contains(ref),
+                           dragCount: state.dragging.count, sectors: sectors,
+                           moveOpen: Binding(get: { movingCard == ref }, set: { if !$0, movingCard == ref { movingCard = nil } }),
+                           onOpen: { pick(item, in: feed) },
+                           onStar: { library.setStarred(ref.id, !item.starred) },
+                           onClear: { withAnimation(LibMotion.reflow) { state.clear(ref, next: neighbor(ref, feed)) } },
+                           onRestore: { withAnimation(LibMotion.reflow) { state.restore(ref, next: neighbor(ref, feed)) } },
+                           onForever: { deleteForever(ref, next: neighbor(ref, feed)) },
+                           onMove: { moveItems(carried(), to: $0) },
+                           onDragStart: { if !inBin { state.dragging = carried() } },
+                           onPointerBack: { if !state.dragging.isEmpty { state.dragging = [] } })
+    }
+
+    @ViewBuilder
+    private func emptyPage(blank: Bool) -> some View {
+        if blank {
+            EmptyNote(text: "Highlight text anywhere to ask Merlin.\nScreenshots you take show up here too.", glyph: .spark, line: "Nothing here yet") {
+                Button(action: onNewChat) { Text("Start a new chat").primaryButtonLook(height: 28) }.buttonStyle(LibPressStyle())
+            }
+        } else if !state.query.isEmpty {
+            EmptyNote(text: "Nothing matches “\(state.query)”.", line: "No results", symbol: "magnifyingglass") {
+                Button { state.query = ""; pageFocused = true } label: { Text("Clear search").primaryButtonLook(height: 28) }.buttonStyle(LibPressStyle())
+                if state.sector != nil || state.kind != nil {
+                    Button { state.sector = nil; state.kind = nil } label: { Text("Search everything").secondaryButtonLook() }.buttonStyle(LibPressStyle())
+                }
+            }
+        } else if inBin {
+            EmptyNote(text: "Things you delete wait here first.", line: state.kind == nil ? "The Bin is empty" : "None of these in the Bin", symbol: "trash") {}
+        } else {
+            switch state.kind {
+            case .chat: EmptyNote(text: Settings.shared.saveHistory ? "Chats show up here when you close them." : "Save history is off in Settings, so chats are not kept.", line: "No chats here", symbol: "bubble.left") {}
+            case .note: EmptyNote(text: "Tap Keep under an answer to save it.", line: "No notes here", symbol: "bookmark") {}
+            case .screenshot:
+                EmptyNote(text: Settings.shared.saveScreenshots ? "Screenshots you take show up here." : "Saving screenshots is off in Settings.",
+                          line: "No screenshots here", symbol: "camera") {}
+            case nil: EmptyNote(text: "Use Move to… on a card to file it here.", line: "Nothing in \(state.sector ?? "here")", symbol: "tray") {}
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var toast: some View {
+        if let toast = state.toast {
+            UndoBar(toast: toast, onUndo: { state.undo(toast) }, onClose: { withAnimation(DashboardProbe.enabled ? nil : .default) { state.toast = nil } })
+                .frame(maxWidth: 420)
+                .padding(16)
+                .transition(DashboardProbe.enabled ? AnyTransition.identity
+                            : LibMotion.reduce ? .opacity : .move(edge: .bottom).combined(with: .opacity)) // (a test needs it where it ends up, at once)
+        }
+    }
+
+    // MARK: Clicks and keys
+
+    /// A text box has the keyboard, so arrows, digits and Delete belong to it.
+    /// (The Library's own window is asked, too: it can have the keyboard while another app is the active one, and `keyWindow` may then be nil.)
+    private var typing: Bool {
+        searchFocused || NSApp.keyWindow?.firstResponder is NSText
+            || NSApp.windows.contains { $0 is LibraryPanel && $0.firstResponder is NSText }
+    }
+
+    /// A click opens the card. While picking with Select it ticks it; with ⌘ it adds or drops the card; with ⇧ it takes everything
+    /// from the last one.
+    private func pick(_ item: FeedItem, in feed: [FeedItem]) {
+        let ref = item.ref
+        let flags = NSApp.currentEvent?.modifierFlags ?? []
+        pageFocused = true
+        if state.selecting {
+            state.toggle(item)
+        } else if flags.contains(.command) && !inBin {
+            var set = state.multi
+            if set.contains(ref) { set.remove(ref) } else { set.insert(ref) }
+            state.selection = ref
+            state.anchor = ref
+            state.multi = set // (last: moving the highlight clears it)
+        } else if flags.contains(.shift), !inBin, let anchor = state.anchor ?? state.selection,
+                  let a = feed.firstIndex(where: { $0.ref == anchor }), let b = feed.firstIndex(where: { $0.ref == ref }) {
+            state.selection = ref
+            state.multi = Set(feed[min(a, b)...max(a, b)].map(\.ref))
+        } else {
+            withAnimation(LibMotion.panel) { state.open(ref) }
+        }
+    }
+
+    private func arrow(_ step: LibGrid.Step, _ feed: [FeedItem]) -> KeyPress.Result {
+        guard !typing else { return .ignored }
+        if openItem != nil {
+            guard step == .left || step == .right else { return .ignored }
+            turnPage(step == .left ? -1 : 1, feed)
+            return .handled
+        }
+        let at = state.selection.flatMap { ref in feed.firstIndex { $0.ref == ref } }
+        guard let to = LibGrid.move(at, step, sizes: Feed.groups(feed).map(\.items.count), columns: columns) else { return .ignored }
+        if !state.selecting { state.multi = [] }
+        state.selection = feed[to].ref
+        state.anchor = feed[to].ref
+        reveal = feed[to].ref
+        return .handled
+    }
+
+    /// Return opens the highlighted card, or ticks it while picking with Select.
+    private func returnKey(_ feed: [FeedItem]) -> KeyPress.Result {
+        guard !typing, openItem == nil, let item = feed.first(where: { $0.ref == state.selection }) else { return .ignored }
+        if state.selecting { state.toggle(item) } else { state.open(item.ref) }
+        return .handled
+    }
+
+    /// 1-9: that sector in the sidebar.
+    private func sectorKey(_ press: KeyPress) -> KeyPress.Result {
+        guard !typing, !inBin, openItem == nil, press.modifiers.isEmpty || press.modifiers == .numericPad, let n = Int(press.characters), n >= 1, n <= sectorRows.count else { return .ignored }
+        openSector(sectorRows[n - 1].name)
+        return .handled
+    }
+
+    /// Moves what's picked, open or highlighted to the Bin. False if there's nothing to move, or we're looking at the Bin.
+    private func moveToBin(in feed: [FeedItem]) -> Bool {
+        guard !inBin else { return false }
+        if state.selecting {
+            guard !state.picked.isEmpty else { return false }
+            state.deletePicked(in: feed)
             return true
         }
-        guard let ref = state.selection, feed.contains(where: { $0.ref == ref }) else { return false }
-        state.clear(ref, next: neighbor(of: ref, in: feed))
+        if !state.multi.isEmpty {
+            state.clearMany(state.chosen(in: feed))
+            return true
+        }
+        guard let ref = state.selection, openItem != nil || feed.contains(where: { $0.ref == ref }) else { return false }
+        let next = neighbor(ref, feed)
+        state.clear(ref, next: next)
+        reveal = next
         return true
     }
 
-    /// The row to show once this one is gone: the next one down, or the one above if it was last.
-    private func neighbor(of ref: ItemRef, in feed: [FeedItem]) -> ItemRef? {
-        guard let i = feed.firstIndex(where: { $0.ref == ref }) else { return nil }
-        if i + 1 < feed.count { return feed[i + 1].ref }
-        return i > 0 ? feed[i - 1].ref : nil
+    private func neighbor(_ ref: ItemRef, _ feed: [FeedItem]) -> ItemRef? { LibGrid.neighbor(of: ref, in: feed.map(\.ref)) }
+
+    // MARK: An item's page
+
+    /// The item `step` places along, or nil at either end.
+    private func beside(_ ref: ItemRef, _ step: Int, _ feed: [FeedItem]) -> ItemRef? {
+        guard let i = feed.firstIndex(where: { $0.ref == ref }), feed.indices.contains(i + step) else { return nil }
+        return feed[i + step].ref
     }
 
-    private func move(_ step: Int, in feed: [FeedItem], _ proxy: ScrollViewProxy) {
-        guard !feed.isEmpty else { return }
-        let current = state.selection.flatMap { ref in feed.firstIndex { $0.ref == ref } }
-        let target = min(max((current ?? (step > 0 ? -1 : feed.count)) + step, 0), feed.count - 1)
-        state.multi = []
-        state.selection = feed[target].ref
-        state.anchor = feed[target].ref
-        withAnimation(.easeOut(duration: 0.12)) { proxy.scrollTo(feed[target].ref) }
+    private func turnPage(_ step: Int, _ feed: [FeedItem]) {
+        guard let ref = state.selection, let to = beside(ref, step, feed) else { return }
+        state.open(to)
+        reveal = to // so the grid is there when you go back
     }
 
-    // MARK: Detail
-
-    private func detailPane(_ feed: [FeedItem]) -> some View {
-        let key = state.multi.count > 1 ? "multi" : (state.selection.map { "\($0.id)" } ?? "none")
-        return ZStack {
-            detailContent(feed)
-                .id(key)
-                .transition(.detailOpen)
+    private func itemPage(_ ref: ItemRef, _ feed: [FeedItem]) -> some View {
+        let next = neighbor(ref, feed)
+        let nav = ItemNav(title: inBin ? "Bin" : state.sector ?? "All items",
+                          onBack: { go { state.opened = false } },
+                          onPrevious: beside(ref, -1, feed) == nil ? nil : { turnPage(-1, feed) },
+                          onNext: beside(ref, 1, feed) == nil ? nil : { turnPage(1, feed) },
+                          onLeaveText: { pageFocused = true })
+        // Moved out of the sector you are sorting: the next one opens, as after a delete.
+        let move: (String) -> Void = { sector in
+            moveItems([ref], to: sector)
+            guard let here = state.sector, sector != here else { return }
+            if let next { state.open(next); reveal = next } else { state.selection = nil }
         }
-        .animation(LibMotion.still ? nil : Motion.animation(Motion.snappy), value: key)
-        .clipped()
-        .background(Ink.surface)
-    }
-
-    @ViewBuilder
-    private func detailContent(_ feed: [FeedItem]) -> some View {
-        let next: ItemRef? = state.selection.flatMap { neighbor(of: $0, in: feed) }
-        if feed.isEmpty && (state.mode == .bin || !state.query.isEmpty) {
-            // The list beside it already says "No results" or "Bin empty"; a second message here would only disagree.
-            // (First, because a pick made before the search is not cleared by it and would otherwise still show.)
-            Color.clear
-        } else if state.multi.count > 1 {
-            let refs = selectedRefs(in: feed)
-            MultiDetail(count: refs.count, movable: refs.filter { $0.kind == .chat || $0.kind == .screenshot }.count,
-                        sectors: library.allSectors, moveRequest: state.moveRequest,
-                        onMove: { moveItems(refs, to: $0) },
-                        onClear: { _ = clearSelected(in: feed) },
-                        onCancel: { state.multi = [] })
-        } else if let ref = state.selection, state.mode == .bin, let item = library.binItem(ref.id) {
-            BinDetail(item: item, daysLeft: library.daysLeft(item),
-                      onRestore: { state.restore(ref, next: next) }, onForever: { state.deleteForever(ref, next: next) })
-        } else if let ref = state.selection, state.mode != .bin, LibraryState.shows(ref.kind, in: state.mode) {
-            liveDetail(ref, next: next)
-        } else if state.mode == .bin {
-            EmptyNote(text: "Pick something to preview it.", line: "Nothing selected", symbol: "trash")
-        } else {
-            EmptyDetail(onNewChat: onNewChat)
-        }
-    }
-
-    @ViewBuilder
-    private func liveDetail(_ ref: ItemRef, next: ItemRef?) -> some View {
-        let move: (String) -> Void = { moveItems([ref], to: $0) }
-        if ref.kind == .chat, let chat = library.chat(ref.id) {
-            ChatDetail(chat: chat, moveRequest: state.moveRequest, onMove: move, onAsk: onAsk, onClear: { state.clear(ref, next: next) })
-        } else if ref.kind == .note, let sheet = library.sheet(ref.id) {
-            SheetDetail(sheet: sheet, initialEditing: SheetDetail.debugStartEditing, onClear: { state.clear(ref, next: next) }).id(sheet.id)
-        } else if ref.kind == .note, let note = library.notes.first(where: { $0.id == ref.id }) {
-            NoteDetail(note: note, moveRequest: state.moveRequest, onAsk: onAsk, onClear: { state.clear(ref, next: next) })
-        } else if ref.kind == .screenshot, let shot = library.screenshot(ref.id) {
-            ScreenshotDetail(shot: shot, moveRequest: state.moveRequest, onMove: move, onAskImage: onAskImage, onClear: { state.clear(ref, next: next) })
-        } else {
-            EmptyNote(text: "Pick something on the left.", glyph: .scan, line: "Nothing selected")
-        }
-    }
-}
-
-// MARK: - The Desk
-
-/// One sector's tile on the Desk.
-struct DeskSector: Identifiable {
-    var name: String
-    var count: Int
-    var last: Date
-    /// Things per week, oldest first, for the last 8 weeks.
-    var weekly: [Int]
-    var id: String { name }
-}
-
-/// What you see with nothing picked: where you left off and your sectors.
-struct DeskView: View {
-    let library: Library
-    let onOpen: (ItemRef) -> Void
-    let onSector: (String) -> Void
-    let onNewChat: () -> Void
-
-    static func sectors(_ library: Library, now: Date = Date()) -> [DeskSector] {
-        var dates: [String: [Date]] = [:]
-        for c in library.chats { dates[c.sector, default: []].append(c.updated) }
-        for n in library.notes { dates[n.sector, default: []].append(n.created) }
-        for s in library.screenshots { dates[s.sector, default: []].append(s.created) }
-        let order = library.allSectors
-        return order.compactMap { name in
-            guard let ds = dates[name], let last = ds.max() else { return nil }
-            var weekly = Array(repeating: 0, count: 8)
-            for d in ds {
-                let weeksAgo = Int(max(0, now.timeIntervalSince(d)) / (7 * 86_400))
-                if weeksAgo < 8 { weekly[7 - weeksAgo] += 1 }
-            }
-            return DeskSector(name: name, count: ds.count, last: last, weekly: weekly)
-        }
-    }
-
-    var body: some View {
-        let recent = Array(library.chats.sorted { $0.updated > $1.updated }.prefix(3))
-        let total = library.chats.count + library.notes.count + library.screenshots.count
-        ScrollView {
-            if total == 0 {
-                EmptyDetail(onNewChat: onNewChat).frame(minHeight: 420)
-            } else {
-                VStack(alignment: .leading, spacing: 32) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        DecodeText("Desk").mDisplayStyle().foregroundStyle(Ink.onSurface).frame(minHeight: 34, alignment: .leading)
-                    }
-                    .bootIn(0)
-                    if !recent.isEmpty {
-                        VStack(alignment: .leading, spacing: 12) {
-                            SectionLabel("Recent", count: recent.count).bootIn(1)
-                            VStack(spacing: 2) {
-                                ForEach(Array(recent.enumerated()), id: \.element.id) { i, chat in
-                                    DeskRow(chat: chat, index: i + 1) { onOpen(ItemRef(kind: .chat, id: chat.id)) }
-                                }
-                            }
-                        }
-                    }
+        let clear = { state.clear(ref, next: next); reveal = next }
+        return Group {
+            if inBin {
+                if let item = library.binItem(ref.id) {
+                    BinDetail(nav: nav, item: item, daysLeft: library.daysLeft(item),
+                              onRestore: { state.restore(ref, next: next) }, onForever: { deleteForever(ref, next: next) })
                 }
-                .frame(maxWidth: 720, alignment: .leading) // a readable column: the title and a row's sector and time stay close
-                .padding(.horizontal, 36).padding(.top, 44).padding(.bottom, 32)
-                .frame(maxWidth: .infinity)
+            } else if ref.kind == .chat, let chat = library.chat(ref.id) {
+                ChatDetail(nav: nav, chat: chat, moveRequest: state.moveRequest, onMove: move, onAsk: onAsk, onClear: clear)
+            } else if ref.kind == .note, let note = library.notes.first(where: { $0.id == ref.id }) {
+                NoteDetail(nav: nav, note: note, onAsk: onAsk, onClear: clear)
+            } else if ref.kind == .screenshot, let shot = library.screenshot(ref.id) {
+                ScreenshotDetail(nav: nav, shot: shot, moveRequest: state.moveRequest, onMove: move, onAskImage: onAskImage, onClear: clear)
             }
         }
-        .background(Ink.surface)
-    }
-}
-
-/// A recent chat as a 44px row: glyph, title, sector, time .
-struct DeskRow: View {
-    let chat: ChatRecord
-    /// Its place in the list: later rows settle in a little after earlier ones (the first five steps only).
-    var index = 0
-    let action: () -> Void
-    @State private var hover = false
-    @State private var shown = LibMotion.still
-
-    var body: some View {
-        let bad = Feed.isBadTitle(chat.title) && !chat.quote.isEmpty
-        Button(action: action) {
-            HStack(spacing: 10) {
-                sectorMark(chat.sector, active: hover)
-                Text(bad ? chat.quote : chat.title).font(.mUI.weight(.medium)).foregroundStyle(Ink.onSurface).lineLimit(1)
-                Spacer(minLength: 8)
-                Text(chat.sector).font(.geist(12, .medium)).foregroundStyle(Ink.outline).lineLimit(1)
-                Text(Feed.ago(chat.updated)).mMetaStyle().foregroundStyle(Ink.outline)
-                    .frame(minWidth: 44, alignment: .trailing)
-            }
-            .padding(.horizontal, 10).frame(height: 44)
-            .rowHoverFill(hover)
-        }
-        .buttonStyle(LibPressStyle())
-        .onHover { hover = $0 }
-        .animation(LibMotion.hover, value: hover)
-        .opacity(shown ? 1 : 0)
-        .offset(y: shown || Motion.reduceMotion ? 0 : 6)
-        .animation(Motion.reduceMotion || LibMotion.still ? nil : .spring(duration: 0.3, bounce: 0).delay(Double(min(index, 5)) * 0.05), value: shown)
-        .onAppear { shown = true }
-        .accessibilityLabel("Open \(chat.title)")
-    }
-}
-
-/// A line that draws itself on, with a dot at today's end that pulses once.
-struct Sparkline: View {
-    let values: [Int]
-    @State private var drawn: CGFloat
-    @State private var pulse = false
-
-    init(values: [Int]) {
-        self.values = values
-        _drawn = State(initialValue: LibMotion.still ? 1 : 0)
-    }
-
-    var body: some View {
-        GeometryReader { g in
-            let w = g.size.width, h = g.size.height
-            let peak = CGFloat(max(1, values.max() ?? 1))
-            let pts: [CGPoint] = values.enumerated().map { i, v in
-                CGPoint(x: w * CGFloat(i) / CGFloat(max(1, values.count - 1)), y: 2 + (h - 4) * (1 - CGFloat(v) / peak))
-            }
-            ZStack {
-                Path { p in p.move(to: CGPoint(x: 0, y: h - 0.5)); p.addLine(to: CGPoint(x: w, y: h - 0.5)) }
-                    .stroke(Ink.edge, lineWidth: 1)
-                Path { p in
-                    guard let f = pts.first else { return }
-                    p.move(to: f)
-                    for q in pts.dropFirst() { p.addLine(to: q) }
-                }
-                .trim(from: 0, to: drawn)
-                .stroke(Ink.onSurface, style: StrokeStyle(lineWidth: 1.25, lineCap: .round, lineJoin: .round))
-                if let last = pts.last {
-                    Circle().fill(Ink.onSurface.opacity(0.3)).frame(width: 4, height: 4)
-                        .scaleEffect(pulse ? 3.4 : 1).opacity(pulse ? 0 : 0.8).position(last)
-                    Circle().fill(Ink.onSurface).frame(width: 4, height: 4).position(last).opacity(drawn >= 1 ? 1 : 0)
-                }
-            }
-        }
-        .onAppear {
-            guard !LibMotion.still else { return }
-            withAnimation(Motion.animation(.easeOut(duration: 0.6))) { drawn = 1 }
-            guard !LibMotion.reduce else { return }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { withAnimation(.easeOut(duration: 0.6)) { pulse = true } }
-        }
-        .accessibilityHidden(true)
     }
 }
 
@@ -1815,105 +1580,49 @@ struct LibPressStyle: ButtonStyle {
 
 // MARK: - Sidebar rows
 
-/// The fill behind the picked row, with a 2px accent bar at its left edge. It's one view that slides from row to row
-/// (matchedGeometryEffect).
+/// The soft fill behind the picked row. It's one view that slides from row to row (matchedGeometryEffect).
 private struct SlidingFill: View {
     let ns: Namespace.ID
     var radius: CGFloat = Theme.Radius.control
-    /// The selection bar is ink everywhere (lime is for the one primary).
-    var bar: Color = Ink.onSurface
 
     var body: some View {
-        ZStack(alignment: .leading) {
-            Ink.high
-            bar.frame(width: 2)
-        }
-        .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
-        .matchedGeometryEffect(id: "selection", in: ns)
+        RoundedRectangle(cornerRadius: radius, style: .continuous).fill(Ink.high)
+            .matchedGeometryEffect(id: "selection", in: ns)
     }
 }
 
-/// "Settings" at the bottom of the sidebar: one line, the height of any nav row. (It replaces the two-line SidebarSettingsRow.)
-struct LibrarySettingsRow: View {
-    var open = false
-    let action: () -> Void
-    @State private var hover = false
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 10) {
-                Image(systemName: open ? "gearshape.fill" : "gearshape").font(.system(size: 12)).frame(width: 18, height: 18)
-                Text("Settings").font(.mUI.weight(open ? .medium : .regular))
-                Spacer(minLength: 0)
-            }
-            .foregroundStyle(open || hover ? Ink.onSurface : Ink.onVariant)
-            .padding(.horizontal, 10).frame(height: 30)
-            .background {
-                if open {
-                    ZStack(alignment: .leading) { Ink.high; Ink.onSurface.frame(width: 2) }
-                        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous))
-                } else if hover {
-                    RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous).fill(Ink.container)
-                }
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .onHover { hover = $0 }
-        .animation(LibMotion.hover, value: hover)
-        .help("Settings: rules, storage, shortcuts")
-        .accessibilityLabel("Settings")
-    }
-}
-
+/// One of the sidebar's own places: All items, the Bin, Settings.
 struct NavRow: View {
     let symbol: String
     let activeSymbol: String
     let title: String
-    let count: Int
-    /// A drawn glyph in place of the symbols.
-    var glyph: GlyphKind?
+    var count = 0
     let active: Bool
     let ns: Namespace.ID
-    /// Shown at the right while the pointer is over the row (the Bin's "Empties after 30 days").
-    var hoverNote: String?
     let action: () -> Void
     @State private var hover = false
 
     var body: some View {
         Button(action: action) {
             HStack(spacing: 10) {
-                Group {
-                    if let glyph {
-                        Glyph(kind: glyph, size: 14, color: active || hover ? Ink.onSurface : Ink.onVariant)
-                    } else {
-                        Image(systemName: active ? activeSymbol : symbol).font(.system(size: 12))
-                    }
-                }
-                .frame(width: 18, height: 18)
-                .foregroundStyle(active || hover ? Ink.onSurface : Ink.onVariant)
+                Image(systemName: active ? activeSymbol : symbol).font(.system(size: 12)).frame(width: 18, height: 18)
                 Text(title).font(.mUI.weight(active ? .medium : .regular))
-                    .foregroundStyle(active || hover ? Ink.onSurface : Ink.onVariant)
                 Spacer(minLength: 0)
-                if let hoverNote, hover {
-                    Text(hoverNote).font(.geist(12, .medium)).foregroundStyle(active ? Ink.onVariant : Ink.outline).transition(.opacity)
-                } else if count > 0 {
-                    Text(String(count)).libCount(active ? Ink.onVariant : Ink.outline)
-                        .contentTransition(.numericText())
-                }
+                if let n = Theme.count(count) { Text(n).libCount(active ? Ink.onVariant : Ink.outline) }
             }
+            .foregroundStyle(active || hover ? Ink.onSurface : Ink.onVariant)
             .padding(.horizontal, 10).frame(height: 30)
             .background {
                 if active { SlidingFill(ns: ns) }
-                else if hover { RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous).fill(Ink.container) }
+                else if hover { RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous).fill(Ink.hover) }
             }
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(LibPressStyle())
         .onHover { hover = $0 }
         .animation(LibMotion.hover, value: hover)
-        .animation(LibMotion.small, value: count)
-        .accessibilityLabel(title)
+        .accessibilityLabel(count > 0 ? "\(title), \(count)" : title)
+        .accessibilityAddTraits(active ? .isSelected : [])
     }
 }
 
@@ -1946,19 +1655,19 @@ struct SectorRow: View {
                         .contentTransition(.numericText())
                 }
             }
-            .padding(.horizontal, 10).frame(height: 28)
+            .padding(.horizontal, 10).frame(height: 30)
             .background {
                 if glow {
-                    // The drop target: the accent wash inside a hairlineStrong frame.
-                    RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous).fill(Ink.wash).padding(1)
-                        .background(RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous).fill(Ink.strong))
+                    // The drop target: the accent wash inside an accent hairline.
+                    RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous).fill(Ink.wash)
+                        .overlay(RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous).strokeBorder(Ink.accent, lineWidth: 1))
                 } else if active { SlidingFill(ns: ns) }
-                else if hover { RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous).fill(Ink.container) }
+                else if hover { RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous).fill(Ink.hover) }
             }
             .scaleEffect(glow && !LibMotion.reduce ? 1.02 : 1)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(LibPressStyle())
         .onHover { hover = $0 }
         .onDrop(of: [.plainText, .text], isTargeted: $targeted) { _ in
             let moved = onDrop()
@@ -1971,7 +1680,8 @@ struct SectorRow: View {
         .animation(LibMotion.hover, value: hover)
         .animation(LibMotion.small, value: glow)
         .animation(LibMotion.small, value: count)
-        .accessibilityLabel("Sector \(name)")
+        .accessibilityLabel("Sector \(name), \(count)")
+        .accessibilityAddTraits(active ? .isSelected : [])
     }
 }
 
@@ -1987,262 +1697,97 @@ struct NewSectorRow: View {
                 Text("New sector").font(.mUI)
                 Spacer(minLength: 0)
             }
-            .foregroundStyle(hover ? Ink.onSurface : Ink.onVariant)
-            .padding(.horizontal, 10).frame(height: 28)
+            .foregroundStyle(hover ? Ink.onSurface : Ink.outline)
+            .padding(.horizontal, 10).frame(height: 30)
             .rowHoverFill(hover)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(LibPressStyle())
         .onHover { hover = $0 }
         .animation(LibMotion.hover, value: hover)
-        .opacity(LibraryHooks.openSectorEditor == nil ? 0.6 : 1)
         .accessibilityLabel("New sector")
-    }
-}
-
-// MARK: - Rows
-
-/// One row in a list: the title with the time at the right, then a line of the answer. The sector's glyph leads it (unless the list is
-/// already one sector). The trash button shows on hover or when the row is picked; in the Bin, Restore is always there and
-/// Delete forever is in the alert colour.
-struct FeedCard: View {
-    let item: FeedItem
-    let selected: Bool
-    /// Exactly one row is picked (the sliding indicator belongs to it); false while several are.
-    let lone: Bool
-    /// Select mode: a checkbox leads the row and a click ticks it.
-    var checkMode = false
-    /// Stars or unstars the chat.
-    var onStar: () -> Void = {}
-    let showKind: Bool
-    let inBin: Bool
-    let hideMark: Bool
-    var hovered = false
-    var lifted = false
-    var dragCount = 1
-    let index: Int
-    let ns: Namespace.ID
-    let sectors: [String]
-    let onSelect: () -> Void
-    let onClear: () -> Void
-    let onRestore: () -> Void
-    let onForever: () -> Void
-    let onMove: (String) -> Void
-    let onDragStart: () -> Void
-    let onPointerBack: () -> Void
-    @State private var hover = false
-    @AppStorage("libraryRowDensity") private var density = LibraryRowDensity.comfortable.rawValue
-    @AppStorage("libraryShowPreviews") private var showPreviews = false
-
-    var body: some View {
-        let pointerOver = hover || hovered
-        ZStack(alignment: .bottomTrailing) {
-            Button(action: onSelect) { content }.buttonStyle(.plain).probe("card:\(item.ref.id)")
-            HStack(spacing: 6) {
-                if inBin {
-                    Button(action: onRestore) {
-                        Text("Restore").secondaryButtonLook(height: 24)
-                    }
-                    .buttonStyle(LibPressStyle()).help("Put it back where it was").accessibilityLabel("Restore").probe("restore:\(item.ref.id)")
-                    FeedCardButton(symbol: "xmark.bin", help: "Delete forever", danger: true, alwaysDanger: true, probe: "forever:\(item.ref.id)", action: onForever)
-                } else if !checkMode {
-                    if item.ref.kind == .chat {
-                        FeedCardButton(symbol: item.starred ? "star.fill" : "star", help: item.starred ? "Unstar" : "Star (keeps it at the top and safe from delete)",
-                                       probe: "star:\(item.ref.id)", action: onStar)
-                            .opacity(pointerOver || item.starred ? 1 : 0).allowsHitTesting(pointerOver || item.starred)
-                    }
-                    if !item.starred {
-                        FeedCardButton(symbol: "trash", help: "Move to Bin", danger: true, probe: "clear:\(item.ref.id)", action: onClear)
-                            .opacity(pointerOver ? 1 : 0).allowsHitTesting(pointerOver)
-                    }
-                }
-            }
-            .padding(.trailing, 12).padding(.bottom, inBin ? 6 : 5)
-        }
-        .background {
-            if selected && lone { SlidingFill(ns: ns) }
-            else if selected { RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous).fill(Ink.high) }
-            else if lifted { RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous).fill(Ink.high) }
-            else if hover || hovered { RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous).fill(Ink.container) }
-        }
-        .padding(.horizontal, 6)
-        .scaleEffect(lifted && !LibMotion.reduce ? 1.02 : 1)
-        .shadow(color: .black.opacity(lifted ? 0.28 : 0), radius: lifted ? 12 : 0, y: lifted ? 5 : 0)
-        .zIndex(lifted ? 1 : 0)
-        .modifier(BootIn(index: index, rise: 8))
-        .onHover { inside in
-            hover = inside
-            if inside { onPointerBack() }
-        }
-        .animation(LibMotion.hover, value: hover)
-        .animation(LibMotion.small, value: lifted)
-        .onDrag {
-            onDragStart()
-            return NSItemProvider(object: item.title as NSString)
-        } preview: {
-            DragChip(item: item, count: dragCount)
-        }
-        .contextMenu {
-            if inBin {
-                Button("Restore", action: onRestore)
-                Button("Delete forever", role: .destructive, action: onForever)
-            } else {
-                Button("Open", action: onSelect)
-                Button("Copy question") {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(item.title, forType: .string)
-                }
-                if item.ref.kind == .chat || item.ref.kind == .screenshot {
-                    Menu("Move to…") {
-                        ForEach(sectors, id: \.self) { s in
-                            Button { onMove(s) } label: {
-                                if s == item.sector { Label(s, systemImage: "checkmark") } else { Text(s) }
-                            }
-                        }
-                    }
-                }
-                Divider()
-                if item.ref.kind == .chat {
-                    Button(item.starred ? "Unstar" : "Star", action: onStar)
-                }
-                if item.starred {
-                    Button("Move to Bin") {}.disabled(true) // protected until you unstar it
-                } else {
-                    Button("Move to Bin", role: .destructive, action: onClear)
-                }
-            }
-        }
-    }
-
-    private var content: some View {
-        let head = item.headline
-        let compact = density == LibraryRowDensity.compact.rawValue
-        let lead: CGFloat = hideMark ? 0 : 24
-        let starAtRest = item.starred && item.ref.kind == .chat && !checkMode && !inBin
-        return HStack(alignment: .top, spacing: 10) {
-            if checkMode {
-                // A starred chat can't be ticked: it shows its star where the box would be.
-                Group {
-                    if item.starred {
-                        Image(systemName: "star.fill").foregroundStyle(Ink.outline)
-                    } else {
-                        MerlinDoneBadge(on: selected, size: 16)
-                    }
-                }
-                .font(.system(size: 14)).frame(width: 18).padding(.top, 1)
-                .help(item.starred ? "Starred, so it can't be deleted" : "")
-            }
-            if let thumb = item.thumb { ScreenshotThumb(url: thumb, height: 40).padding(.top, 1) }
-            VStack(alignment: .leading, spacing: compact ? 1 : 3) {
-                HStack(spacing: 6) {
-                    if !hideMark {
-                        sectorMark(item.sector.isEmpty ? "Other" : item.sector, active: hover || selected || hovered)
-                    }
-                    if showKind {
-                        Image(systemName: item.symbol).font(.system(size: 9, weight: .semibold)).foregroundStyle(Ink.outline).help(item.kindName)
-                    }
-                    Text(head.text)
-                        .font(head.quoted ? .geistItalic(13) : .mUI.weight(.semibold))
-                        .foregroundStyle(Ink.onSurface).lineLimit(1)
-                    Spacer(minLength: 6)
-                    if item.starred && !checkMode && item.ref.kind != .chat { // a chat's star is the clickable one at the card's corner
-                        Image(systemName: "star.fill").font(.system(size: 10)).foregroundStyle(selected ? Ink.onVariant : Ink.outline).help("Starred")
-                    }
-                    if item.quizzed {
-                        // Steps aside while the hover buttons use that corner.
-                        Image(systemName: "questionmark.circle").font(.system(size: 10)).foregroundStyle(selected ? Ink.onVariant : Ink.outline).help("Quizzed")
-                            .opacity((hover || hovered) && !inBin && !starAtRest ? 0 : 1)
-                    }
-                    // The action buttons take the time's place while the pointer is over the row. (The old "↵" hint sat in this
-                    // gap and ran into the star, so it is gone; the gap stays as room for the buttons.) A starred chat shows its
-                    // star at rest, so its time moves left of it.
-                    Color.clear.frame(width: 10, height: 1)
-                    Text(Feed.ago(item.date)).mMetaStyle().foregroundStyle(selected ? Ink.onVariant : Ink.outline)
-                        .padding(.trailing, starAtRest ? 30 : 0)
-                        .opacity((hover || hovered) && !inBin && !starAtRest ? 0 : 1)
-                }
-                if showPreviews && !item.snippet.isEmpty {
-                    Text(item.snippet).font(.mUI).foregroundStyle(Ink.onVariant).lineLimit(1)
-                        .padding(.trailing, inBin ? 0 : 66) // clear of the two hover buttons
-                        .padding(.leading, lead)
-                }
-                if let left = item.daysLeft {
-                    Text("\(left) day\(left == 1 ? "" : "s") left").font(.geist(12, .semibold)).foregroundStyle(left <= 3 ? Ink.error : (selected ? Ink.onVariant : Ink.outline))
-                        .frame(height: 24, alignment: .leading)
-                        .padding(.leading, lead)
-                }
-            }
-        }
-        .padding(.leading, 12).padding(.trailing, 12).padding(.vertical, compact ? 6 : 10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .contentShape(Rectangle())
-    }
-}
-
-/// What the pointer carries while you drag a row: a small raised label, with a count for several.
-struct DragChip: View {
-    let item: FeedItem
-    let count: Int
-
-    var body: some View {
-        HStack(spacing: 7) {
-            sectorMark(item.sector.isEmpty ? "Other" : item.sector, active: true)
-            Text(item.headline.text).font(.mUI.weight(.medium)).foregroundStyle(Ink.onSurface).lineLimit(1)
-            if count > 1 {
-                Text(String(count)).font(.geist(12, .semibold)).foregroundStyle(Ink.onSurface)
-                    .padding(.horizontal, 5).padding(.vertical, 1)
-                    .background(RoundedRectangle(cornerRadius: Theme.Radius.chip, style: .continuous).fill(Ink.strong))
-            }
-        }
-        .padding(.horizontal, 12).padding(.vertical, 8)
-        .frame(maxWidth: 260)
-        .boxed(Ink.high, radius: Theme.Radius.chip, border: Ink.strong)
-    }
-}
-
-/// The button on the right of a row.
-struct FeedCardButton: View {
-    let symbol: String
-    let help: String
-    var danger = false
-    /// Drawn in the alert colour even at rest (the Bin's Delete forever).
-    var alwaysDanger = false
-    var tint: Color?
-    var probe: String?
-    let action: () -> Void
-    @State private var hover = false
-
-    var body: some View {
-        Button(action: action) {
-            Image(systemName: symbol).font(.system(size: 12, weight: .medium))
-                .foregroundStyle(alwaysDanger ? Ink.error : (hover ? (danger ? Ink.error : (tint ?? Ink.onSurface)) : Ink.onVariant))
-                .frame(width: 24, height: 24)
-                .background(RoundedRectangle(cornerRadius: Theme.Radius.chip, style: .continuous).fill(hover ? (danger ? Ink.error.opacity(0.14) : Ink.strong) : .clear))
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .onHover { hover = $0 }
-        .animation(.easeOut(duration: 0.12), value: hover)
-        .help(help)
-        .accessibilityLabel(help)
-        .probe(probe)
     }
 }
 
 // MARK: - Detail pieces
 
-/// The strip across the top of a page: the sector (click to move it), where it came from and when, then the actions on the right.
-struct DetailHeader<Before: View, After: View>: View {
+/// The way around an item page: back to the grid, and to the items either side of this one.
+struct ItemNav {
+    /// Where back goes: "All items", a sector, "Bin".
+    var title: String
+    var onBack: () -> Void
+    /// Nil at the first and the last item.
+    var onPrevious: (() -> Void)?
+    var onNext: (() -> Void)?
+    /// Esc in a text box on the page: the page takes the keyboard back (a second Esc then closes it).
+    var onLeaveText: () -> Void = {}
+}
+
+/// The bar across the top of an item page: back, then the sector (click to move it) and the actions, then previous and next.
+struct DetailHeader<Actions: View>: View {
+    let nav: ItemNav
     let sector: String
-    var app = ""
-    let when: Date
     /// ⌘⇧M bumps this to open Move to….
     var moveRequest = 0
     /// nil when this can't be filed somewhere else (a note, a thing in the Bin).
     var onMove: ((String) -> Void)?
-    @ViewBuilder var before: Before
-    @ViewBuilder var after: After
+    @ViewBuilder var actions: Actions
     @State private var moveOpen = false
-    @State private var hover = false
+    @State private var pillHover = false
+    @State private var backHover = false
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Button(action: nav.onBack) {
+                HStack(spacing: 6) {
+                    Image(systemName: "chevron.left").font(.system(size: 10, weight: .semibold))
+                    Text(nav.title).font(.mUI.weight(.medium)).lineLimit(1)
+                }
+                .foregroundStyle(backHover ? Ink.onSurface : Ink.onVariant)
+                .padding(.horizontal, 8).frame(height: 28)
+                .rowHoverFill(backHover)
+            }
+            .buttonStyle(LibPressStyle())
+            .onHover { backHover = $0 }
+            .animation(LibMotion.hover, value: backHover)
+            .help("Back to the grid (Esc)")
+            .accessibilityLabel("Back to \(nav.title)")
+            .probe("item-back")
+            Spacer(minLength: 8)
+            if onMove != nil {
+                Button { moveOpen = true } label: { sectorName(chevron: true).pillLook(height: 28, hovering: pillHover) }
+                    .buttonStyle(LibPressStyle())
+                    .onHover { pillHover = $0 }
+                    .help("Move to another sector (\(ShortcutCommand.libraryMove.hint))")
+                    .accessibilityLabel("Sector \(sector). Move to another")
+                    .popover(isPresented: $moveOpen, arrowEdge: .bottom) {
+                        MovePicker(current: sector) { moveOpen = false; onMove?($0) }
+                    }
+            } else {
+                sectorName(chevron: false).padding(.trailing, 4).accessibilityLabel("Sector \(sector)")
+            }
+            actions
+            VLine().frame(height: 18).padding(.horizontal, 4)
+            BarIconButton(symbol: "chevron.left", help: "Previous item (←)") { nav.onPrevious?() }.disabled(nav.onPrevious == nil)
+            BarIconButton(symbol: "chevron.right", help: "Next item (→)") { nav.onNext?() }.disabled(nav.onNext == nil)
+        }
+        .padding(.leading, 16).padding(.trailing, 24)
+        .frame(height: 60)
+        .overlay(alignment: .bottom) { HLine() }
+        .onChange(of: moveRequest) { _, _ in if onMove != nil { moveOpen = true } }
+    }
+
+    private func sectorName(chevron: Bool) -> some View {
+        HStack(spacing: 6) {
+            sectorMark(sector, active: moveOpen)
+            Text(sector).font(.geist(12, .semibold)).foregroundStyle(Ink.onSurface).lineLimit(1).frame(maxWidth: 150).fixedSize()
+            if chevron { Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold)).foregroundStyle(Ink.outline) }
+        }
+    }
+}
+
+/// One quiet line under an item's title: where it came from and when.
+struct DetailMeta: View {
+    let parts: [String]
 
     /// "Today 20:21", "Yesterday 09:05", "Mon 20:21", "12 Oct 20:21": one sans string.
     static func whenText(_ date: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
@@ -2255,48 +1800,9 @@ struct DetailHeader<Before: View, After: View>: View {
     }
 
     var body: some View {
-        HStack(spacing: 10) {
-            Button { if onMove != nil { moveOpen = true } } label: {
-                HStack(spacing: 6) {
-                    sectorMark(sector, active: moveOpen)
-                    Text(sector).font(.mUI.weight(.medium)).foregroundStyle(Ink.onSurface).lineLimit(1)
-                    if onMove != nil { Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold)).foregroundStyle(Ink.outline) }
-                }
-                .padding(.horizontal, 8).frame(height: 24)
-                .boxed(Ink.low, radius: Theme.Radius.chip)
-                .fixedSize()
-            }
-            .buttonStyle(LibPressStyle())
-            .layoutPriority(2)
-            .help(onMove != nil ? "Move to another sector" : sector)
-            .accessibilityLabel("Sector \(sector)")
-            if !app.isEmpty {
-                Text(app).font(.mUI).foregroundStyle(Ink.onVariant).lineLimit(1)
-                Text("·").foregroundStyle(Ink.outline)
-            }
-            Text(Self.whenText(when))
-                .font(.geist(12, .medium)).foregroundStyle(Ink.outline).lineLimit(1)
-            Spacer(minLength: 8)
-            HStack(spacing: 2) {
-                before
-                if let onMove {
-                    BarIconButton(symbol: "folder", help: "Move to… (\(ShortcutCommand.libraryMove.hint))") { moveOpen = true }
-                        .popover(isPresented: $moveOpen, arrowEdge: .bottom) {
-                            MovePicker(current: sector) { moveOpen = false; onMove($0) }
-                        }
-                }
-                after
-            }
-            .opacity(hover || LibMotion.still ? 1 : 0.55)
-            .animation(LibMotion.hover, value: hover)
-        }
-        .padding(.horizontal, 20)
-        .frame(height: 52)
-        .padding(.top, 6)
-        .background(Ink.lowest)
-        .overlay(alignment: .bottom) { HLine() }
-        .onHover { hover = $0 }
-        .onChange(of: moveRequest) { _, _ in if onMove != nil { moveOpen = true } }
+        Text(parts.filter { !$0.isEmpty }.joined(separator: " · "))
+            .font(.geist(12, .medium)).foregroundStyle(Ink.outline).lineLimit(1)
+            .padding(.top, -14) // close to the title it belongs to (the page's own gap is 20)
     }
 }
 
@@ -2329,7 +1835,8 @@ struct MovePicker: View {
         }
         .padding(8)
         .frame(width: 220)
-        .background(Ink.side)
+        .background(Ink.solid)
+        .presentationBackground(Ink.solid)
     }
 }
 
@@ -2346,7 +1853,7 @@ private struct MovePickerRow: View {
                 sectorMark(name, active: hover)
                 Text(name).font(.mUI).foregroundStyle(Ink.onSurface).lineLimit(1)
                 Spacer(minLength: 0)
-                if current { MerlinDoneBadge(on: true, size: 14) }
+                if current { MerlinDoneBadge(on: true, size: 14, mark: Ink.solid) }
             }
             .padding(.horizontal, 10).frame(height: 28)
             .rowHoverFill(hover)
@@ -2356,59 +1863,15 @@ private struct MovePickerRow: View {
     }
 }
 
-/// Several rows picked: what you can do with them all at once.
-struct MultiDetail: View {
-    let count: Int
-    let movable: Int
-    let sectors: [String]
-    let moveRequest: Int
-    let onMove: (String) -> Void
-    let onClear: () -> Void
-    let onCancel: () -> Void
-    @State private var moveOpen = false
-
-    var body: some View {
-        VStack(spacing: 18) {
-            VStack(spacing: 6) {
-                Text(String(count)).font(.geist(34, .semibold)).monospacedDigit().foregroundStyle(Ink.onSurface)
-                    .contentTransition(.numericText()).animation(LibMotion.small, value: count)
-                Text("Selected").mLabelStyle()
-                Text("Drag them onto a sector in the sidebar, or use the buttons.")
-                    .font(.mUI).foregroundStyle(Ink.onVariant).multilineTextAlignment(.center).padding(.top, 4)
-            }
-            HStack(spacing: 8) {
-                Button { moveOpen = true } label: {
-                    Label("Move to…", systemImage: "folder").primaryButtonLook(height: 28)
-                }
-                .buttonStyle(LibPressStyle()).disabled(movable == 0)
-                .popover(isPresented: $moveOpen, arrowEdge: .bottom) { MovePicker(current: nil) { moveOpen = false; onMove($0) } }
-                Button(action: onClear) {
-                    Label("Move to Bin", systemImage: "trash").secondaryButtonLook(height: 28, tint: Ink.error)
-                }
-                .buttonStyle(LibPressStyle())
-                Button(action: onCancel) {
-                    Text("Clear selection").font(.mUI).foregroundStyle(Ink.onVariant).padding(.horizontal, 10).frame(height: 28)
-                }
-                .buttonStyle(.plain)
-            }
-            if movable < count {
-                Text("\(count - movable) can't be filed under a sector (notes stay where they are).")
-                    .font(.mUI).foregroundStyle(Ink.outline)
-            }
-        }
-        .padding(30)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .onChange(of: moveRequest) { _, _ in if movable > 0 { moveOpen = true } }
-    }
-}
-
-/// An empty list or page: a status glyph and one mono line ("Bin empty"), then a sentence of help.
-struct EmptyNote: View {
+/// An empty page: a glyph, one line saying what's so ("The Bin is empty"), a sentence of help, and what to do about it.
+struct EmptyNote<Actions: View>: View {
     let text: String
     var glyph: GlyphKind = .scan
     var line: String?
     /// An SF Symbol drawn instead of the animated glyph (a still icon for a state that must not read as "loading").
     var symbol: String?
+    /// What to do about it.
+    @ViewBuilder var actions: Actions
 
     var body: some View {
         VStack(spacing: 12) {
@@ -2420,87 +1883,38 @@ struct EmptyNote: View {
                     Glyph(kind: glyph, size: 40, color: Ink.onVariant, animated: true)
                 }
             }
-            .bootIn(0)
-            if let line { Text(line).mLabelStyle().bootIn(1) }
-            Text(text).font(.mUI).foregroundStyle(Ink.outline).multilineTextAlignment(.center).bootIn(2)
+            if let line { Text(line).font(.geist(14, .semibold)).foregroundStyle(Ink.onSurface) }
+            Text(text).font(.mUI).foregroundStyle(Ink.onVariant).multilineTextAlignment(.center)
+            HStack(spacing: 8) { actions }.padding(.top, 4)
         }
         .padding(30)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
-/// Nothing picked: one line of help, one action.
-struct EmptyDetail: View {
-    let onNewChat: () -> Void
-
-    var body: some View {
-        VStack(spacing: 14) {
-            Glyph(kind: .spark, size: 40, color: Ink.onSurface, animated: true).bootIn(0)
-            Text("Nothing yet").mLabelStyle().bootIn(1)
-            Text("Highlight text anywhere to ask, or press ⌥⇧⇥ for a new chat.")
-                .font(.mUI).foregroundStyle(Ink.onVariant).multilineTextAlignment(.center).bootIn(2)
-            Button(action: onNewChat) {
-                Text("Start a new chat").primaryButtonLook(height: 28)
-            }
-            .buttonStyle(LibPressStyle()).accessibilityLabel("Start a new chat").bootIn(3)
-        }
-        .padding(30)
-        .frame(maxWidth: 440).frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-}
-
-
-/// A small square icon button with a tooltip.
+/// A small round icon button with a tooltip, like the card's header buttons.
 struct BarIconButton: View {
     let symbol: String
     let help: String
     var danger = false
-    var tint: Color?
     let action: () -> Void
     @State private var hover = false
+    @Environment(\.isEnabled) private var enabled
 
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol).font(.system(size: 12))
-                .foregroundStyle(hover ? (danger ? Ink.error : (tint ?? Ink.onSurface)) : Ink.outline)
-                .frame(width: 26, height: 26)
-                .background(RoundedRectangle(cornerRadius: Theme.Radius.chip, style: .continuous).fill(hover ? (danger ? Ink.error.opacity(0.14) : Ink.container) : .clear))
-                .contentShape(Rectangle())
+                .foregroundStyle(hover && enabled ? (danger ? Ink.error : Ink.onSurface) : Ink.onVariant)
+                .roundOutline(size: 28, hovering: hover && enabled && !danger)
+                .background(Circle().fill(hover && enabled && danger ? Ink.error.opacity(0.14) : .clear))
+                .opacity(enabled ? 1 : 0.4)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(LibPressStyle())
         .onHover { hover = $0 }
         .help(help)
         .accessibilityLabel(help)
     }
 }
-
-/// All · Chats · Notes · Shots.
-struct KindPicker: View {
-    @Binding var kind: BinItem.Kind?
-
-    private var options: [(label: String, value: BinItem.Kind?)] {
-        [("All", nil), ("Chats", .chat), ("Notes", .note), ("Shots", .screenshot)]
-    }
-
-    var body: some View {
-        HStack(spacing: 2) {
-            ForEach(options, id: \.label) { option in
-                let on = kind == option.value
-                Button { withAnimation(LibMotion.small) { kind = option.value } } label: {
-                    Text(option.label).font(.geist(12, .semibold)).foregroundStyle(on ? Ink.onSurface : Ink.onVariant)
-                        .padding(.horizontal, 7).padding(.vertical, 4)
-                        .background(RoundedRectangle(cornerRadius: Theme.Radius.chip, style: .continuous).fill(on ? Ink.high : .clear))
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Show \(option.label)")
-            }
-        }
-        .padding(2)
-        .boxed(Ink.low, radius: Theme.Radius.chip)
-    }
-}
-
 
 /// "Chat moved to the Bin · Undo".
 struct UndoBar: View {
@@ -2514,47 +1928,38 @@ struct UndoBar: View {
             Text(toast.text).font(.mUI).foregroundStyle(Ink.onSurface).lineLimit(1)
             Spacer(minLength: 6)
             if !toast.undo.isEmpty {
-                Button("Undo", action: onUndo)
-                    .buttonStyle(.plain).font(.mUI.weight(.semibold)).foregroundStyle(Ink.onSurface)
+                Button(action: onUndo) { Text("Undo").font(.mUI.weight(.semibold)).pillLook(height: 24) }
+                    .buttonStyle(.plain)
                     .accessibilityLabel("Undo").probe("undo")
             }
-            Button(action: onClose) { Image(systemName: "xmark").font(.system(size: 10, weight: .semibold)).foregroundStyle(Ink.outline) }
-                .buttonStyle(.plain).accessibilityLabel("Dismiss")
+            Button(action: onClose) { Image(systemName: "xmark").font(.system(size: 10, weight: .semibold)).foregroundStyle(Ink.onVariant).roundOutline(size: 22) }
+                .buttonStyle(.plain).help("Dismiss").accessibilityLabel("Dismiss")
         }
-        .padding(.horizontal, 12).padding(.vertical, 9)
-        .boxed(Ink.high, radius: Theme.Radius.chip, border: Ink.strong)
+        .padding(.horizontal, 12).padding(.vertical, 7)
+        .boxed(Ink.solid, radius: Theme.Radius.container)
+        .environment(\.colorScheme, .dark) // UndoToast shows it in its own panel
     }
 }
 
 
-/// A small rectangular tag (radius 4): the sector with its glyph, an app, an outcome.
+/// A small rectangular tag.
 struct Chip: View {
-    enum Tone { case primary, neutral }
     let text: String
-    var tone: Tone = .neutral
-    /// A sector name: its glyph leads the tag.
-    var sector: String?
 
     var body: some View {
-        HStack(spacing: 5) {
-            if let sector { sectorGlyph(sector, size: 12) }
-            Text(text).font(.geist(12, .semibold)).lineLimit(1)
-        }
-        .foregroundStyle(tone == .primary ? Ink.onSurface : Ink.onVariant)
-        .padding(.horizontal, 7).padding(.vertical, 3)
-        .boxed(tone == .primary ? Ink.high : Ink.low, radius: Theme.Radius.chip)
+        Text(text).font(.geist(12, .semibold)).lineLimit(1)
+            .foregroundStyle(Ink.onVariant)
+            .padding(.horizontal, 7).padding(.vertical, 3)
+            .boxed(Ink.low, radius: Theme.Radius.chip)
     }
 }
 
-/// The highlighted passage: a 2px accent bar, the quote in Geist Italic, and a mono "SELECTION · App" label.
+/// The highlighted passage: a quiet bar and the quote in Geist Italic.
 struct Callout: View {
     let text: String
-    var app = ""
-    /// (Kept for callers: the bar needs no sweep.)
-    var sweep = false
 
     var body: some View {
-        QuoteMark(text: text, label: app.isEmpty ? "Selection" : "Selection · \(app)", animated: false, lines: 6)
+        QuoteMark(text: text, label: "Selection", animated: false, lines: 6)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
@@ -2562,6 +1967,7 @@ struct Callout: View {
 /// The box along the bottom of a page: type something and it starts a chat about this page.
 struct PromptBar: View {
     let placeholder: String
+    var onLeave: () -> Void = {}
     let onSend: (String) -> Void
     @State private var text = ""
     @FocusState private var focused: Bool
@@ -2576,47 +1982,39 @@ struct PromptBar: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            TextField(placeholder, text: $text)
+            TextField("", text: $text)
                 .textFieldStyle(.plain).font(.mUI).foregroundStyle(Ink.onSurface)
+                .quietPrompt(placeholder, shown: text.isEmpty, font: .mUI)
+                .accessibilityLabel(placeholder)
                 .focused($focused)
-                .padding(.horizontal, 12).frame(height: 34)
-                .libField(focused: focused)
                 .onSubmit(send)
+                .onKeyPress(.escape) { focused = false; onLeave(); return .handled } // keeps what you typed
             Button(action: send) {
-                HStack(spacing: 5) {
-                    Text("Send")
-                    Image(systemName: "arrow.up").font(.system(size: 10, weight: .semibold))
-                }
-                .font(.mUI.weight(.medium))
-                .foregroundStyle(ready ? Ink.onAccent : Ink.outline)
-                .padding(.horizontal, 12).frame(height: 34)
-                .background {
-                    // Ghost while empty (hairline only, two fills); accent fill once there is text.
-                    ZStack {
-                        RoundedRectangle(cornerRadius: Theme.Radius.chip, style: .continuous).fill(ready ? Ink.accent : Ink.edge)
-                        RoundedRectangle(cornerRadius: Theme.Radius.chip, style: .continuous).fill(ready ? Ink.accent : Ink.lowest).padding(1)
-                    }
-                }
-                .animation(Motion.animation(Motion.quick), value: ready)
+                CardSendFace(enabled: ready)
+                    .animation(Motion.animation(Motion.quick), value: ready)
             }
-            .buttonStyle(.plain).disabled(!ready)
+            .buttonStyle(LibPressStyle()).disabled(!ready)
             .help("Starts a chat about this").accessibilityLabel("Send")
         }
-        .padding(12)
-        .background(Ink.lowest)
+        .padding(.leading, 16).padding([.trailing, .vertical], 5)
+        .libField(focused: focused)
+        .frame(maxWidth: 720) // the width of the text above it
+        .padding(.horizontal, 24).padding(.vertical, 12)
+        .frame(maxWidth: .infinity)
         .overlay(alignment: .top) { HLine() }
     }
 }
 
 /// A page's centered column.
 struct Page<Content: View>: View {
+    var width: CGFloat = 720
     @ViewBuilder var content: Content
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) { content }
-                .frame(maxWidth: 720, alignment: .leading)
-                .padding(.horizontal, 24).padding(.vertical, 26)
+                .frame(maxWidth: width, alignment: .leading)
+                .padding(.horizontal, 24).padding(.vertical, 28)
                 .frame(maxWidth: .infinity)
         }
     }
@@ -2629,26 +2027,25 @@ struct Page<Content: View>: View {
 struct LibraryTurn: View {
     let question: String
     let answer: String
-    let speech: SpeechStore
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(question).font(.geist(14, .semibold)).foregroundStyle(Ink.onSurface).textSelection(.enabled)
-            }
-            AnswerView(text: answer, streaming: false, speech: speech)
+        VStack(alignment: .leading, spacing: 12) {
+            QuestionBubble(text: question).textSelection(.enabled) // the same two sides as in the chat itself
+                .padding(.leading, 120)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+            AnswerView(text: answer, streaming: false)
         }
     }
 }
 
 struct ChatDetail: View {
+    let nav: ItemNav
     let chat: ChatRecord
     var moveRequest = 0
     let onMove: (String) -> Void
     let onAsk: (_ selection: String, _ prompt: String) -> Void
     let onClear: () -> Void
     @State private var name = ""
-    @State private var speech = SpeechStore()
     @FocusState private var titleFocused: Bool
 
     /// Saves what's typed as the chat's name (and stops Merlin renaming it), if it's really different.
@@ -2660,15 +2057,12 @@ struct ChatDetail: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            DetailHeader(sector: chat.sector, app: chat.app, when: chat.created, moveRequest: moveRequest, onMove: onMove) {
-                BarIconButton(symbol: chat.starred ? "star.fill" : "star", help: chat.starred ? "Unstar" : "Star (keeps it at the top and safe from delete)") {
+            DetailHeader(nav: nav, sector: chat.sector, moveRequest: moveRequest, onMove: onMove) {
+                BarIconButton(symbol: chat.starred ? "star.fill" : "star", help: chat.starred ? "Unstar" : "Star: keep on top, safe from delete") {
                     Library.shared.setStarred(chat.id, !chat.starred)
                 }
-                // (Quiz me and Copy live as buttons under the answer, so they are not repeated up here.)
-            } after: {
                 Menu {
                     // Also here, so they stay in reach when the buttons under a long chat are scrolled away.
-                    Button("Quiz me") { onAsk(digest, Prompts.quiz) }
                     Button("Copy") { copy() }
                     Button("Copy for Claude") { copyForClaude() }
                     Divider()
@@ -2678,10 +2072,10 @@ struct ChatDetail: View {
                         Button("Move to Bin", role: .destructive, action: onClear)
                     }
                 } label: {
-                    Image(systemName: "ellipsis").font(.system(size: 12, weight: .semibold)).foregroundStyle(Ink.outline)
-                        .frame(width: 26, height: 26).contentShape(Rectangle())
+                    Image(systemName: "ellipsis").font(.system(size: 12, weight: .semibold)).foregroundStyle(Ink.onVariant)
+                        .roundOutline(size: 28) // the whole circle opens the menu
                 }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
                 .help("More").accessibilityLabel("More")
             }
             Page {
@@ -2690,6 +2084,7 @@ struct ChatDetail: View {
                         .textFieldStyle(.plain).font(.mHeading).foregroundStyle(Ink.onSurface)
                         .focused($titleFocused)
                         .onSubmit { commitName() }
+                        .onKeyPress(.escape) { name = chat.title; titleFocused = false; nav.onLeaveText(); return .handled }
                         .onChange(of: titleFocused) { _, focused in if !focused { commitName() } }
                     if chat.titleLocked {
                         Button { Library.shared.unlockTitle(chat.id) } label: {
@@ -2697,24 +2092,23 @@ struct ChatDetail: View {
                         }
                         .buttonStyle(.plain)
                         .help("You named this chat, so Merlin won't rename it. Click to let Merlin name it again.")
+                        .accessibilityLabel("Let Merlin name it again")
                     }
                 }
-                if !chat.quote.isEmpty { Callout(text: chat.quote, app: chat.app) }
+                DetailMeta(parts: [chat.app, DetailMeta.whenText(chat.created)])
+                if !chat.quote.isEmpty { Callout(text: chat.quote) }
                 ForEach(Array(chat.turns.enumerated()), id: \.offset) { _, turn in
-                    LibraryTurn(question: turn.question, answer: turn.answer, speech: speech)
+                    LibraryTurn(question: turn.question, answer: turn.answer)
                 }
-                .environment(\.visualsFolder, TeachVisuals.folder(chat: chat.id, library: Library.shared.directory))
-                HStack(spacing: 8) {
-                    Button { onAsk(digest, Prompts.quiz) } label: {
-                        HStack(spacing: 6) { Image(systemName: "questionmark.circle").font(.system(size: 12)); Text("Quiz me") }.secondaryButtonLook(height: 28)
-                    }.buttonStyle(LibPressStyle())
+                HStack(spacing: 16) { // quiet inline actions, like the card's Go deeper / Keep
                     Button { copy() } label: {
-                        HStack(spacing: 6) { Image(systemName: "doc.on.doc").font(.system(size: 12)); Text("Copy") }.secondaryButtonLook(height: 28)
+                        Label("Copy", systemImage: "doc.on.doc").frame(height: 24).contentShape(Rectangle())
                     }.buttonStyle(LibPressStyle())
                     Button { copyForClaude() } label: {
-                        HStack(spacing: 6) { Image(systemName: "sparkles").font(.system(size: 12)); Text("Copy for Claude") }.secondaryButtonLook(height: 28)
+                        Label("Copy for Claude", systemImage: "sparkles").frame(height: 24).contentShape(Rectangle())
                     }.buttonStyle(LibPressStyle()).help("Copies the whole chat as clean Markdown, ready to paste into Claude")
                 }
+                .font(.geist(12, .semibold)).foregroundStyle(Ink.onVariant)
                 if !chat.quizzes.isEmpty {
                     HLine()
                     ForEach(Array(chat.quizzes.enumerated()), id: \.offset) { _, q in
@@ -2723,14 +2117,15 @@ struct ChatDetail: View {
                     }
                 }
             }
-            PromptBar(placeholder: "Ask something about this chat…") { onAsk(digest, $0) }
+            PromptBar(placeholder: "Ask about this chat…", onLeave: nav.onLeaveText) { onAsk(digest, $0) }
         }
         .onAppear { name = chat.title }
+        .onDisappear { commitName() } // leaving the page by its back button keeps what you typed
         .onChange(of: chat.title) { _, new in if !titleFocused { name = new } }
         .onChange(of: chat.id) { _, _ in name = chat.title }
     }
 
-    /// A short version of the chat to quiz on in a fresh chat (so it costs one small call).
+    /// A short version of the chat to ask about in a fresh chat (so it costs one small call).
     private var digest: String {
         let text = chat.turns.map { "Q: \($0.question)\nA: \(Answer.plainText($0.answer))" }.joined(separator: "\n\n")
         return "\(chat.title)\n\n" + String(text.prefix(3500))
@@ -2751,71 +2146,36 @@ struct ChatDetail: View {
 }
 
 struct NoteDetail: View {
+    let nav: ItemNav
     let note: Note
-    var moveRequest = 0
     let onAsk: (_ selection: String, _ prompt: String) -> Void
     let onClear: () -> Void
 
     var body: some View {
         VStack(spacing: 0) {
-            DetailHeader(sector: note.sector, app: note.app, when: note.created, moveRequest: moveRequest, onMove: nil) {
+            DetailHeader(nav: nav, sector: note.sector) {
                 BarIconButton(symbol: "doc.on.doc", help: "Copy as Markdown") {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(Notebook.markdown(note), forType: .string)
                 }
-            } after: {
                 BarIconButton(symbol: "trash", help: "Move to Bin (\(ShortcutCommand.libraryBin.hint))", danger: true, action: onClear)
             }
             Page {
                 Text(note.question).font(.mHeading).foregroundStyle(Ink.onSurface).textSelection(.enabled)
-                if !note.quote.isEmpty { Callout(text: note.quote, app: note.app) }
+                DetailMeta(parts: [note.app, DetailMeta.whenText(note.created)])
+                if !note.quote.isEmpty { Callout(text: note.quote) }
                 if note.kind == .missed { Chip(text: "Missed in a quiz") }
-                MarkdownText(text: note.body, streaming: false)
+                MarkdownText(text: note.text, streaming: false)
             }
-            PromptBar(placeholder: "Ask something about this note…") { onAsk("\(note.question)\n\n\(String(note.body.prefix(3500)))", $0) }
+            PromptBar(placeholder: "Ask about this note…", onLeave: nav.onLeaveText) { onAsk("\(note.question)\n\n\(String(note.text.prefix(3500)))", $0) }
         }
     }
 }
 
 // MARK: - Screenshots
 
-private let thumbnailCache = NSCache<NSString, NSImage>()
-
-/// A small picture of a screenshot, read from the file in the background.
-struct ScreenshotThumb: View {
-    let url: URL
-    var height: CGFloat = 44
-    @State private var image: NSImage?
-
-    var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: Theme.Radius.chip, style: .continuous).fill(Ink.high)
-            if let image { Image(nsImage: image).resizable().scaledToFill() }
-        }
-        .frame(width: height * 1.5 - 2, height: height - 2)
-        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.chip, style: .continuous))
-        .padding(1)
-        .background(RoundedRectangle(cornerRadius: Theme.Radius.chip, style: .continuous).fill(Ink.strong))
-        .task(id: url) {
-            let key = url.path as NSString
-            if let hit = thumbnailCache.object(forKey: key) { image = hit; return }
-            let pixels = Int(height * 3)
-            let loaded = await Task.detached(priority: .utility) { () -> NSImage? in
-                guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-                      let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, [
-                        kCGImageSourceCreateThumbnailFromImageAlways: true,
-                        kCGImageSourceCreateThumbnailWithTransform: true,
-                        kCGImageSourceThumbnailMaxPixelSize: pixels,
-                      ] as CFDictionary) else { return nil }
-                return NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
-            }.value
-            if let loaded { thumbnailCache.setObject(loaded, forKey: key) }
-            image = loaded
-        }
-    }
-}
-
 struct ScreenshotDetail: View {
+    let nav: ItemNav
     let shot: ScreenshotRecord
     var moveRequest = 0
     let onMove: (String) -> Void
@@ -2836,21 +2196,19 @@ struct ScreenshotDetail: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            DetailHeader(sector: shot.sector, app: shot.app, when: shot.created, moveRequest: moveRequest, onMove: onMove) {
+            DetailHeader(nav: nav, sector: shot.sector, moveRequest: moveRequest, onMove: onMove) {
                 BarIconButton(symbol: "doc.on.doc", help: "Copy the picture") { copyImage() }
-                BarIconButton(symbol: "folder.badge.gearshape", help: "Show Merlin's copy in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
-                BarIconButton(symbol: "tag", help: Settings.shared.localMode && Settings.shared.localIsOnMac
-                           ? "Re-label: Merlin's model on this Mac labels it again (no Claude tokens)."
-                           : "Re-label: Claude labels it again, a small call of about 400 tokens.") { if !relabeling { relabel() } }
-            } after: {
+                BarIconButton(symbol: "folder", help: "Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+                BarIconButton(symbol: "tag", help: "Re-label: Claude names it (about 400 tokens)") { if !relabeling { relabel() } }
                 BarIconButton(symbol: "trash", help: "Move to Bin (\(ShortcutCommand.libraryBin.hint))", danger: true, action: onClear)
             }
-            Page {
+            Page(width: 960) { // wider than text: the picture is the point
                 HStack(spacing: 8) {
                     TextField("Label", text: $name)
                         .textFieldStyle(.plain).font(.mHeading).foregroundStyle(Ink.onSurface)
                         .focused($titleFocused)
                         .onSubmit { commitName() }
+                        .onKeyPress(.escape) { name = shot.title; titleFocused = false; nav.onLeaveText(); return .handled }
                         .onChange(of: titleFocused) { _, focused in if !focused { commitName() } }
                     if shot.titleLocked {
                         Button { Library.shared.unlockTitle(screenshot: shot.id) } label: {
@@ -2858,19 +2216,20 @@ struct ScreenshotDetail: View {
                         }
                         .buttonStyle(.plain)
                         .help("You named this screenshot, so Merlin won't relabel it. Click to let Merlin label it again.")
+                        .accessibilityLabel("Let Merlin label it again")
                     }
+                    Button { ask() } label: { Text("Ask Merlin").primaryButtonLook(height: 28) }
+                        .buttonStyle(LibPressStyle()).help("Start a chat about it (it's sent to Claude)")
                 }
-                Text([shot.sourceLabel, shot.width > 0 ? "\(shot.width)×\(shot.height)" : ""].filter { !$0.isEmpty }.joined(separator: " · "))
-                    .font(.geist(12, .medium)).foregroundStyle(Ink.outline)
+                DetailMeta(parts: [shot.app, DetailMeta.whenText(shot.created), shot.sourceLabel, shot.width > 0 ? "\(shot.width)×\(shot.height)" : ""])
                 if !shot.windowTitle.isEmpty, shot.windowTitle != shot.title {
                     Text(shot.windowTitle).font(.mUI).foregroundStyle(Ink.onVariant)
                 }
                 if let image = NSImage(contentsOf: url) {
                     Image(nsImage: image).resizable().scaledToFit()
-                        .frame(maxWidth: .infinity)
-                        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.chip, style: .continuous))
-                        .padding(1)
-                        .background(RoundedRectangle(cornerRadius: Theme.Radius.chip, style: .continuous).fill(Ink.edge))
+                        .frame(maxWidth: shot.width > 0 ? CGFloat(shot.width) : .infinity) // a small snip isn't blown up
+                        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous).strokeBorder(Ink.edge, lineWidth: 1))
                 } else {
                     Label("The picture is missing.", systemImage: "exclamationmark.triangle").foregroundStyle(Ink.outline)
                 }
@@ -2882,13 +2241,10 @@ struct ScreenshotDetail: View {
                     .foregroundStyle(Ink.onVariant)
                 }
                 if let note { Text(note).font(.geist(12, .medium)).foregroundStyle(Ink.outline) }
-                Button { ask() } label: {
-                    Label("Ask Merlin about this", systemImage: "sparkles").primaryButtonLook(height: 28)
-                }
-                .buttonStyle(LibPressStyle()).help("Start a chat about this screenshot (it's sent to Claude).")
             }
         }
         .onAppear { name = shot.title }
+        .onDisappear { commitName() }
         .onChange(of: shot.title) { _, new in if !titleFocused { name = new } }
     }
 
@@ -2918,21 +2274,20 @@ struct ScreenshotDetail: View {
 
 /// A deleted thing, read-only, with the two things you can do: put it back, or delete it for good.
 struct BinDetail: View {
+    let nav: ItemNav
     let item: BinItem
     let daysLeft: Int
     let onRestore: () -> Void
     let onForever: () -> Void
-    @State private var speech = SpeechStore()
 
     var body: some View {
         VStack(spacing: 0) {
-            DetailHeader(sector: item.sector, app: "", when: item.made, onMove: nil) {
+            DetailHeader(nav: nav, sector: item.sector) {
                 Button(action: onRestore) {
-                    Label("Restore", systemImage: "arrow.uturn.backward").secondaryButtonLook(height: 24)
+                    Label("Restore", systemImage: "arrow.uturn.backward").secondaryButtonLook(height: 28)
                 }
                 .buttonStyle(LibPressStyle()).help("Put it back where it was")
                 .accessibilityLabel("Restore")
-            } after: {
                 BarIconButton(symbol: "xmark.bin", help: "Delete forever", danger: true, action: onForever)
             }
             Page {
@@ -2943,7 +2298,7 @@ struct BinDetail: View {
                     Spacer(minLength: 0)
                 }
                 .padding(12)
-                .boxed(Ink.low, radius: Theme.Radius.chip)
+                .boxed(Ink.low, radius: Theme.Radius.container)
                 preview
             }
         }
@@ -2954,39 +2309,28 @@ struct BinDetail: View {
         switch item.kind {
         case .chat:
             if let chat = item.chat {
-                HStack(spacing: 8) {
-                    Chip(text: chat.sector, tone: .primary, sector: chat.sector)
-                    if !chat.app.isEmpty { Chip(text: chat.app) }
-                }
                 Text(chat.title).font(.mHeading).foregroundStyle(Ink.onSurface)
-                if !chat.quote.isEmpty { Callout(text: chat.quote, app: chat.app) }
+                DetailMeta(parts: [chat.app, DetailMeta.whenText(item.made)])
+                if !chat.quote.isEmpty { Callout(text: chat.quote) }
                 ForEach(Array(chat.turns.enumerated()), id: \.offset) { _, turn in
-                    LibraryTurn(question: turn.question, answer: turn.answer, speech: speech)
+                    LibraryTurn(question: turn.question, answer: turn.answer)
                 }
-                .environment(\.visualsFolder, TeachVisuals.folder(chat: chat.id, library: Library.shared.directory))
             }
         case .note:
             if let note = item.note {
-                HStack(spacing: 8) {
-                    Chip(text: note.sector, tone: .primary, sector: note.sector)
-                    if !note.app.isEmpty { Chip(text: note.app) }
-                }
                 Text(note.question).font(.mHeading).foregroundStyle(Ink.onSurface)
-                if !note.quote.isEmpty { Callout(text: note.quote, app: note.app) }
+                DetailMeta(parts: [note.app, DetailMeta.whenText(item.made)])
+                if !note.quote.isEmpty { Callout(text: note.quote) }
                 MarkdownText(text: note.body, streaming: false)
             }
         case .screenshot:
             if let shot = item.screenshot {
-                HStack(spacing: 8) {
-                    Chip(text: shot.sector, tone: .primary, sector: shot.sector)
-                    if !shot.app.isEmpty { Chip(text: shot.app) }
-                }
                 Text(shot.title).font(.mHeading).foregroundStyle(Ink.onSurface)
+                DetailMeta(parts: [shot.app, DetailMeta.whenText(item.made)])
                 if let image = NSImage(contentsOf: Library.shared.imageURL(for: shot)) {
                     Image(nsImage: image).resizable().scaledToFit().frame(maxWidth: .infinity)
-                        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.chip, style: .continuous))
-                        .padding(1)
-                        .background(RoundedRectangle(cornerRadius: Theme.Radius.chip, style: .continuous).fill(Ink.edge))
+                        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous).strokeBorder(Ink.edge, lineWidth: 1))
                 }
                 if !shot.text.isEmpty {
                     Text(shot.text).font(.mUI).foregroundStyle(Ink.onVariant).textSelection(.enabled)
@@ -2997,9 +2341,16 @@ struct BinDetail: View {
 }
 
 private extension View {
+    /// A text box's hint in quiet grey (the system draws its own in the colour of typed text on this card).
+    func quietPrompt(_ text: String, shown: Bool, font: Font) -> some View {
+        overlay(alignment: .leading) {
+            if shown { Text(text).font(font).foregroundStyle(Ink.outline).lineLimit(1).allowsHitTesting(false).accessibilityHidden(true) }
+        }
+    }
+
     /// A list row's hover highlight; the whole row stays clickable, not just its text.
     func rowHoverFill(_ hover: Bool) -> some View {
-        background(RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous).fill(hover ? Ink.container : .clear))
+        background(RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous).fill(hover ? Ink.hover : .clear))
             .contentShape(Rectangle())
     }
 }

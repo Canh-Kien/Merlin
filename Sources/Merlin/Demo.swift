@@ -5,182 +5,6 @@ import SwiftUI
 /// done → expand → close, saving snapshots of Merlin's own windows (no screen permission needed).
 /// Never takes keyboard focus.
 enum Demo {
-    /// `Merlin --videodemo <dir>`: a real YouTube summary, plus the listen-along and
-    /// "which style?" screens, saved as snapshots (never takes focus).
-    static func videos(outputDirectory: String) -> Never {
-        let app = NSApplication.shared
-        app.setActivationPolicy(.accessory)
-        AskPanelController.demoMode = true
-        if ProcessInfo.processInfo.environment["MERLIN_LIGHT"] != nil { app.appearance = NSAppearance(named: .aqua) }
-        let dir = URL(fileURLWithPath: outputDirectory)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        func save(_ name: String, _ image: CGImage?) {
-            guard let image else { return print("  (no image for \(name))") }
-            try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?
-                .write(to: dir.appendingPathComponent(name))
-            print("  saved \(name) \(image.width)x\(image.height)")
-        }
-        func after(_ s: Double, _ f: @escaping () -> Void) { DispatchQueue.main.asyncAfter(deadline: .now() + s, execute: f) }
-
-        let dock = AgentDock()
-        let screen = NSScreen.screens.first { $0.isBuiltIn } ?? NSScreen.main!
-        let point = NSPoint(x: screen.visibleFrame.maxX - 700, y: screen.visibleFrame.maxY - 120)
-
-        // 1. Listen along, mid-listen (no audio is captured in the demo).
-        dock.openVideo(.listen, near: point)
-        let listen = dock.debugAgents[0]
-        after(0.8) {
-            listen.debugSetVideoStage(.listening(elapsed: 192, caption:
-                "so the instant gratification monkey takes the wheel, and the rational decision-maker just watches"))
-            after(0.6) {
-                save("video-1-listening.png", listen.debugSnapshot())
-                // 2. A Russian video: Merlin asks how to summarize it.
-                listen.debugTranscriptReady(VideoTranscript(title: "Как выучить язык за год", channel: nil,
-                                                            duration: 600, languageCode: "ru", origin: "demo",
-                                                            segments: [.init(start: 0, text: "Привет всем")]))
-                after(0.6) {
-                    save("video-2-choose-style.png", listen.debugSnapshot())
-                    listen.close()
-                    // 3. A real YouTube video, start to finish.
-                    after(0.5) {
-                        dock.openVideo(.youtube(id: "arj7oStGLkU"), near: point)
-                        guard let yt = dock.debugAgents.last else { exit(1) }
-                        after(1.0) { save("video-3-fetching.png", yt.debugSnapshot()) }
-                        func waitDone(_ tries: Int) {
-                            if yt.phase == .done || yt.phase == .failed || tries == 0 {
-                                after(1.5) {
-                                    save("video-4-summary.png", yt.debugSnapshot())
-                                    yt.close()
-                                    after(0.4) { print("VIDEODEMO DONE (\(yt.phase))"); exit(0) }
-                                }
-                            } else { after(0.5) { waitDone(tries - 1) } }
-                        }
-                        waitDone(240)
-                    }
-                }
-            }
-        }
-        app.run()
-        exit(0)
-    }
-
-    /// `Merlin --voicedemo <dir>`: a chat with a pronunciation answer (no Claude call, no sound),
-    /// saving snapshots of the voice message ready and mid-play.
-    /// Sample graphs covering what Claude is taught to draw (also handy for checking the renderer by eye).
-    static let graphSamples: [(name: String, json: String)] = [
-        ("quadratic", #"""
-        {"title":"y = a(x − h)² + k","x":{"min":-6,"max":6},"y":{"min":-5,"max":10},
-         "sliders":[{"name":"a","min":-2,"max":2,"value":1,"step":0.1},{"name":"h","min":-4,"max":4,"value":1},{"name":"k","min":-4,"max":6,"value":-2}],
-         "plots":[{"name":"f","y":"a(x-h)^2+k","label":"f(x)"}],
-         "points":[{"label":"vertex","x":"h","y":"k","guides":true},{"label":"root","intersect":["f","0"],"all":true,"hollow":true}],
-         "lines":[{"x":"h","label":"axis of symmetry"}],
-         "caption":"Drag a, h and k: h and k move the vertex; a stretches the parabola and flips it when negative."}
-        """#),
-        ("supply-demand", #"""
-        {"title":"Supply and demand","x":{"label":"Quantity","min":0,"max":10,"numbers":false},
-         "y":{"label":"Price","min":0,"max":10,"numbers":false},
-         "sliders":[{"name":"shift","label":"Demand shift","min":-2,"max":2,"value":0}],
-         "plots":[{"name":"D","y":"8-0.7*x+shift","label":"D","color":"blue"},{"name":"S","y":"1+0.6*x","label":"S","color":"orange"}],
-         "points":[{"name":"E","intersect":["D","S"],"label":"E","guides":["Q*","P*"]}],
-         "areas":[{"between":["D","E.y"],"from":0,"to":"E.x","label":"CS"},{"between":["E.y","S"],"from":0,"to":"E.x","label":"PS"}],
-         "caption":"Raise demand: the equilibrium moves up and to the right, so price and quantity both rise."}
-        """#),
-        ("tangent", #"""
-        {"title":"The slope of a tangent","x":{"min":-3,"max":3},"y":{"min":-3,"max":3},
-         "sliders":[{"name":"a","label":"x = a","min":-2.5,"max":2.5,"value":1.5}],
-         "plots":[{"name":"f","y":"x^3/3 - x","label":"f"},{"name":"g","y":"x^2 - 1","label":"f′","dashed":true,"color":"gray"}],
-         "points":[{"on":"f","x":"a","label":"(a, f(a))"}],
-         "lines":[{"tangent":"f","at":"a","label":"tangent","color":"orange","dashed":false}],
-         "caption":"The tangent is flat exactly where f′ crosses zero."}
-        """#),
-        ("sine", #"""
-        {"title":"y = A·sin(Bx)","x":{"min":0,"max":"2*pi"},"y":{"min":-3,"max":3},
-         "sliders":[{"name":"A","label":"amplitude A","min":0.5,"max":2.5,"value":2},{"name":"B","label":"frequency B","min":0.5,"max":3,"value":1}],
-         "plots":[{"y":"A*sin(B*x)","label":"y"}]}
-        """#),
-        ("unit-circle", #"""
-        {"title":"The unit circle","equal":true,"x":{"min":-1.5,"max":1.5},"y":{"min":-1.3,"max":1.3},
-         "sliders":[{"name":"theta","label":"angle θ","min":0,"max":"2*pi","value":0.9}],
-         "shapes":[{"circle":[0,0,1],"color":"gray"},
-                   {"segment":[[0,0],["cos(theta)","sin(theta)"]],"color":"orange"},
-                   {"segment":[["cos(theta)",0],["cos(theta)","sin(theta)"]],"dashed":true,"label":"sin θ","color":"blue"},
-                   {"segment":[[0,0],["cos(theta)",0]],"label":"cos θ","color":"green"}],
-         "points":[{"x":"cos(theta)","y":"sin(theta)","label":"(cos θ, sin θ)"}]}
-        """#),
-        ("circular-flow", #"""
-        {"title":"The circular flow of income","axes":false,"x":{"min":0,"max":10},"y":{"min":0,"max":6},
-         "shapes":[{"box":[1.8,3,2.8,1.3],"label":"Households"},{"box":[8.2,3,2.8,1.3],"label":"Firms"},
-                   {"arrow":[[3.4,4.3],[6.6,4.3]],"label":"spending","color":"green"},
-                   {"arrow":[[6.6,5.2],[3.4,5.2]],"label":"goods & services","color":"blue"},
-                   {"arrow":[[6.6,1.7],[3.4,1.7]],"label":"wages","color":"green"},
-                   {"arrow":[[3.4,0.8],[6.6,0.8]],"label":"labor","color":"blue"}]}
-        """#),
-        ("normal", #"""
-        {"title":"How likely is Z < z?","x":{"min":-4,"max":4},"y":{"min":0,"max":0.45},
-         "sliders":[{"name":"z","min":-3,"max":3,"value":1}],
-         "plots":[{"name":"p","y":"exp(-x^2/2)/sqrt(2*pi)","label":"bell curve"}],
-         "areas":[{"under":"p","from":-4,"to":"z","label":"P(Z < z)"}],
-         "lines":[{"x":"z","label":"z"}]}
-        """#),
-    ]
-
-    /// `Merlin --graphdemo <dir>`: renders every sample graph (dark and light), plus a chat with a graph answer.
-    @MainActor
-    static func graphs(outputDirectory: String) -> Never {
-        let app = NSApplication.shared
-        app.setActivationPolicy(.accessory)
-        AskPanelController.demoMode = true
-        let dir = URL(fileURLWithPath: outputDirectory)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        func save(_ name: String, _ image: CGImage?) {
-            guard let image else { return print("  (no image for \(name))") }
-            try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?
-                .write(to: dir.appendingPathComponent(name))
-            print("  saved \(name) \(image.width)x\(image.height)")
-        }
-        func after(_ s: Double, _ f: @escaping () -> Void) { DispatchQueue.main.asyncAfter(deadline: .now() + s, execute: f) }
-
-        for (name, json) in graphSamples {
-            guard let spec = GraphSpec.parse(json) else { print("  \(name): didn't parse"); continue }
-            if !spec.problems.isEmpty { print("  \(name) problems: \(spec.problems)") }
-            for dark in [true, false] {
-                let width: CGFloat = 340
-                let renderer = ImageRenderer(content:
-                    GraphCanvas(spec: spec, values: spec.initialValues, hover: nil, dark: dark)
-                        .frame(width: width, height: width * spec.aspect)
-                        .padding(10)
-                        .background(dark ? Color(white: 0.16) : Color(white: 0.97)))
-                renderer.scale = 2
-                save("graph-\(name)\(dark ? "" : "-light").png", renderer.cgImage)
-            }
-        }
-
-        // A real chat with a graph answer, as it looks in the popup.
-        let dock = AgentDock()
-        let screen = NSScreen.screens.first { $0.isBuiltIn } ?? NSScreen.main!
-        let point = NSPoint(x: screen.visibleFrame.maxX - 560, y: screen.visibleFrame.maxY - 140)
-        let selection = Selection(text: "the market reaches equilibrium where supply meets demand", appName: "Safari",
-                                  context: ContextBox(resolved: nil), pid: 0, mouse: point)
-        dock.open(selection, iconFrame: NSRect(x: point.x, y: point.y - 26, width: 26, height: 26))
-        guard let agent = dock.debugAgents.first else { print("GRAPHDEMO FAIL"); exit(1) }
-        after(0.6) {
-            agent.debugInject(question: "Show me this visually", answer: """
-            Equilibrium is where the two curves cross: at that price, buyers want exactly what sellers offer.
-
-            <graph>\(graphSamples[1].json)</graph>
-
-            Above **P***, sellers offer more than buyers want, so prices fall; below it, shortages push prices up.
-            """)
-            after(1.5) {
-                save("graph-chat.png", agent.debugSnapshot())
-                agent.close()
-                after(0.4) { print("GRAPHDEMO DONE"); exit(0) }
-            }
-        }
-        app.run()
-        exit(0)
-    }
-
     /// `Merlin --summarydemo <dir>`: a chat on a passage → the Summarize button → its two choices → each summary
     /// (real Claude calls), saving a snapshot at every step.
     static func summaries(outputDirectory: String) -> Never {
@@ -247,50 +71,6 @@ enum Demo {
         exit(0)
     }
 
-    static func voice(outputDirectory: String) -> Never {
-        let app = NSApplication.shared
-        app.setActivationPolicy(.accessory)
-        AskPanelController.demoMode = true
-        let dir = URL(fileURLWithPath: outputDirectory)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        func save(_ name: String, _ image: CGImage?) {
-            guard let image else { return print("  (no image for \(name))") }
-            try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?
-                .write(to: dir.appendingPathComponent(name))
-            print("  saved \(name) \(image.width)x\(image.height)")
-        }
-        func after(_ s: Double, _ f: @escaping () -> Void) { DispatchQueue.main.asyncAfter(deadline: .now() + s, execute: f) }
-
-        let dock = AgentDock()
-        let screen = NSScreen.screens.first { $0.isBuiltIn } ?? NSScreen.main!
-        let point = NSPoint(x: screen.visibleFrame.maxX - 560, y: screen.visibleFrame.maxY - 140)
-        let selection = Selection(text: "Я закрыл дверь на замок.", appName: "Safari",
-                                  context: ContextBox(resolved: nil), pid: 0, mouse: point)
-        dock.open(selection, iconFrame: NSRect(x: point.x, y: point.y - 26, width: 26, height: 26))
-        guard let agent = dock.debugAgents.first else { print("VOICEDEMO FAIL"); exit(1) }
-        after(0.6) {
-            agent.debugInject(question: "How do I pronounce this? Say it for me.", answer: """
-            Here it is, stressed on the second syllable:
-
-            <say lang="ru-RU" ipa="zɐˈmok">замо́к</say>
-
-            The first **о** isn't stressed, so it shrinks to a quick "uh": *zuh-MOHK*. Stress the first syllable \
-            instead (**за́мок**) and it means "castle".
-            """)
-            after(2.0) {
-                save("voice-1-ready.png", agent.debugSnapshot())
-                agent.debugSpeech.debugClips.first?.debugSetProgress(0.45)
-                after(0.4) {
-                    save("voice-2-midplay.png", agent.debugSnapshot())
-                    agent.close()
-                    after(0.4) { print("VOICEDEMO DONE"); exit(0) }
-                }
-            }
-        }
-        app.run()
-        exit(0)
-    }
-
     static func run(outputDirectory: String) -> Never {
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
@@ -312,13 +92,6 @@ enum Demo {
             let url = dir.appendingPathComponent(name)
             try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: url)
             print("  saved \(name) \(image.width)x\(image.height)")
-        }
-        func saveBubble(_ name: String) {
-            // The edge panel is hidden at rest: show its Chats list (pinned) for the picture.
-            if !dock.debugEdge.isVisible { dock.debugEdge.show(.chats, animated: false) }
-            guard let rep = dock.debugEdge.debugSnapshot() else { return print("  (no edge panel)") }
-            try? rep.representation(using: .png, properties: [:])?.write(to: dir.appendingPathComponent(name))
-            print("  saved \(name) \(rep.pixelsWide)x\(rep.pixelsHigh)")
         }
         func after(_ s: Double, _ f: @escaping () -> Void) { DispatchQueue.main.asyncAfter(deadline: .now() + s, execute: f) }
         func fail(_ m: String) -> Never { print("DEMO FAIL: \(m)"); exit(1) }
@@ -342,7 +115,6 @@ enum Demo {
             return out
         }
 
-        savePNG("0-trigger.png", TriggerIcon.debugRender())
         // (The painted check of the old sidebar's circles is gone with them: the edge panel marks a done chat with a dot.)
         print("1 open"); after(0.8) {
             save("1-open.png", agent.debugSnapshot())
@@ -351,20 +123,16 @@ enum Demo {
                 save("2-thinking.png", agent.debugSnapshot())
                 print("3 minimize (phase: \(agent.phase))"); dock.debugMinimize(agent)
                 after(1.0) {
-                    saveBubble("3-bubble-working.png")
                     var frames: [NSBitmapImageRep] = []
                     func grab(_ n: Int, then next: @escaping () -> Void) {
-                        if let f = dock.debugEdge.debugSnapshot() { frames.append(f) }
                         if n > 1 { after(0.8) { grab(n - 1, then: next) } } else { next() }
                     }
                     func waitDone(_ tries: Int) {
                         if agent.phase == .done || agent.phase == .failed || tries == 0 {
                             after(1.0) {
-                                saveBubble("4-bubble-\(agent.phase).png")
                                 // (The old sidebar's landing flash is gone: the edge panel is hidden while a chat lands.)
                             }
                             after(2.6) {
-                                dock.debugEdge.hide()
                                 print("5 expand"); dock.debugExpand(agent)
                                 after(1.2) {
                                     save("5-expanded.png", agent.debugSnapshot())

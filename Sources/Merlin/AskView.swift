@@ -4,28 +4,29 @@ final class AskModel: ObservableObject {
     struct Turn: Identifiable {
         let id = UUID()
         var question: String
-        /// The words as the speech engine wrote them, for a dictated question (nil when typed). Claude's <heard> fix can
-        /// then replace `question`, once `DictationFix` agrees it is only a small fix.
-        var spoken: String?
-        /// Claude's <heard> line, kept here when a tool starts and wipes the text written so far.
-        var heard: String?
         var answer = ""
         var done = false
         var isError = false
-        /// Set when a model on this Mac wrote the answer (Local mode): its name.
-        var localModel: String?
+        /// What went with the question, for its bubble: small pictures and file names. (The saved chat keeps only the words.)
+        var added: [Added] = []
+        /// The end of `question` that says the same in words. The bubble leaves it out when it shows `added`.
+        var suffix = ""
+
+        struct Added: Identifiable {
+            let id = UUID()
+            var name: String?
+            var thumb: NSImage?
+        }
+
+        /// The words in the bubble.
+        var asked: String { added.isEmpty ? question : String(question.dropLast(suffix.count)) }
     }
 
     let selection: Selection
-    /// Voice clips Claude speaks in this chat (thrown away with it).
-    let speech = SpeechStore()
-    /// e.g. "Sonnet · web search on · sees your screen": what this agent can use. It changes when the chat
-    /// moves between the local model and Claude.
+    /// Text, code, a link or maths: worked out once, for the icon beside the quote.
+    let selectionKind: SelectionKind
+    /// e.g. "Sonnet · web search on · sees your screen": what this agent can use.
     @Published var footnote: String
-    /// Who answers this chat, for the Qwen/Claude button next to the question field.
-    struct Engine: Equatable { var name: String; var isLocal: Bool }
-    @Published var engine = Engine(name: "Claude", isLocal: false)
-    var onToggleEngine: (() -> Void)?
     /// Decoded once (the view re-renders every frame while text flows in).
     let snipImage: NSImage?
 
@@ -38,46 +39,21 @@ final class AskModel: ObservableObject {
     @Published var fatal: String?
     /// Bumped to put the cursor back in the question field (e.g. after re-expanding).
     @Published var focusToken = 0
-    /// The large auto size: 50% wider, with a 50% taller answer area (video summaries start like this).
-    @Published var isLarge = false
     /// The chat has a size set by hand (or fills the screen): it takes the window's size, and only the answer area scrolls.
     @Published var isManualSize = false
     /// The chat fills the screen (the ⤢ button's state).
     @Published var isFilled = false
-    /// Video agents: what's being summarized and where it's at.
     /// The chat's name and sector, from Claude's hidden <meta> line (nil until the first answer arrives).
     @Published var autoTitle: String?
     @Published var sector: String?
     /// Answers kept in the library.
     @Published var keptTurns: Set<UUID> = []
-    /// Reading the whole page or PDF behind the highlight (only the passages that matter are sent to Claude).
-    enum DocState: Equatable {
-        case none
-        /// A document is open in the app: offer to read it. (its name)
-        case offered(String)
-        case loading(String)
-        case ready(name: String, detail: String)
-        case failed(String)
-    }
-    @Published var doc: DocState = .none
-    var onUseDocument: (() -> Void)?
-    var onDropDocument: (() -> Void)?
-    @Published var video: VideoState?
-    @Published var videoThumbnail: NSImage?
-    /// This chat could summarize a video (the highlight has a YouTube link, or it came from a browser).
-    @Published var videoHint = false
     /// Showing the two Summarize choices in place of the quick questions.
     @Published var choosingSummary = false
     /// Learn mode, for this chat: Merlin's answers mark the few words that carry the key ideas. Off unless the panel turns it on.
     @Published var learnMode = false
     /// This chat sends a screenshot, so Summarize works even with nothing highlighted.
     var seesScreen = false
-    var onSummarizeVideo: (() -> Void)?
-    var onChooseLanguage: ((SpokenLanguage) -> Void)?
-    var onStopListening: (() -> Void)?
-    var onChooseStyle: ((SummaryStyle) -> Void)?
-    var onListenInstead: (() -> Void)?
-
     /// The first answer named the chat (title and sector).
     var onMeta: (() -> Void)?
     /// A turn finished printing (its text is complete): time to save the chat.
@@ -85,27 +61,34 @@ final class AskModel: ObservableObject {
     var onKeep: ((_ turn: UUID) -> Void)?
     /// Starred from this window (it's applied when the chat is first saved, if that hasn't happened yet).
     @Published var starred = false
-    /// Screenshots added for the next question (double-tap Shift, or the camera button).
+    /// Something added for the next question: a screenshot (double-tap Shift), or a photo or file from this Mac.
     struct Attachment: Identifiable {
         let id = UUID()
-        let data: Data
+        /// JPEGs. A file of words has none; a scanned PDF has one for each page.
+        let images: [Data]
         let thumb: NSImage?
+        /// The file's name. Nil: a screenshot.
+        var name: String?
+        /// The words of a file.
+        var text: String?
+
+        init(images: [Data], thumb: NSImage?, name: String? = nil, text: String? = nil) {
+            self.images = images
+            self.thumb = thumb
+            self.name = name
+            self.text = text
+        }
+
+        init(data: Data, thumb: NSImage?) { self.init(images: [data], thumb: thumb) }
     }
     @Published var attachments: [Attachment] = []
     static let maxAttachments = 3
     var onAttachScreenshot: (() -> Void)?
+    var onAttachFile: (() -> Void)?
     var onToggleStar: (() -> Void)?
-    var onQuizFinished: ((QuizResult) -> Void)?
     var onAsk: ((_ prompt: String) -> Void)?
-    /// S2b: words the user typed in this box or spoke to it (`submit`'s typed branch, `AgentDock.openChat`'s spoken ask).
-    /// Only these may hand an order to Merlin's tools. nil: they go to `onAsk` like every other question.
-    var onUserAsk: ((_ prompt: String) -> Void)?
-    /// Typed text in a blank chat: true when it was a command and has run (see `CommandRunner`).
-    var onCommand: ((_ text: String) -> Bool)?
     /// The Learn toggle was used: remember it for the next chat.
     var onLearnChange: ((Bool) -> Void)?
-    /// "Ask Claude" on a local answer: the newest question goes to Claude instead.
-    var onAskClaude: (() -> Void)?
     var onClose: (() -> Void)?
     var onMinimize: (() -> Void)?
     var onToggleSize: (() -> Void)?
@@ -126,6 +109,7 @@ final class AskModel: ObservableObject {
 
     init(selection: Selection, footnote: String) {
         self.selection = selection
+        self.selectionKind = SelectionKind.of(selection.text)
         self.footnote = footnote
         self.snipImage = selection.regionImage.flatMap { NSImage(data: $0) }
     }
@@ -133,28 +117,30 @@ final class AskModel: ObservableObject {
     var canSubmit: Bool { !isStreaming && fatal == nil }
     var canMinimize: Bool { fatal == nil }
 
-    static let largeScale: CGFloat = 1.5
+    /// The small grey line under the popup's title.
+    var statusLine: String {
+        if fatal != nil { return "Stopped" }
+        if isStreaming {
+            if let status { return status.hasSuffix("…") ? status : status + "…" }
+            return (turns.last?.answer.isEmpty ?? true) ? "Thinking…" : "Answering…"
+        }
+        return turns.last?.isError == true ? "Something went wrong" : "Ready"
+    }
+
     /// The width carried over from the last hand resize (`ChatStartSize`). Nil: the default width.
     var startWidth: CGFloat?
-    var width: CGFloat { startWidth ?? AskPanelController.width * (isLarge ? Self.largeScale : 1) }
-    var maxThreadHeight: CGFloat { 360 * (isLarge ? Self.largeScale : 1) }
+    var width: CGFloat { startWidth ?? AskPanelController.width }
+    var maxThreadHeight: CGFloat { 360 }
 
     var canGoDeeper: Bool {
         guard let last = turns.last else { return false }
         return last.done && !last.isError && !isStreaming && last.question != Self.deeperLabel
-            && last.question != Prompts.quizLabel && !last.answer.contains("<event>")
     }
 
-    /// Learn mode can be switched at any point in an ordinary chat. A video or a document that's been read has its own way of working.
-    var canToggleLearn: Bool {
-        guard video == nil, selection.video == nil else { return false }
-        switch doc {
-        case .loading, .ready: return false
-        default: return true
-        }
-    }
+    /// Learn mode can be switched at any point in a chat.
+    var canToggleLearn: Bool { true }
 
-    /// Whether this chat's answers should carry highlighted key words (Learn mode on, in a chat that can use it).
+    /// Whether this chat's answers should carry highlighted key words (Learn mode on).
     var learnApplies: Bool { learnMode && canToggleLearn }
 
     /// The Learn switch at the top of the chat. Later chats start from this choice. It changes what the model is asked for
@@ -172,16 +158,9 @@ final class AskModel: ObservableObject {
     var canKeep: Bool {
         guard let last = turns.last else { return false }
         return last.done && !last.isError && !last.answer.isEmpty && !isStreaming && fatal == nil
-            && !last.answer.contains("<event>")
     }
 
     var newestIsKept: Bool { turns.last.map { keptTurns.contains($0.id) } ?? false }
-
-    /// Quizzing needs something to quiz on: a finished, ordinary answer.
-    var canQuiz: Bool {
-        guard canKeep, let last = turns.last else { return false }
-        return last.question != Prompts.quizLabel && !last.answer.lowercased().contains("<quiz")
-    }
 
     func keepNewest() {
         guard canKeep, let last = turns.last, !keptTurns.contains(last.id) else { return }
@@ -189,60 +168,8 @@ final class AskModel: ObservableObject {
         onKeep?(last.id)
     }
 
-    func quizMe() {
-        guard canQuiz else { return }
-        ask(display: Prompts.quizLabel, prompt: Prompts.quiz)
-    }
-
-    /// The newest answer came from the local model and is finished, so Claude can be asked the same thing.
-    var canAskClaude: Bool {
-        guard let last = turns.last else { return false }
-        return last.done && last.localModel != nil && !isStreaming && fatal == nil
-    }
-
-    /// Throws away the newest (local) answer and has Claude answer that question instead.
-    func askClaudeInstead() {
-        guard canAskClaude, let i = turns.indices.last else { return }
-        withAnimation(Motion.animation(Motion.functional)) {
-            turns[i].answer = ""
-            turns[i].done = false
-            turns[i].isError = false
-            turns[i].localModel = nil
-            isStreaming = true
-            status = nil
-        }
-        speech.autoPlayNext = true
-        onAskClaude?()
-    }
-
-    /// Throws away the newest answer (finished, failed or half-written) so another engine can answer that question: ⌃⇧L.
-    func restartNewestTurn() {
-        guard let i = turns.indices.last else { return }
-        finishWhenDrained = false
-        pending = ""
-        withAnimation(Motion.animation(Motion.functional)) {
-            turns[i].answer = ""
-            turns[i].done = false
-            turns[i].isError = false
-            turns[i].localModel = nil
-            isStreaming = true
-            status = nil
-            fatal = nil
-        }
-        speech.autoPlayNext = true
-    }
-
-    /// Applied to each answer when it finishes printing (a local video summary's timestamps become links).
-    var answerFilter: ((String) -> String)?
-
-    /// Marks the newest turn as answered by the local model (or, with nil, by Claude).
-    func markNewestTurn(localModel: String?) {
-        guard let i = turns.indices.last else { return }
-        turns[i].localModel = localModel
-    }
-
     /// The questions and answers so far, without the newest question (it's the one being asked now).
-    /// Voice clips and graphs become plain words so they read well in a prompt.
+    /// Old blocks become plain words so they read well in a prompt.
     func earlierExchanges(excludingNewest: Bool = true) -> [(question: String, answer: String)] {
         let past = excludingNewest ? Array(turns.dropLast()) : turns
         return past.filter { $0.done && !$0.isError }.map { ($0.question, Answer.plainText($0.answer)) }
@@ -252,50 +179,27 @@ final class AskModel: ObservableObject {
         guard canSubmit else { return }
         let q = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         if q.isEmpty, !attachments.isEmpty {
-            ask(display: Prompts.aboutScreenshot, prompt: Prompts.aboutScreenshot)
+            let about = attachments.contains { $0.name != nil } ? Prompts.aboutFile : Prompts.aboutScreenshot
+            ask(display: about, prompt: about)
         } else if q.isEmpty {
             guard turns.isEmpty else { return }
             ask(display: Prompts.emptySubmit, prompt: Prompts.emptySubmit)
         } else {
-            // Words typed in the box may be a command ("open microeconomics note", "set a timer for 10 minutes"): it acts,
-            // and Claude isn't asked. Round 19 (S2): a box with turns too (the panel lets only exact rules and clear
-            // orders through: `AgentRequest.typedPath`).
-            if attachments.isEmpty, !isStreaming, onCommand?(q) == true {
-                draft = ""
-                return
-            }
             draft = ""
-            ask(display: q, prompt: q, userAuthored: true) // S2b: the user's own typed words
+            ask(display: q, prompt: q)
         }
     }
 
-    /// `userAuthored`: S2b, true only for the user's own typed or spoken words (never a chip, a board node, a retry).
-    func ask(display: String, prompt: String, spoken: Bool = false, userAuthored: Bool = false) {
+    func ask(display: String, prompt: String) {
         guard canSubmit else { return }
-        let shown = attachments.isEmpty ? display : display + Self.screenshotSuffix
+        let suffix = FileAttach.suffix(attachments)
+        let added = attachments.map { Turn.Added(name: $0.name, thumb: $0.thumb) }
         withAnimation(Motion.animation(Motion.functional)) {
-            turns.append(Turn(question: shown, spoken: spoken ? display : nil))
+            turns.append(Turn(question: display + suffix, added: added, suffix: suffix))
             isStreaming = true
             status = nil
         }
-        speech.autoPlayNext = true // if the answer speaks, play the first clip once
-        if userAuthored, let onUserAsk { return onUserAsk(prompt) }
         onAsk?(prompt)
-    }
-
-    /// Round 19 (S2): a typed command's result line as a finished turn in this box (no Claude call). `id` nil adds the
-    /// turn; otherwise that turn's line is replaced (an agent run's later lines). Returns the turn's id.
-    @discardableResult
-    func commandTurn(id: UUID?, question: String, line: String, isError: Bool = false) -> UUID {
-        if let id, let i = turns.firstIndex(where: { $0.id == id }) {
-            turns[i].answer = line
-            turns[i].isError = isError // S2b: a refused or failed hand-off shows as an error turn
-            return id
-        }
-        var turn = Turn(question: question, answer: line, done: true)
-        turn.isError = isError
-        withAnimation(Motion.animation(Motion.functional)) { turns.append(turn) }
-        return turn.id
     }
 
     /// For `--voicedemo`: a finished turn without calling Claude.
@@ -304,62 +208,6 @@ final class AskModel: ObservableObject {
     }
 
     func goDeeper() { ask(display: Self.deeperLabel, prompt: Prompts.deeper) }
-
-    // MARK: Teaching visuals (the Visual menu: Auto, Diagram, Graph, Video, Steps)
-
-    /// The Library chat this window saves into (set by the panel); its Visuals folder holds the files.
-    var chatID: UUID?
-    /// A visual was added to an answer: the panel saves the chat again.
-    var onVisualAdded: (() -> Void)?
-    @Published var visualStage: TeachVisuals.Stage?
-    @Published var visualError: TeachVisuals.Failure?
-    private var visualJob: TeachVisuals.CancelHandle?
-    /// The job the status line belongs to: a cancelled job's late result never touches a newer one.
-    private var visualToken: UUID?
-
-    var visualsFolder: URL? { chatID.map { TeachVisuals.folder(chat: $0, library: Library.shared.directory) } }
-
-    var canMakeVisual: Bool { canKeep && chatID != nil && visualStage == nil }
-
-    /// One visual for the newest answer: Merlin first chooses the form (a cycle, a supply-and-demand shift …) and, on Auto, whether
-    /// it moves; one cheap Haiku call only when the answer is unclear, then one picture call. The tag goes on that turn, even if you ask something else meanwhile.
-    func makeVisual(_ request: TeachPlanner.Request = .auto) {
-        guard canMakeVisual, let chatID, let turn = turns.last else { return }
-        let turnID = turn.id
-        visualError = nil
-        let job = TeachVisuals.Job(request: request, chat: chatID, library: Library.shared.directory,
-                                   selection: selection.text, question: turn.question, answer: turn.answer)
-        let token = UUID()
-        visualToken = token
-        visualJob = TeachVisuals.makePlanned(job, stage: { [weak self] stage in
-            guard let self, self.visualToken == token else { return }
-            self.visualStage = stage
-        }) { [weak self] result in
-            guard let self, self.visualToken == token else { return }
-            self.visualToken = nil
-            self.visualJob = nil
-            self.visualStage = nil
-            switch result {
-            case .success(let file):
-                // Only onto the same, finished answer ("Ask Claude" may have restarted it meanwhile).
-                guard let i = self.turns.firstIndex(where: { $0.id == turnID }), self.turns[i].done, !self.turns[i].isError,
-                      let kind = TeachVisuals.Kind(fileName: file) else { return }
-                withAnimation(Motion.animation(Motion.functional)) {
-                    self.turns[i].answer += "\n\n" + Answer.visualMarkup(kind: kind, file: file)
-                }
-                self.onVisualAdded?()
-            case .failure(let f):
-                self.visualError = f == .cancelled ? nil : f
-            }
-        }
-    }
-
-    func cancelVisual() {
-        visualJob?.cancel()
-        visualJob = nil
-        visualToken = nil
-        visualStage = nil
-    }
 
     func summarize(_ kind: Prompts.Summary) {
         choosingSummary = false
@@ -377,34 +225,11 @@ final class AskModel: ObservableObject {
 
     /// A tool started: anything written so far was narration ("Let me look that up…").
     func toolActivity(_ label: String) {
-        if let i = turns.indices.last, !turns[i].done, let heard = Answer.heard(in: turns[i].answer + pending) {
-            turns[i].heard = heard // the <heard> line came before the search: keep it
-        }
         pending = ""
         withAnimation(Motion.animation(Motion.functional)) {
             if let i = turns.indices.last, !turns[i].done { turns[i].answer = "" }
             status = label
         }
-    }
-
-    /// S2b: ends the newest turn at once with `line` (a chat hand-off: the held token is never shown, nothing still
-    /// typing in can land after it). Returns the turn's id, for `commandTurn(id:)`.
-    @discardableResult
-    func settleNewestTurn(_ line: String) -> UUID? {
-        finishWhenDrained = false
-        stopAnimations()
-        pending = ""
-        guard let i = turns.indices.last else { return nil }
-        withAnimation(Motion.animation(Motion.functional)) {
-            turns[i].answer = line
-            turns[i].done = true
-            turns[i].isError = false
-            isStreaming = false
-            status = nil
-        }
-        let id = turns[i].id
-        onTurnComplete?() // S2b repair 6c: saved like any finished turn
-        return id
     }
 
     func finishTurn() {
@@ -448,22 +273,8 @@ final class AskModel: ObservableObject {
         }
         // A steady flow that speeds up when Claude is far ahead, so we never lag behind much.
         let n = max(2, pending.count / 12)
-        var chunk = String(pending.prefix(n))
+        let chunk = String(pending.prefix(n))
         pending.removeFirst(chunk.count)
-        // A graph's or quiz's JSON is never shown as text, so don't spend time typing it: jump to its end.
-        let shown = turns[i].answer + chunk
-        for tag in ["graph", "quiz", "event"] {
-            if let open = shown.range(of: "<\(tag)", options: [.backwards, .caseInsensitive]),
-               shown.range(of: "</\(tag)>", options: .caseInsensitive, range: open.upperBound..<shown.endIndex) == nil {
-                if let close = pending.range(of: "</\(tag)>", options: .caseInsensitive) {
-                    chunk += pending[..<close.upperBound]
-                    pending.removeSubrange(..<close.upperBound)
-                } else {
-                    chunk += pending
-                    pending = ""
-                }
-            }
-        }
         turns[i].answer += chunk
     }
 
@@ -481,15 +292,10 @@ final class AskModel: ObservableObject {
     private func completeTurn() {
         finishWhenDrained = false
         guard let i = turns.indices.last else { return }
-        // The hidden <meta> line names and files the chat; a <heard> line fixes a misheard spoken question. Both come off.
+        // The hidden <meta> line names and files the chat. It comes off.
         let meta = Answer.meta(in: turns[i].answer)
-        let fixed = turns[i].spoken.flatMap { DictationFix.accept(original: $0, corrected: Answer.heard(in: turns[i].answer) ?? turns[i].heard) }
         withAnimation(Motion.animation(Motion.functional)) {
             turns[i].answer = Answer.withoutMeta(turns[i].answer)
-            if let fixed {
-                turns[i].question = turns[i].question.hasSuffix(Self.screenshotSuffix) ? fixed + Self.screenshotSuffix : fixed
-            }
-            if let answerFilter { turns[i].answer = answerFilter(turns[i].answer) }
             turns[i].done = true
             isStreaming = false
             status = nil
@@ -523,36 +329,41 @@ struct AskView: View {
     @State private var threadViewport: CGFloat = 0
     /// Taller than this, the answer area scrolls (and follows the newest line).
     private var scrollLimit: CGFloat { model.isManualSize ? threadViewport : model.maxThreadHeight }
+    @State private var cardWidth: CGFloat = 0
+    /// Filling the screen (or dragged nearly that wide): laid out like a messages window, with both sides in bubbles, in a
+    /// column narrow enough to read.
+    private var isWide: Bool { model.isFilled || (model.isManualSize && cardWidth >= Self.wideFrom) }
+    static let wideFrom: CGFloat = 820
+    static let columnWidth: CGFloat = 760
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 10) {
             header
-            sourceRow
-            docRow
-            if let video = model.video, video.stage != .ready {
-                VideoStageView(model: model, stage: video.stage)
-                    .transition(.opacity)
+            sourceRow.modifier(ReadingColumn(on: isWide))
+            if !model.turns.isEmpty {
+                thread
+            } else if isWide {
+                Spacer(minLength: 0) // the question field stays at the bottom, where it will be for the whole chat
             }
-            if !model.turns.isEmpty { thread }
             if let fatal = model.fatal {
                 Text(fatal)
                     .font(.geist(12))
                     .foregroundStyle(Theme.inkSecondary.color)
                     .fixedSize(horizontal: false, vertical: true)
+                    .modifier(ReadingColumn(on: isWide))
                     .transition(.opacity)
             } else {
-                if model.turns.isEmpty && model.video == nil
-                    && (model.videoHint || model.choosingSummary || model.doc != .none) {
-                    chips.transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .leading)))
+                if model.turns.isEmpty && model.choosingSummary {
+                    chips.modifier(ReadingColumn(on: isWide)).transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .leading)))
                 }
-                // Video chats start with the summary; the question field appears once there's something to ask about.
-                if model.video == nil || !model.turns.isEmpty { inputRow }
+                inputRow.modifier(ReadingColumn(on: isWide))
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.top, 12)
-        .padding(.bottom, 10)
+        .padding(.horizontal, 14)
+        .padding(.top, 13)
+        .padding(.bottom, isWide ? 20 : 12)
         .foregroundStyle(inkColor)
+        .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { cardWidth = $0 }
         // Auto size: the chat's own width, and as tall as its content. A size set by hand: the window's size.
         .frame(width: model.isManualSize ? nil : model.width, alignment: .leading)
         .frame(maxWidth: model.isManualSize ? .infinity : nil, maxHeight: model.isManualSize ? .infinity : nil, alignment: .topLeading)
@@ -562,33 +373,25 @@ struct AskView: View {
         })
         .onPreferenceChange(PanelHeightKey.self) { h in model.onHeight?(h) }
         .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .top) // while the panel grows, clip the bottom, not both ends
-        .background(RoundedRectangle(cornerRadius: Theme.Radius.container, style: .continuous).fill(Theme.surfaceTint.color))
-        .overlay(RoundedRectangle(cornerRadius: Theme.Radius.container, style: .continuous)
-            .strokeBorder(hair, lineWidth: 1))
-        .overlay(alignment: .top) {
-            // A small grip: the top of the chat drags it around the screen.
-            RoundedRectangle(cornerRadius: 1.5, style: .continuous).fill(hairStrong).frame(width: 28, height: 3).padding(.top, 5)
-                .allowsHitTesting(false)
-        }
+        .background(RoundedRectangle(cornerRadius: AskPanelController.cornerRadius, style: .continuous).fill(Theme.card.color))
+        .overlay(RoundedRectangle(cornerRadius: AskPanelController.cornerRadius, style: .continuous)
+            .strokeBorder(Theme.cardBorder.color, lineWidth: 1))
         .onAppear {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { fieldFocused = true }
         }
         .onChange(of: model.draft) { model.onActivity?() }
-        .environment(\.merlinActivity, { [weak model] in model?.onActivity?() })
-        .environment(\.merlinQuizFinished, { [weak model] result in model?.onQuizFinished?(result) })
-        .environment(\.merlinFollowUp, { [weak model] question in model?.ask(display: question, prompt: question) })
         .onChange(of: model.focusToken) { fieldFocused = true }
         .onChange(of: model.isStreaming) {
             if !model.isStreaming { fieldFocused = true }
         }
+        .environment(\.colorScheme, .dark) // the card is dark in light mode too (maths and tables follow this)
+        .environment(\.onCard, true)
     }
 
-    /// What the chat is about, under the header: a video, a snip or the selected passage. A blank chat shows nothing.
+    /// What the chat is about, under the header: a snip or the selected passage. A blank chat shows nothing.
     @ViewBuilder
     private var sourceRow: some View {
-        if let video = model.video {
-            VideoHeader(video: video, image: model.videoThumbnail)
-        } else if model.snipImage != nil || !model.selection.isBlank {
+        if model.snipImage != nil || !model.selection.isBlank {
             source
         }
     }
@@ -596,28 +399,66 @@ struct AskView: View {
     @ViewBuilder
     private var source: some View {
         if let image = model.snipImage {
-            HStack(spacing: 8) {
+            // One object: the picture and its label share a box and a centre line. The picture keeps its own shape (within
+            // reason), so the words in it are not cut off at the sides.
+            let aspect = image.size.height > 0 ? image.size.width / image.size.height : 1
+            HStack(spacing: 10) {
                 Image(nsImage: image)
                     .resizable()
                     .scaledToFill()
-                    .frame(width: 56, height: 34)
+                    .frame(width: min(max(36 * aspect, 36), 108), height: 36)
                     .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.chip, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: Theme.Radius.chip, style: .continuous).strokeBorder(hairStrong, lineWidth: 1))
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
                 Text("Snip · \(model.selection.appName)")
                     .mLabelStyle()
                     .foregroundStyle(inkSecondary)
                     .lineLimit(1)
             }
+            .padding(6).padding(.trailing, 8)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.cardFill.color))
+            .accessibilityElement(children: .combine)
         } else {
-            // The selected passage: a 2 pt accent bar, italic, and a small mono label above it.
-            QuoteMark(text: model.selection.text, label: "Selection · \(model.selection.appName)")
+            // The selected passage: what it is (icon and word), then the words themselves behind a thin bar.
+            QuoteMark(text: model.selection.text, label: "\(model.selectionKind.title) · \(model.selection.appName)",
+                      icon: model.selectionKind.symbol)
         }
     }
 
     private var header: some View {
-        HStack(alignment: .center, spacing: 6) {
+        VStack(alignment: .leading, spacing: 1) {
+            HStack(alignment: .center, spacing: 5) {
+                // Spark and title. Not clickable, so this part of the header drags the chat.
+                HStack(spacing: 8) {
+                    SparkMark(busy: model.isStreaming)
+                    Text("Merlin") // fixed: a chat's name does not fit beside the pills (the sidebar and Library show it)
+                        .font(.geist(14, .bold))
+                        .lineLimit(1)
+                }
+                .allowsHitTesting(false)
+                Spacer(minLength: 0)
+                headerPills
+            }
+            // The status line has the whole width under them, so a search can be read.
+            Text(model.statusLine)
+                .font(.geist(12))
+                .foregroundStyle(inkSecondary)
+                .lineLimit(1)
+                .padding(.leading, 26)
+                .contentTransition(.opacity)
+                .animation(Motion.animation(Motion.small), value: model.statusLine)
+                .allowsHitTesting(false)
+        }
+        // Empty header space: a double-click fills the screen (the controls above it keep their own clicks).
+        // A plain button, not a tap gesture: the window replays a header click to the view (see `ChatPanel.sendEvent`),
+        // and a button answers a replayed click where a tap gesture does not.
+        .background(Button(action: { model.onHeaderTap?() }) { Color.clear.contentShape(Rectangle()) }
+            .buttonStyle(.plain).focusable(false).accessibilityHidden(true))
+    }
+
+    private var headerPills: some View {
+        HStack(spacing: 5) {
             if model.canToggleLearn { learnSwitch }
-            Spacer(minLength: 0)
             // One star: it stars the chat and keeps the newest answer (`ChatStar`).
             let star = ChatStar.state(saveHistory: Settings.shared.saveHistory, starred: model.starred,
                                       canKeep: model.canKeep, newestIsKept: model.newestIsKept)
@@ -634,7 +475,7 @@ struct AskView: View {
                 model.onToggleSize?()
             }
             if model.canMinimize {
-                HeaderButton(symbol: "sidebar.right", help: "Put away at the right screen edge (keeps working)") {
+                HeaderButton(symbol: "sidebar.right", help: "Put away in the sidebar (keeps working)") {
                     model.onMinimize?()
                 }
                 .transition(.opacity.combined(with: .scale(scale: 0.6)))
@@ -648,69 +489,43 @@ struct AskView: View {
                 model.onClose?()
             }
         }
-        // Empty header space: a double-click fills the screen (the controls above it keep their own clicks).
-        // A plain button, not a tap gesture: the window replays a header click to the view (see `ChatPanel.sendEvent`),
-        // and a button answers a replayed click where a tap gesture does not.
-        .background(Button(action: { model.onHeaderTap?() }) { Color.clear.contentShape(Rectangle()) }
-            .buttonStyle(.plain).focusable(false).accessibilityHidden(true))
     }
 
     private var thread: some View {
         ScrollViewReader { proxy in
             ScrollView(.vertical) {
-                VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: isWide ? 24 : 20) {
                     ForEach(model.turns) { turn in
-                        let isLive = turn.id == model.turns.last?.id && !turn.done
-                        TurnView(turn: turn, status: isLive ? model.status : nil, speech: model.speech,
-                                 onMinimize: isLive ? { model.onMinimize?() } : nil, local: isLive && model.engine.isLocal)
+                        TurnView(turn: turn, bubbles: isWide, waiting: turn.id == model.turns.last?.id ? model.statusLine : "")
                             .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 10)),
                                                     removal: .opacity))
                     }
                     if model.canGoDeeper || model.canKeep {
-                        HStack(spacing: model.canMakeVisual ? 10 : 16) {
+                        HStack(spacing: 16) {
                             if model.canGoDeeper {
                                 Button { model.goDeeper() } label: {
                                     Label("Go deeper", systemImage: "arrow.down.right")
                                 }
                                 .buttonStyle(GhostStyle())
                             }
-                            if model.canMakeVisual {
-                                Menu {
-                                    Button("Diagram") { model.makeVisual(.diagram) }
-                                    Button("Graph") { model.makeVisual(.graph) }
-                                    Button("Video") { model.makeVisual(.video) }
-                                    Button("Steps") { model.makeVisual(.steps) }
-                                } label: {
-                                    Label("Visual", systemImage: "photo.on.rectangle.angled")
-                                        .labelStyle(.iconOnly)
-                                } primaryAction: {
-                                    model.makeVisual(.auto)
-                                }
-                                .accessibilityLabel("Visual")
-                                .menuStyle(.button)
-                                .buttonStyle(GhostStyle())
-                                .menuIndicator(.visible)
-                                .fixedSize()
-                                .help("Click: Merlin picks the best picture or short video for this answer. Arrow: Diagram, Graph, Video or Steps (one or two extra Claude calls)")
-                            }
                             if model.canKeep {
-                                if let answer = model.turns.last?.answer {
-                                    SaveToNoteButton(answer: answer)
+                                Button { model.keepNewest() } label: {
+                                    Label(model.newestIsKept ? "Kept" : "Keep",
+                                          systemImage: model.newestIsKept ? "bookmark.fill" : "bookmark")
                                 }
+                                .buttonStyle(GhostStyle())
+                                .disabled(model.newestIsKept)
+                                .help("Save this answer to your library")
                             }
                         }
+                        .padding(.leading, isWide ? 14 : 0) // under the words of the bubble, not under its edge
+                        .padding(.top, -8) // it belongs to the answer above it
                         .transition(.opacity.combined(with: .offset(y: 6)))
-                    }
-                    if model.visualStage != nil || model.visualError != nil {
-                        TeachVisualStatus(stage: model.visualStage, error: model.visualError,
-                                          cancel: { model.cancelVisual() }, dismiss: { model.visualError = nil })
-                            .transition(.opacity)
                     }
                     Color.clear.frame(height: 1).id("bottom")
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .environment(\.visualsFolder, model.visualsFolder)
-                .padding(.trailing, 6)
+                .modifier(ReadingColumn(on: isWide))
                 .background(GeometryReader { g in
                     Color.clear.preference(key: ThreadHeightKey.self, value: g.size.height)
                 })
@@ -723,26 +538,14 @@ struct AskView: View {
             .onChange(of: threadHeight) {
                 // Only fires when a new line starts, so this glides instead of jittering per letter.
                 guard threadHeight > scrollLimit else { return }
-                if let graphTurn = latestGraphTurn {
-                    // A graph is the answer's centerpiece: keep the question and the top of the graph in view.
-                    withAnimation(Motion.animation(Motion.functional)) { proxy.scrollTo(graphTurn, anchor: .top) }
-                } else {
-                    scrollToBottom(proxy)
-                }
+                scrollToBottom(proxy)
             }
             .onChange(of: model.canGoDeeper) {
-                if model.canGoDeeper && threadHeight > scrollLimit && latestGraphTurn == nil {
+                if model.canGoDeeper && threadHeight > scrollLimit {
                     scrollToBottom(proxy, after: 0.2)
                 }
             }
         }
-    }
-
-    /// The newest turn, if its answer has a graph in it.
-    private var latestGraphTurn: UUID? {
-        guard let last = model.turns.last,
-              last.answer.range(of: "<graph|<quiz|<board|<scene", options: [.caseInsensitive, .regularExpression]) != nil else { return nil }
-        return last.id
     }
 
     /// Deferred so rows that are still animating in (like Go deeper) count toward the bottom.
@@ -754,15 +557,8 @@ struct AskView: View {
 
 
     private var chips: some View {
-        Group {
-            if model.choosingSummary {
-                summaryChoices
-                    .transition(.asymmetric(insertion: .opacity.combined(with: .offset(x: 10)), removal: .opacity))
-            } else {
-                quickQuestions
-                    .transition(.asymmetric(insertion: .opacity.combined(with: .offset(x: -10)), removal: .opacity))
-            }
-        }
+        summaryChoices
+            .transition(.asymmetric(insertion: .opacity.combined(with: .offset(x: 10)), removal: .opacity))
     }
 
     /// After tapping Summarize: how to summarize it.
@@ -794,84 +590,20 @@ struct AskView: View {
         }
     }
 
-    @ViewBuilder
-    private var docRow: some View {
-        switch model.doc {
-        case .none, .offered:
-            EmptyView()
-        case .loading(let name):
-            HStack(spacing: 8) {
-                ShimmerText(text: "Reading \(name)…")
-            }
-            .transition(.opacity)
-        case .ready(let name, let detail):
-            HStack(spacing: 7) {
-                Image(systemName: "doc.text").foregroundStyle(inkSecondary)
-                Text(name).font(.geist(12, .medium)).lineLimit(1).truncationMode(.middle)
-                Text(detail).font(.geist(12, .medium)).foregroundStyle(Theme.inkSecondary.color).lineLimit(1)
-                Spacer(minLength: 0)
-                Button { model.onDropDocument?() } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.inkTertiary.color) }
-                    .buttonStyle(.plain).help("Stop reading this document")
-            }
-            .padding(.horizontal, 9).padding(.vertical, 6)
-            .background(RoundedRectangle(cornerRadius: Theme.Radius.chip, style: .continuous).fill(raised))
-            .transition(.opacity)
-        case .failed(let message):
-            Text(message).font(.geist(12, .medium)).foregroundStyle(Theme.alert.color).transition(.opacity)
-        }
-    }
-
-    private var quickQuestions: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            FlowLayout(spacing: 6) {
-                if case .offered(let name) = model.doc {
-                    Button { model.onUseDocument?() } label: {
-                        Label("Ask about “\(name)”", systemImage: "doc.text.magnifyingglass")
-                    }
-                    .buttonStyle(ProminentChipStyle())
-                    .help("Merlin reads the whole page or file on your Mac and sends Claude only the parts that match your question")
-                }
-                if case .ready = model.doc {
-                    Button { model.ask(display: "Summarize this document", prompt: Prompts.docSummary) } label: {
-                        Label("Summarize document", systemImage: "doc.plaintext")
-                    }
-                    .buttonStyle(ProminentChipStyle())
-                    Button { model.ask(display: "Key terms in this document", prompt: Prompts.docTerms) } label: {
-                        Label("Key terms", systemImage: "tag")
-                    }
-                    .buttonStyle(ProminentChipStyle())
-                }
-                if model.videoHint {
-                    Button { model.onSummarizeVideo?() } label: {
-                        Label("Summarize video", systemImage: "play.rectangle.fill")
-                    }
-                    .buttonStyle(ProminentChipStyle())
-                }
-            }
-        }
-    }
-
-    /// Learn mode as a small switch at the top of the chat. Same shape and motion as the Settings switch (`LSSwitch`),
-    /// at about three quarters of its size: a rounded-square track in ink when on, a knob that springs across without bounce.
-    /// Never the accent, which is kept for Send.
+    /// Learn mode as a small pill beside the header buttons: outlined when off, filled white when on.
     private var learnSwitch: some View {
         let on = model.learnMode
         return Button { model.toggleLearn() } label: {
-            HStack(spacing: 7) {
-                RoundedRectangle(cornerRadius: 4.5, style: .continuous)
-                    .fill(on ? inkColor : hairStrong)
-                    .frame(width: 28, height: 16)
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 3, style: .continuous)
-                            .fill(on ? Theme.canvas.color : Theme.inkTertiary.color)
-                            .frame(width: 11, height: 11)
-                            .offset(x: on ? 6 : -6)
-                    }
-                Text("Learn").font(.geist(12, .medium))
-                    .foregroundStyle(on ? inkColor : inkSecondary)
-            }
-            .animation(Motion.still ? nil : Motion.animation(Motion.snappy), value: on)
-            .contentShape(Rectangle())
+            Text("Learn")
+                .font(.geist(11.5, .medium))
+                .fixedSize()
+                .foregroundStyle(on ? Theme.cardSolid.color : inkSecondary)
+                .padding(.horizontal, 9)
+                .frame(height: 24)
+                .background(Capsule(style: .circular).fill(on ? inkColor : Color.clear))
+                .overlay(Capsule(style: .circular).strokeBorder(on ? Color.clear : Theme.cardOutline.color, lineWidth: 1))
+                .animation(Motion.still ? nil : Motion.animation(Motion.snappy), value: on)
+                .contentShape(Capsule(style: .circular))
         }
         .buttonStyle(PressStyle())
         .help(on ? "Learn mode is on: answers explain more, in simpler steps, and highlight the key words to remember. Click to turn it off."
@@ -898,33 +630,27 @@ struct AskView: View {
         }
     }
 
-    /// The screenshots waiting to go with the next question.
+    /// What waits to go with the next question.
     private var attachmentStrip: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 10) {
             ForEach(model.attachments) { item in
-                ZStack(alignment: .topTrailing) {
-                    Group {
-                        if let thumb = item.thumb {
-                            Image(nsImage: thumb).resizable().scaledToFill()
-                        } else {
-                            Rectangle().fill(raised)
+                AttachmentTile(name: item.name, thumb: item.thumb, maxWidth: model.attachments.count > 2 ? 104 : 150)
+                    .overlay(alignment: .topTrailing) {
+                        Button {
+                            withAnimation(Motion.animation(Motion.small)) { model.attachments.removeAll { $0.id == item.id } }
+                        } label: {
+                            Image(systemName: "xmark.circle.fill").font(.system(size: 14))
+                                .foregroundStyle(Theme.ink.color, Theme.canvas.color)
+                                .contentShape(Circle())
                         }
+                        .buttonStyle(.plain).offset(x: 5, y: -5)
+                        .help("Remove").accessibilityLabel("Remove \(item.name ?? "screenshot")")
                     }
-                    .frame(width: 64, height: 40)
-                    .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.chip, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: Theme.Radius.chip, style: .continuous).strokeBorder(hair, lineWidth: 1))
-                    Button {
-                        withAnimation(Motion.animation(Motion.small)) { model.attachments.removeAll { $0.id == item.id } }
-                    } label: {
-                        Image(systemName: "xmark.circle.fill").font(.system(size: 14))
-                            .foregroundStyle(Theme.ink.color, Theme.canvas.color)
-                    }
-                    .buttonStyle(.plain).offset(x: 5, y: -5)
-                    .help("Remove this screenshot").accessibilityLabel("Remove screenshot")
-                }
             }
-            Text("Goes with your next question")
-                .font(.geist(12, .medium)).foregroundStyle(inkSecondary)
+            if model.attachments.count == 1 {
+                Text("Goes with your next question")
+                    .font(.geist(12, .medium)).foregroundStyle(inkSecondary).lineLimit(1)
+            }
             Spacer(minLength: 0)
         }
         .padding(.top, 4)
@@ -933,18 +659,21 @@ struct AskView: View {
 
     private var inputField: some View {
         HStack(spacing: 8) {
+            Menu {
+                Button { model.onAttachFile?() } label: { Label("Photo or file…", systemImage: "paperclip") }
+                Button { model.onAttachScreenshot?() } label: { Label("Screenshot of my screen", systemImage: "camera.viewfinder") }
+            } label: {
+                Image(systemName: "plus").font(.system(size: 14, weight: .medium)).foregroundStyle(inkSecondary)
+                    .frame(width: 28, height: 28).contentShape(Circle())
+            }
+            .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+            .help("Add a photo, a file or a screenshot (tap Shift twice for a screenshot)")
+            .accessibilityLabel("Add a photo, file or screenshot")
             TextField(placeholder, text: $model.draft)
                 .textFieldStyle(.plain)
                 .font(.geist(13))
                 .focused($fieldFocused)
                 .onSubmit { model.submit() }
-            Button { model.onAttachScreenshot?() } label: {
-                Image(systemName: "camera.viewfinder").font(.system(size: 14, weight: .regular)).foregroundStyle(inkSecondary)
-                    .frame(width: 22, height: 22).contentShape(Rectangle())
-            }
-            .buttonStyle(PressStyle(scale: 0.92))
-            .help("Add a screenshot of your screen as context (or tap Shift twice)")
-            .accessibilityLabel("Add screenshot")
             Button { model.submit() } label: {
                 SendGlyph(busy: model.isStreaming, canSubmit: model.canSubmit)
             }
@@ -952,20 +681,10 @@ struct AskView: View {
             .disabled(!model.canSubmit)
             .help(model.turns.isEmpty ? "Ask (empty = explain simpler)" : "Ask")
         }
-        .padding(.leading, 10)
-        .padding(.trailing, 5)
-        .padding(.vertical, 5)
-        .background(RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous).fill(raised))
-        .overlay(RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous).strokeBorder(fieldFocused ? hairStrong : hair, lineWidth: 1))
-        .overlay(alignment: .bottomLeading) {
-            // Focus: a 1 pt accent underline sweeps in from the left.
-            GeometryReader { g in
-                Rectangle().fill(accent).frame(width: fieldFocused ? g.size.width : 0, height: 1)
-                    .frame(maxHeight: .infinity, alignment: .bottom)
-            }
-            .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous))
-            .allowsHitTesting(false)
-        }
+        .padding(5)
+        .background(Capsule(style: .circular).fill(Theme.cardFill.color))
+        .overlay(Capsule(style: .circular)
+            .strokeBorder(fieldFocused ? Theme.cardOutline.color : Theme.cardBorder.color, lineWidth: 1))
         .animation(Motion.animation(Motion.small), value: fieldFocused)
     }
 }
@@ -976,10 +695,13 @@ struct QuoteMark: View {
     let text: String
     var label: String? = nil
     var lines: Int? = 2
+    /// An SF Symbol before the label: what kind of thing was highlighted.
+    var icon: String? = nil
     @State private var drawn: Bool
 
     /// `animated: false` draws the bar already in place (the library has no sweep). `lines: nil` shows the whole quote.
-    init(text: String, label: String? = nil, animated: Bool = true, lines: Int? = 2) {
+    init(text: String, label: String? = nil, animated: Bool = true, lines: Int? = 2, icon: String? = nil) {
+        self.icon = icon
         self.text = text
         self.label = label
         self.lines = lines
@@ -989,9 +711,17 @@ struct QuoteMark: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             if let label {
-                Text(label)
-                    .mLabelStyle()
-                    .lineLimit(1)
+                HStack(spacing: 5) {
+                    if let icon {
+                        Image(systemName: icon)
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(Theme.spark.color)
+                            .accessibilityHidden(true) // the label says the kind in words
+                    }
+                    Text(label)
+                        .mLabelStyle()
+                        .lineLimit(1)
+                }
             }
             Text(text)
                 .font(.mQuote)
@@ -1013,28 +743,51 @@ struct QuoteMark: View {
     }
 }
 
-/// The send button's face: an arrow, which morphs into a small square while an answer streams. There is no stop action yet
-/// (the only way to stop an answer is to close the chat), so the square is a state indicator and the button stays disabled.
-private struct SendGlyph: View {
+/// The send button's face: a white circle with an arrow, which SwiftUI's symbol transition turns into a square while an
+/// answer streams. There is no stop action yet, so the square only shows state and the button stays disabled.
+struct SendGlyph: View {
     let busy: Bool
     let canSubmit: Bool
 
     var body: some View {
-        ZStack {
-            Image(systemName: "arrow.up")
-                .font(.geist(11, .semibold))
-                .opacity(busy ? 0 : 1)
-                .scaleEffect(busy || Motion.reduceMotion ? 0.7 : 1)
-            RoundedRectangle(cornerRadius: 1.5, style: .continuous)
-                .frame(width: 8, height: 8)
-                .opacity(busy ? 1 : 0)
-                .scaleEffect(busy || Motion.reduceMotion ? 1 : 0.7)
+        Image(systemName: busy ? "stop.fill" : "arrow.up")
+            .font(.system(size: busy ? 10 : 13, weight: .bold))
+            .contentTransition(.symbolEffect(.replace))
+            .foregroundStyle(canSubmit ? Theme.cardSolid.color : inkTertiary)
+            .frame(width: 28, height: 28)
+            .background(Circle().fill(canSubmit ? inkColor : Theme.cardFill.color))
+            .animation(Motion.animation(Motion.small), value: busy)
+            .animation(Motion.animation(Motion.small), value: canSubmit)
+    }
+}
+
+/// Merlin's spark in orange. While an answer is on its way it breathes (SwiftUI's phase animator).
+struct SparkMark: View {
+    let busy: Bool
+
+    var body: some View {
+        Group {
+            if busy && !Motion.still && !Motion.reduceMotion {
+                mark.phaseAnimator([1.0, 0.4]) { view, opacity in
+                    view.opacity(opacity)
+                } animation: { _ in .easeInOut(duration: 0.7) }
+            } else {
+                mark
+            }
         }
-        .foregroundStyle(canSubmit ? Theme.onAccent.color : inkTertiary)
-        .frame(width: 22, height: 22)
-        .background(RoundedRectangle(cornerRadius: Theme.Radius.chip, style: .continuous).fill(canSubmit ? accent : hair))
-        .animation(Motion.animation(Motion.small), value: busy)
-        .animation(Motion.animation(Motion.small), value: canSubmit)
+        .accessibilityHidden(true)
+    }
+
+    private var mark: some View {
+        SparkShape()
+            .stroke(Theme.spark.color, style: StrokeStyle(lineWidth: ClaudeMark.lineWidth(radius: 9), lineCap: .round))
+            .frame(width: 18, height: 18)
+    }
+
+    private struct SparkShape: Shape {
+        func path(in rect: CGRect) -> Path {
+            Path(ClaudeMark.path(center: CGPoint(x: rect.midX, y: rect.midY), radius: min(rect.width, rect.height) / 2))
+        }
     }
 }
 
@@ -1051,8 +804,10 @@ private struct HeaderButton: View {
             Image(systemName: symbol)
                 .font(.geist(10.5, .semibold))
                 .foregroundStyle(hovering || active ? inkColor : inkSecondary)
-                .frame(width: 22, height: 22)
-                .background(RoundedRectangle(cornerRadius: Theme.Radius.chip, style: .continuous).fill(hovering ? hairStrong : Color.clear))
+                .frame(width: 24, height: 24)
+                .background(Circle().fill(hovering ? Theme.cardFill.color : Color.clear))
+                .overlay(Circle().strokeBorder(Theme.cardOutline.color, lineWidth: 1))
+                .contentShape(Circle())
         }
         .buttonStyle(PressStyle(scale: 0.92))
         .onHover { h in withAnimation(Motion.animation(Motion.small)) { hovering = h } }
@@ -1060,46 +815,113 @@ private struct HeaderButton: View {
     }
 }
 
-private struct TurnView: View {
-    let turn: AskModel.Turn
-    let status: String?
-    let speech: SpeechStore
-    let onMinimize: (() -> Void)?
-    /// The live answer comes from the local model (Local mode).
-    var local = false
+/// Keeps a part of the chat in the centred column when the chat fills the screen.
+private struct ReadingColumn: ViewModifier {
+    let on: Bool
+    func body(content: Content) -> some View {
+        content
+            .frame(maxWidth: on ? AskView.columnWidth : nil, alignment: .leading)
+            .frame(maxWidth: on ? .infinity : nil)
+    }
+}
+
+/// A picture, or a file's icon and name: above the question field while it waits, and over the question it went with.
+struct AttachmentTile: View {
+    let name: String?
+    let thumb: NSImage?
+    /// For a name: three must fit side by side in the small card.
+    var maxWidth: CGFloat = 150
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text(turn.question)
-                .font(.geist(13, .semibold))
-                .foregroundStyle(inkColor)
-                .fixedSize(horizontal: false, vertical: true)
-            if turn.answer.isEmpty && !turn.done {
-                HStack(spacing: 7) {
-                    ThinkingIndicator(status: status, local: local || turn.localModel != nil)
-                    Spacer(minLength: 6)
-                    if let onMinimize {
-                        Button(action: onMinimize) {
-                            Label("Minimize", systemImage: "sidebar.right")
-                        }
-                        .buttonStyle(GhostStyle()) // quiet: the status on the left is the main thing while it thinks
-                        .help("Put this chat away in the panel at the right screen edge. It keeps working, and a dot there shows when it's done.")
-                    }
-                }
-                .transition(.opacity)
+        Group {
+            if let thumb {
+                Image(nsImage: thumb).resizable().scaledToFill().frame(width: 64, height: 40)
+                    .allowsHitTesting(false) // a tall picture is clipped, but its hidden part would still take the clicks above it
             } else {
-                AnswerView(text: turn.answer, streaming: !turn.done, speech: speech)
-                    .foregroundStyle(turn.isError ? Theme.alert.color : inkColor)
-                    .transition(.opacity)
-                if let local = turn.localModel {
-                    Label(Settings.isClaudeModel(local) ? "Answered by \(EngineLabel.full(local))" : "Answered on your Mac · \(local)",
-                          systemImage: Settings.isClaudeModel(local) ? "hare" : "laptopcomputer")
-                        .font(.geist(12, .medium))
-                        .foregroundStyle(Theme.inkSecondary.color)
-                        .transition(.opacity)
+                HStack(spacing: 6) {
+                    Image(systemName: name == nil ? "camera.viewfinder" : "doc.text").font(.system(size: 13)).foregroundStyle(inkSecondary)
+                    Text(name ?? "Screenshot").font(.geist(12, .medium)).foregroundStyle(inkColor).lineLimit(1).truncationMode(.middle)
                 }
+                .padding(.horizontal, 10)
+                .frame(maxWidth: maxWidth).fixedSize(horizontal: true, vertical: false)
+                .frame(height: 40)
+                .background(Theme.cardFill.color)
             }
         }
+        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous).strokeBorder(Theme.cardBorder.color, lineWidth: 1))
+        .help(name ?? "Screenshot")
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(name ?? "Screenshot")
+    }
+}
+
+/// One exchange. Your question is a bubble on the right at every size, so a long chat reads as separate turns. Merlin's
+/// answer has the card's full width in the small chat, and a bubble of its own on the left when the chat fills the screen.
+private struct TurnView: View {
+    let turn: AskModel.Turn
+    var bubbles = false
+    /// What Merlin is doing, for the empty bubble before the first words (the header is far from the eye on a full screen).
+    var waiting = ""
+
+    private var hasAnswer: Bool { !turn.answer.isEmpty || turn.done }
+    /// A one-line answer gets a bubble its own size. Anything longer keeps the full width, so it doesn't change while text flows in.
+    private var isShort: Bool { turn.done && turn.answer.count < 60 && !turn.answer.contains("\n") }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: bubbles ? 10 : 12) {
+            VStack(alignment: .trailing, spacing: 6) {
+                if !turn.added.isEmpty {
+                    HStack(spacing: 6) { ForEach(turn.added) { AttachmentTile(name: $0.name, thumb: $0.thumb, maxWidth: turn.added.count > 2 ? 94 : 130) } }
+                }
+                QuestionBubble(text: turn.asked)
+            }
+            .padding(.leading, bubbles ? 160 : 48) // never the full width, so it always reads as your side
+            .frame(maxWidth: .infinity, alignment: .trailing)
+
+            if bubbles {
+                Group {
+                    if hasAnswer {
+                        answer.frame(maxWidth: isShort ? nil : .infinity, alignment: .leading)
+                    } else {
+                        Text(waiting).font(.geist(13)).foregroundStyle(inkSecondary)
+                    }
+                }
+                .padding(.horizontal, 14).padding(.vertical, 11)
+                .background(QuestionBubble.shape(mine: false).fill(Theme.cardHover.color))
+                .overlay(QuestionBubble.shape(mine: false).strokeBorder(Theme.cardBorder.color, lineWidth: 1))
+                .padding(.trailing, 64)
+            } else if hasAnswer { // until then the header's status line says what is happening
+                answer
+            }
+        }
+    }
+
+    private var answer: some View {
+        AnswerView(text: turn.answer, streaming: !turn.done)
+            .foregroundStyle(turn.isError ? Theme.alert.color : inkColor)
+            .transition(.opacity)
+    }
+}
+
+/// Your own words, in a chat and in a saved one.
+struct QuestionBubble: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(.geist(13, .medium))
+            .foregroundStyle(inkColor)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 12).padding(.vertical, 8)
+            .background(Self.shape(mine: true).fill(Theme.bubbleMine.color))
+            .accessibilityLabel("You asked: \(text)")
+    }
+
+    /// Rounded, with one tight corner on the speaker's side.
+    static func shape(mine: Bool) -> UnevenRoundedRectangle {
+        UnevenRoundedRectangle(topLeadingRadius: 16, bottomLeadingRadius: mine ? 16 : 5, bottomTrailingRadius: mine ? 5 : 16,
+                               topTrailingRadius: 16, style: .continuous)
     }
 }
 
@@ -1141,6 +963,7 @@ struct ShimmerText: View {
 struct MarkdownText: View {
     let text: String
     var streaming = false
+    @Environment(\.onCard) private var onCard
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -1151,7 +974,7 @@ struct MarkdownText: View {
                         .foregroundStyle(inkColor)
                         .padding(8)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(RoundedRectangle(cornerRadius: Theme.Radius.chip, style: .continuous).fill(raised))
+                        .background(RoundedRectangle(cornerRadius: Theme.Radius.chip, style: .continuous).fill(onCard ? Theme.cardInset.color : raised))
                         .overlay(RoundedRectangle(cornerRadius: Theme.Radius.chip, style: .continuous).strokeBorder(hair, lineWidth: 1))
                 } else {
                     // Tables first (a table's lines are not prose), then display equations and prose as before.
@@ -1309,7 +1132,7 @@ struct MarkdownText: View {
         // Inline code: SF Mono 13 on the raised surface.
         for run in out.runs where run.inlinePresentationIntent?.contains(.code) == true {
             out[run.range].font = .mCode
-            out[run.range].backgroundColor = Theme.surfaceRaised.color
+            out[run.range].backgroundColor = Theme.inlineCode.color
         }
         return out
     }
@@ -1328,6 +1151,8 @@ struct TableCard: View {
     @State private var copied = false
     @State private var atEnd = false
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.onCard) private var onCard
+    private var fill: Color { onCard ? Theme.cardInset.color : Theme.surface.color }
 
     static let padding: CGFloat = 10
     static let bodyFont = Font.geist(14), firstFont = Font.geist(14, .medium), headerFont = Font.geist(12, .medium)
@@ -1350,7 +1175,7 @@ struct TableCard: View {
                     // A soft fade at the right edge says there is more to the side, until the end is reached.
                     .overlay(alignment: .trailing) {
                         if !atEnd {
-                            LinearGradient(colors: [Theme.surface.color.opacity(0), Theme.surface.color], startPoint: .leading, endPoint: .trailing)
+                            LinearGradient(colors: [fill.opacity(0), fill], startPoint: .leading, endPoint: .trailing)
                                 .frame(width: 28)
                                 .allowsHitTesting(false)
                         }
@@ -1359,7 +1184,7 @@ struct TableCard: View {
                 grid(widths)
             }
         }
-        .background(shape.fill(Theme.surface.color))
+        .background(shape.fill(fill))
         .clipShape(shape)
         .overlay(shape.strokeBorder(hair, lineWidth: 1))
         .overlay(alignment: .topTrailing) {
@@ -1508,248 +1333,14 @@ private struct GhostStyle: ButtonStyle {
     }
 }
 
-/// "Save to note" under an answer: a small menu of your named notes (most recently changed first) and "New note…". The
-/// answer's own Markdown is added (tables stay tables; see `Answer.noteMarkup` for Merlin's tags). No Claude call.
-struct SaveToNoteButton: View {
-    let answer: String
-    var library: Library = .shared
-    @State private var open = false
-    @State private var saved: String?
-
-    var body: some View {
-        Button { open = true } label: {
-            Label(saved.map { "Saved to \($0)" } ?? "Save to note", systemImage: saved == nil ? "note.text.badge.plus" : "checkmark")
-                .lineLimit(1)
-        }
-        .buttonStyle(GhostStyle())
-        .help("Add this answer, tables and all, to a named note")
-        .accessibilityLabel("Save to note")
-        .popover(isPresented: $open, arrowEdge: .bottom) {
-            SaveToNoteMenu(sheets: library.sheets.map { (id: $0.id, name: $0.name) },
-                           onPick: { id in finish(SheetActions.saveAnswer(answer, toSheet: id, library: library)) },
-                           onNew: { name in finish(SheetActions.saveAnswer(answer, toNewSheet: name, library: library)) })
-        }
-    }
-
-    private func finish(_ sheet: Note?) {
-        open = false
-        guard let sheet else { return }
-        withAnimation(Motion.animation(Motion.small)) { saved = sheet.name }
-        // Show where it went, without taking the typing from this chat.
-        if library === Library.shared { NoteWindow.open(noteID: sheet.id, focus: false) }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
-            withAnimation(Motion.animation(Motion.small)) { saved = nil }
-        }
-    }
-}
-
-/// The menu itself (its own view, so pictures can draw it without a popover).
-struct SaveToNoteMenu: View {
-    let sheets: [(id: UUID, name: String)]
-    let onPick: (UUID) -> Void
-    let onNew: (String) -> Void
-    @State var naming = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text("Save to note").mLabelStyle().padding(.horizontal, 8).padding(.bottom, 4)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 2) {
-                    ForEach(sheets, id: \.id) { s in
-                        SaveToNoteRow(symbol: "note.text", title: s.name) { onPick(s.id) }
-                    }
-                }
-            }
-            .frame(maxHeight: 240)
-            .fixedSize(horizontal: false, vertical: true)
-            if !sheets.isEmpty { Rectangle().fill(Theme.hairline.color).frame(height: 1).padding(.vertical, 4) }
-            // No name box: the new note takes its name from the answer's first line (you can rename it in the note).
-            SaveToNoteRow(symbol: "plus", title: "New note") { onNew("") }
-        }
-        .padding(8)
-        .frame(width: 280)
-    }
-}
-
-private struct SaveToNoteRow: View {
-    let symbol: String
-    let title: String
-    let action: () -> Void
-    @State private var hovering = false
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 8) {
-                Image(systemName: symbol).font(.system(size: 11, weight: .medium)).foregroundStyle(inkSecondary).frame(width: 16)
-                Text(title).font(.geist(13)).foregroundStyle(inkColor).lineLimit(1)
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 8).frame(height: 28)
-            .background(RoundedRectangle(cornerRadius: Theme.Radius.chip, style: .continuous)
-                .fill(hovering ? Theme.surfaceSelected.color : .clear))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(PressStyle())
-        .onHover { h in withAnimation(Motion.still ? nil : Motion.animation(Motion.small)) { hovering = h } }
-    }
-}
-
 /// Buttons dip slightly when pressed.
-private struct PressStyle: ButtonStyle {
+struct PressStyle: ButtonStyle {
     /// 0.97 for buttons with a label; small icon-only buttons dip further, or the press would not show.
     var scale: CGFloat = Motion.pressScale
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .scaleEffect(configuration.isPressed && !Motion.reduceMotion ? scale : 1)
             .animation(Motion.animation(Motion.small), value: configuration.isPressed)
-    }
-}
-
-/// Thumbnail (or an icon), title, and channel · length · language.
-private struct VideoHeader: View {
-    let video: VideoState
-    let image: NSImage?
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            if video.thumbnail != nil {
-                ZStack {
-                    raised
-                    if let image {
-                        Image(nsImage: image).resizable().scaledToFill().transition(.opacity)
-                    }
-                }
-                .animation(Motion.animation(Motion.functional), value: image != nil)
-                .frame(width: 96, height: 54)
-                .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.chip, style: .continuous))
-                .overlay(
-                    Image(systemName: "play.fill")
-                        .font(.geist(11, .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 24, height: 24)
-                        .background(Circle().fill(.black.opacity(0.45)))
-                )
-            } else {
-                RoundedRectangle(cornerRadius: Theme.Radius.chip, style: .continuous)
-                    .fill(raised)
-                    .frame(width: 46, height: 46)
-                    .overlay(Image(systemName: video.icon).font(.geist(20, .semibold)).foregroundStyle(inkSecondary))
-            }
-            VStack(alignment: .leading, spacing: 3) {
-                Text(video.title)
-                    .font(.geist(13, .semibold))
-                    .lineLimit(2)
-                if let subtitle = video.subtitle {
-                    Text(subtitle)
-                        .font(.geist(12, .medium))
-                        .foregroundStyle(Theme.inkSecondary.color)
-                        .lineLimit(1)
-                }
-            }
-        }
-    }
-}
-
-/// What a video agent shows before (and while) its summary is being written.
-private struct VideoStageView: View {
-    @ObservedObject var model: AskModel
-    let stage: VideoState.Stage
-
-    var body: some View {
-        switch stage {
-        case .fetching:
-            ShimmerText(text: "Reading the video's transcript…")
-        case .chooseLanguage:
-            VStack(alignment: .leading, spacing: 8) {
-                Text("What language is spoken in it?")
-                    .font(.geist(12))
-                    .foregroundStyle(Theme.inkSecondary.color)
-                HStack(spacing: 6) {
-                    ForEach(SpokenLanguage.allCases, id: \.self) { language in
-                        Button(language.title) { model.onChooseLanguage?(language) }
-                            .buttonStyle(ChipStyle())
-                    }
-                }
-            }
-        case .preparingModel(let fraction):
-            VStack(alignment: .leading, spacing: 6) {
-                ShimmerText(text: "Getting Apple's speech model for this language (first time only)…")
-                ProgressView(value: fraction).tint(accent)
-            }
-        case .listening(let elapsed, let caption):
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 8) {
-                    PulsingDot()
-                    Text("Listening · \(VideoTranscript.clock(elapsed))")
-                        .font(.mNum.weight(.semibold))
-                        .contentTransition(.numericText())
-                    Spacer(minLength: 8)
-                    Button { model.onStopListening?() } label: {
-                        Label("Stop & summarize", systemImage: "stop.fill")
-                    }
-                    .buttonStyle(ProminentChipStyle())
-                }
-                Text(caption.isEmpty ? "Play your video. Merlin hears your Mac's sound, even with headphones."
-                                     : "…" + String(caption.suffix(220)))
-                    .font(.geist(12))
-                    .foregroundStyle(Theme.inkSecondary.color)
-                    .lineLimit(2)
-                    .truncationMode(.head)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .animation(Motion.animation(Motion.small), value: caption)
-                Text("You can minimize this; it keeps listening.")
-                    .font(.geist(12, .medium))
-                    .foregroundStyle(Theme.inkTertiary.color)
-            }
-        case .transcribing(let fraction):
-            VStack(alignment: .leading, spacing: 6) {
-                ShimmerText(text: "Transcribing… \(Int(fraction * 100))%")
-                ProgressView(value: fraction).tint(accent)
-            }
-        case .finishing:
-            ShimmerText(text: "Finishing the transcript…")
-        case .chooseStyle(let language):
-            VStack(alignment: .leading, spacing: 8) {
-                Text("This video is in \(language). How should I summarize it?")
-                    .font(.geist(12))
-                FlowLayout(spacing: 6) {
-                    ForEach(SummaryStyle.allCases, id: \.self) { style in
-                        Button(style.label(language: language)) { model.onChooseStyle?(style) }
-                            .buttonStyle(ChipStyle())
-                    }
-                }
-            }
-        case .failed(let message):
-            VStack(alignment: .leading, spacing: 8) {
-                Text(message)
-                    .font(.geist(12))
-                    .foregroundStyle(Theme.alert.color)
-                    .fixedSize(horizontal: false, vertical: true)
-                if model.onListenInstead != nil {
-                    Button { model.onListenInstead?() } label: {
-                        Label("Listen along instead", systemImage: "waveform")
-                    }
-                    .buttonStyle(ChipStyle())
-                }
-            }
-        case .ready:
-            EmptyView()
-        }
-    }
-}
-
-/// A softly pulsing red "recording" dot.
-private struct PulsingDot: View {
-    @State private var on = false
-
-    var body: some View {
-        Circle()
-            .fill(Theme.alert.color)
-            .frame(width: 8, height: 8)
-            .opacity(on ? 1 : 0.35)
-            .onAppear {
-                withAnimation(.easeInOut(duration: 0.8).repeatForever(autoreverses: true)) { on = true }
-            }
     }
 }
 
@@ -1794,30 +1385,6 @@ private struct FlowLayout: Layout {
         }
         if !current.items.isEmpty { rows.append(current) }
         return rows
-    }
-}
-
-/// A filled accent button, for the one action that matters right now.
-private struct ProminentChipStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        ProminentBody(configuration: configuration)
-    }
-
-    private struct ProminentBody: View {
-        let configuration: Configuration
-        @State private var hovering = false
-
-        var body: some View {
-            configuration.label
-                .font(.geist(12, .semibold))
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(RoundedRectangle(cornerRadius: Theme.Radius.chip, style: .continuous).fill(accent))
-                .overlay(RoundedRectangle(cornerRadius: Theme.Radius.chip, style: .continuous).fill(Theme.onAccent.color.opacity(hovering ? 0.08 : 0)))
-                .foregroundStyle(Theme.onAccent.color)
-                .contentShape(RoundedRectangle(cornerRadius: Theme.Radius.chip, style: .continuous))
-                .pressAndHover(configuration.isPressed, $hovering)
-        }
     }
 }
 
