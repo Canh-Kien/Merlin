@@ -19,7 +19,7 @@ swift build -c release
 - Other test and demo flags can open windows. Ask before running them.
 
 ## Rules
-- Install each finished new version with `./build.sh --install` without asking, then tell the user. It stops the running app and replaces it. First: the work is committed, the unit tests pass, the app and its data are backed up, and no other session is building, installing or part-way through a change.
+- Install each finished new version without asking, with `ship.py go` (see Git and publishing), then tell the user. Don't run `./build.sh --install` by hand. It stops the running app and replaces it. First: the work is committed, and no other session is building, installing or part-way through a change.
 - No windows or demos on the user's screen without consent.
 - Merlin must not depend on the user's `~/.claude` hooks or `CLAUDE.md`.
 - Do not download tools without permission.
