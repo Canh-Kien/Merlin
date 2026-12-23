@@ -9,6 +9,7 @@ A macOS menu-bar helper for side questions about text on your screen. It asks Cl
 - **Snip and ask.** Hold Tab and press `\`, then drag a box around a diagram, a scanned page or any text you cannot select.
 - **Chips and follow-ups.** Simpler, Example?, Define terms, Summarize (overall meaning, or keywords) and Go deeper.
 - **Web and screen.** Claude can search the web and see your screen when a question needs it. Tap Shift twice to add a screenshot.
+- **Side panels.** When a chat fills the screen, your Library is on the left (a click adds a screenshot or a note to the question) and the source is on the right.
 - **Photos and files.** The plus button adds a photo, a PDF, a Word file or a text file to your question. Your Mac reads the file; its words or pictures go to Claude.
 - **Maths and tables.** Equations are typeset. Comparisons and definitions show as tables.
 - **Learn mode.** Answers follow the size of the question and highlight the key terms.

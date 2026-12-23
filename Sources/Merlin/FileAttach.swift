@@ -93,7 +93,7 @@ enum FileAttach {
         return String(data: data, encoding: .windowsCP1252)
     }
 
-    private static func document(_ text: String, name: String) throws -> AskModel.Attachment {
+    static func document(_ text: String, name: String) throws -> AskModel.Attachment {
         let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !words.isEmpty else { throw Failure.empty }
         return .init(images: [], thumb: nil, name: name, text: clipped(words))

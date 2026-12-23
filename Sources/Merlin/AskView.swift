@@ -71,6 +71,8 @@ final class AskModel: ObservableObject {
         var name: String?
         /// The words of a file.
         var text: String?
+        /// The Library item it came from (the shelf beside a full-screen chat).
+        var item: UUID?
 
         init(images: [Data], thumb: NSImage?, name: String? = nil, text: String? = nil) {
             self.images = images
@@ -85,6 +87,19 @@ final class AskModel: ObservableObject {
     static let maxAttachments = 3
     var onAttachScreenshot: (() -> Void)?
     var onAttachFile: (() -> Void)?
+    /// A click on an item in the shelf: add it to the question, or take it off again.
+    var onPickItem: ((ItemRef) -> Void)?
+    /// Library items that went with a question: Claude has them, so they are not sent twice.
+    @Published var sentItems: Set<UUID> = []
+    /// The shelf's search has the cursor (Esc then goes back to the question, and does not close the chat).
+    @Published var searchingShelf = false
+    /// A picture from the source panel, shown large over the chat.
+    @Published var zoomed: NSImage?
+    /// Files or Library items still being read for the next question. Return waits for them, so a question never leaves without them.
+    @Published private(set) var loading = 0
+    private(set) var submitWhenLoaded = false
+    /// For tests and pictures: the shelf shows this library, not yours.
+    var shelfLibrary: Library?
     var onToggleStar: (() -> Void)?
     var onAsk: ((_ prompt: String) -> Void)?
     /// The Learn toggle was used: remember it for the next chat.
@@ -124,6 +139,7 @@ final class AskModel: ObservableObject {
             if let status { return status.hasSuffix("…") ? status : status + "…" }
             return (turns.last?.answer.isEmpty ?? true) ? "Thinking…" : "Answering…"
         }
+        if loading > 0 { return "Adding…" }
         return turns.last?.isError == true ? "Something went wrong" : "Ready"
     }
 
@@ -175,8 +191,26 @@ final class AskModel: ObservableObject {
         return past.filter { $0.done && !$0.isError }.map { ($0.question, Answer.plainText($0.answer)) }
     }
 
+    func beginLoading() { loading += 1 }
+
+    /// Call it after the thing that was read is added. `ok` false: it couldn't be read, so a waiting question stays put for you to decide.
+    func endLoading(ok: Bool) {
+        loading = max(0, loading - 1)
+        if !ok { submitWhenLoaded = false }
+        guard loading == 0, submitWhenLoaded else { return }
+        submitWhenLoaded = false
+        submit()
+    }
+
+    /// The question changed while it waited: it goes when you press Return again.
+    func draftChanged() { submitWhenLoaded = false }
+
     func submit() {
         guard canSubmit else { return }
+        guard loading == 0 else {
+            submitWhenLoaded = true
+            return
+        }
         let q = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         if q.isEmpty, !attachments.isEmpty {
             let about = attachments.contains { $0.name != nil } ? Prompts.aboutFile : Prompts.aboutScreenshot
@@ -193,6 +227,7 @@ final class AskModel: ObservableObject {
     func ask(display: String, prompt: String) {
         guard canSubmit else { return }
         let suffix = FileAttach.suffix(attachments)
+        sentItems.formUnion(attachments.compactMap(\.item))
         let added = attachments.map { Turn.Added(name: $0.name, thumb: $0.thumb) }
         withAnimation(Motion.animation(Motion.functional)) {
             turns.append(Turn(question: display + suffix, added: added, suffix: suffix))
@@ -352,6 +387,7 @@ struct HeaderSpace: Equatable {
 struct AskView: View {
     @ObservedObject var model: AskModel
     @FocusState private var fieldFocused: Bool
+    @FocusState private var shelfFocused: Bool
     @State private var threadHeight: CGFloat = 0
     /// How tall the answer area shows (a size set by hand gives it all the room left).
     @State private var threadViewport: CGFloat = 0
@@ -364,11 +400,14 @@ struct AskView: View {
     static let wideFrom: CGFloat = 820
     static let columnWidth: CGFloat = 760
     private var space: HeaderSpace { HeaderSpace(width: cardWidth) }
+    /// The panels beside the messages. Nil: no room for them.
+    private var sides: SideSpace? { isWide ? SideSpace(width: cardWidth) : nil }
+    private var column: ReadingColumn { ReadingColumn(on: isWide, width: sides?.column ?? Self.columnWidth) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: isWide ? 20 : 10) {
             header.padding(.horizontal, isWide ? space.edge - 14 : 0) // in a narrower chat it lines up with the text below
-            sourceRow.modifier(ReadingColumn(on: isWide))
+            if sides == nil { sourceRow.modifier(column) } // else the panel on the right shows it whole
             if !model.turns.isEmpty {
                 thread
             } else if isWide {
@@ -379,15 +418,16 @@ struct AskView: View {
                     .font(.geist(12))
                     .foregroundStyle(Theme.inkSecondary.color)
                     .fixedSize(horizontal: false, vertical: true)
-                    .modifier(ReadingColumn(on: isWide))
+                    .modifier(column)
                     .transition(.opacity)
             } else {
                 if model.turns.isEmpty && model.choosingSummary {
-                    chips.modifier(ReadingColumn(on: isWide)).transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .leading)))
+                    chips.modifier(column).transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .leading)))
                 }
-                inputRow.modifier(ReadingColumn(on: isWide))
+                inputRow.modifier(column)
             }
         }
+        .overlay { if let sides { sidePanels(sides).transition(.opacity) } }
         .padding(.horizontal, 14)
         .padding(.top, space.top)
         .padding(.bottom, isWide ? 28 : 12)
@@ -408,13 +448,52 @@ struct AskView: View {
         .onAppear {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { fieldFocused = true }
         }
-        .onChange(of: model.draft) { model.onActivity?() }
-        .onChange(of: model.focusToken) { fieldFocused = true }
+        .onChange(of: model.draft) {
+            model.draftChanged()
+            model.onActivity?()
+        }
+        .onChange(of: model.focusToken) {
+            shelfFocused = false // said outright: a stopped chat has no question field to take the cursor
+            fieldFocused = true
+        }
         .onChange(of: model.isStreaming) {
-            if !model.isStreaming { fieldFocused = true }
+            if !model.isStreaming, !shelfFocused { fieldFocused = true } // an answer that ends doesn't take the cursor out of a search
+        }
+        .onChange(of: shelfFocused) { model.searchingShelf = shelfFocused }
+        .onChange(of: sides == nil) {
+            guard sides == nil else { return }
+            model.zoomed = nil
+            model.searchingShelf = false
+            fieldFocused = true
         }
         .environment(\.colorScheme, .dark) // the card is dark in light mode too (maths and tables follow this)
         .environment(\.onCard, true)
+    }
+
+    /// Your Library on the left and the source on the right, under the header. They lie beside the messages, so the messages
+    /// and the question field stay the same views (and keep the cursor) when the panels come and go.
+    private func sidePanels(_ sides: SideSpace) -> some View {
+        ZStack {
+            HStack(spacing: 0) {
+                LibraryShelf(library: model.shelfLibrary ?? .shared, waiting: Set(model.attachments.compactMap(\.item)), sent: model.sentItems,
+                             focus: $shelfFocused) { model.onPickItem?($0) }
+                    .equatable()
+                    .frame(width: sides.panel)
+                Spacer(minLength: 0)
+                SourcePanel(text: model.selection.text, kind: model.selectionKind, app: model.selection.appName, snip: model.snipImage,
+                            files: model.turns.flatMap(\.added)) { image in
+                    withAnimation(Motion.animation(Motion.small)) { model.zoomed = image }
+                }
+                .equatable()
+                .frame(width: sides.panel)
+            }
+            if let image = model.zoomed {
+                ZoomedPicture(image: image) { withAnimation(Motion.animation(Motion.small)) { model.zoomed = nil } }
+                    .transition(.opacity)
+            }
+        }
+        .padding(.top, space.button + 20)
+        .padding(.horizontal, space.edge - 14)
     }
 
     /// What the chat is about, under the header: a snip or the selected passage. A blank chat shows nothing.
@@ -557,7 +636,7 @@ struct AskView: View {
                     Color.clear.frame(height: 1).id("bottom")
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .modifier(ReadingColumn(on: isWide))
+                .modifier(column)
                 .background(GeometryReader { g in
                     Color.clear.preference(key: ThreadHeightKey.self, value: g.size.height)
                 })
@@ -566,6 +645,8 @@ struct AskView: View {
             .frame(height: model.isManualSize ? nil : min(max(threadHeight, 24), model.maxThreadHeight))
             .frame(minHeight: model.isManualSize ? 24 : nil, maxHeight: model.isManualSize ? .infinity : nil)
             .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { threadViewport = $0 }
+            // Between the panels, so its scroll bar is not under one of them.
+            .padding(.horizontal, sides.map { space.edge - 14 + $0.panel + SideSpace.gap / 2 } ?? 0)
             .onPreferenceChange(ThreadHeightKey.self) { threadHeight = $0 }
             .onChange(of: threadHeight) {
                 // Only fires when a new line starts, so this glides instead of jittering per letter.
@@ -854,9 +935,10 @@ private struct HeaderButton: View {
 /// Keeps a part of the chat in the centred column when the chat fills the screen.
 private struct ReadingColumn: ViewModifier {
     let on: Bool
+    let width: CGFloat
     func body(content: Content) -> some View {
         content
-            .frame(maxWidth: on ? AskView.columnWidth : nil, alignment: .leading)
+            .frame(maxWidth: on ? width : nil, alignment: .leading)
             .frame(maxWidth: on ? .infinity : nil)
     }
 }

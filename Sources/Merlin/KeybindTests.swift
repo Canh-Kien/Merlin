@@ -63,9 +63,74 @@ extension FeatureTests {
         check("shot: return with only a screenshot asks about it", sent == [Prompts.aboutScreenshot] && model.turns.last?.question.hasSuffix("with screenshot") == true)
         check("shot: the chat never sends more than three", AskModel.maxAttachments == 3)
         attachChecks(check)
+        shelfChecks(check)
     }
 
     /// Photos and files added with the plus button: what is read, what is refused, and what Claude is told.
+    /// The panels beside a full-screen chat: their widths, what the shelf lists, and what a click on it sends.
+    static func shelfChecks(_ check: (String, Bool) -> Void) {
+        // Widths.
+        check("sides: a chat too narrow for both panels has none", SideSpace(width: 960) == nil && SideSpace(width: 1180) == nil && SideSpace(width: 0) == nil)
+        let small = SideSpace(width: 1280), laptop = SideSpace(width: 1440), big = SideSpace(width: 1920)
+        check("sides: on a small laptop the messages give up a little room", small.map { $0.panel == SideSpace.least && $0.column < AskView.columnWidth && $0.column >= SideSpace.leastColumn } == true)
+        check("sides: on a laptop the messages keep their width", laptop.map { $0.panel >= 250 && $0.column == AskView.columnWidth } == true)
+        check("sides: a large screen gives the panels more, up to a limit", big?.panel == SideSpace.most && big?.column == AskView.columnWidth)
+        check("sides: panels and messages never overlap", stride(from: CGFloat(300), through: 3000, by: 7).allSatisfy { width in
+            guard let s = SideSpace(width: width) else { return true }
+            return s.panel >= SideSpace.least && 2 * (s.panel + HeaderSpace(width: width).edge + SideSpace.gap) + s.column <= width
+        })
+        check("sides: once there is room for them, a wider chat keeps them", stride(from: CGFloat(1210), through: 3000, by: 7).allSatisfy { SideSpace(width: $0) != nil })
+
+        // The shelf, on a throwaway library.
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("merlin-shelf-\(UUID().uuidString)")
+        let library = Library(directory: folder)
+        defer { library.flush(); try? FileManager.default.removeItem(at: folder) }
+        let now = Date()
+        let shot = ScreenshotRecord(created: now.addingTimeInterval(-60), title: "Forces diagram", sector: "Physics", text: "weight and drag")
+        let gone = ScreenshotRecord(created: now.addingTimeInterval(-90), title: "Lost picture", sector: "Other")
+        let picture = NSImage(size: NSSize(width: 40, height: 30), flipped: false) { NSColor.systemTeal.setFill(); $0.fill(); return true }
+        let jpeg = picture.tiffRepresentation.flatMap(NSBitmapImageRep.init(data:))?.representation(using: .jpeg, properties: [:]) ?? Data()
+        check("shelf: the test picture is written", library.writeScreenshotImage(jpeg, for: shot))
+        library.add(shot)
+        library.add(gone)
+        let note = Note(created: now, title: "Terminal velocity", sector: "Physics", app: "Safari", quote: "falls at a constant speed", question: "Why constant?", body: "The forces balance.")
+        library.add(note)
+        let shotRef = ItemRef(kind: .screenshot, id: shot.id), noteRef = ItemRef(kind: .note, id: note.id)
+        check("shelf: screenshots and notes together, newest first", ShelfItem.all(in: library).map(\.ref) == [noteRef, shotRef, ItemRef(kind: .screenshot, id: gone.id)])
+        check("shelf: the search finds words in a picture", ShelfItem.all(in: library, query: "drag").map(\.ref) == [shotRef])
+        check("shelf: the search finds words in a note", ShelfItem.all(in: library, query: "balance").map(\.ref) == [noteRef])
+        let readShot = try? ShelfItem.loader(for: shotRef, in: library)?.read()
+        check("shelf: a screenshot goes as one picture, under its title", readShot?.images.count == 1 && readShot?.name == "Forces diagram" && readShot?.item == shot.id)
+        check("shelf: Claude is not told it is your screen now", readShot.map { FileAttach.note([$0]).contains("“Forces diagram”: image 1") && !FileAttach.note([$0]).contains("screenshot of my screen") } == true)
+        let readNote = try? ShelfItem.loader(for: noteRef, in: library)?.read()
+        check("shelf: a note goes as words, with its question", readNote?.images.isEmpty == true && readNote?.name == "Terminal velocity" && readNote?.item == note.id
+              && readNote?.text == "Highlighted: falls at a constant speed\n\nQuestion: Why constant?\n\nThe forces balance.")
+        check("shelf: a missing picture is an error, not an empty attachment", {
+            guard let load = ShelfItem.loader(for: ItemRef(kind: .screenshot, id: gone.id), in: library) else { return false }
+            do { _ = try load.read(); return false } catch { return (error as? FileAttach.Failure) == .unreadable }
+        }())
+        check("shelf: a deleted item can't be added", ShelfItem.loader(for: ItemRef(kind: .note, id: UUID()), in: library) == nil)
+        let model = AskModel(selection: Selection(text: "", appName: "", context: ContextBox(resolved: nil), pid: 0, mouse: .zero), footnote: "")
+        if let readShot { model.attachments = [readShot] }
+        model.ask(display: "What is this?", prompt: "What is this?")
+        check("shelf: what was sent is marked, so it is not sent twice", model.sentItems == [shot.id])
+        model.finishTurn()
+        model.draft = "And this?"
+        model.beginLoading()
+        model.submit()
+        check("shelf: Return waits for an item that is still being read", model.turns.count == 1 && model.draft == "And this?" && model.submitWhenLoaded)
+        if let readNote { model.attachments = [readNote] }
+        model.endLoading(ok: true)
+        check("shelf: then the question goes with it", model.turns.count == 2 && model.draft.isEmpty && model.sentItems == [shot.id, note.id])
+        model.finishTurn()
+        model.draft = "One more"
+        model.beginLoading()
+        model.submit()
+        model.endLoading(ok: false)
+        check("shelf: when the item can't be read, the question stays for you", model.turns.count == 2 && model.draft == "One more" && !model.submitWhenLoaded)
+        check("source: a very long passage is cut on screen", SourcePanel.shown(String(repeating: "a", count: 50_000)).count < SourcePanel.maxShown + 100 && SourcePanel.shown(" short ") == "short")
+    }
+
     static func attachChecks(_ check: (String, Bool) -> Void) {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("merlin-attach-\(UUID().uuidString)")
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

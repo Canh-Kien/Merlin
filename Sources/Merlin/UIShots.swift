@@ -67,6 +67,7 @@ enum UIShots {
                 save(name, image)
             }
 
+            fillLibrary() // the full-screen chat shows the Library beside it
             // The chat popup, three states.
             shot("chat-1-empty", hostedSize: CGSize(width: AskPanelController.width, height: 200), panel(mode, radius: AskPanelController.cornerRadius, AskView(model: chatModel(.empty)).frame(width: AskPanelController.width, height: 200)))
             shot("chat-2-thinking", hostedSize: CGSize(width: AskPanelController.width, height: 250), panel(mode, radius: AskPanelController.cornerRadius, AskView(model: chatModel(.thinking)).frame(width: AskPanelController.width, height: 250)))
@@ -122,6 +123,19 @@ enum UIShots {
                     let model = longChatModel()
                     model.isManualSize = true
                     model.isFilled = true
+                    shot(name, hostedSize: CGSize(width: width, height: 860),
+                         panel(mode, radius: AskPanelController.cornerRadius, AskView(model: model).frame(width: width, height: 860)))
+                }
+                // The panels beside it: a passage as the source, something from the Library waiting; and a small laptop's screen.
+                for (name, width, state) in [("chat-9e-passage", CGFloat(1440), ChatState.answer), ("chat-9f-small-laptop", 1280, .code)] {
+                    let model = chatModel(state)
+                    model.isManualSize = true
+                    model.isFilled = true
+                    if let shot = Library.shared.screenshots.first, let read = try? ShelfItem.loader(for: ItemRef(kind: .screenshot, id: shot.id), in: .shared)?.read() {
+                        model.attachments = [read]
+                    }
+                    if let note = Library.shared.notes.first { model.sentItems = [note.id] }
+                    if state == .code { model.zoomed = model.attachments.first?.thumb } // and a picture shown large
                     shot(name, hostedSize: CGSize(width: width, height: 860),
                          panel(mode, radius: AskPanelController.cornerRadius, AskView(model: model).frame(width: width, height: 860)))
                 }

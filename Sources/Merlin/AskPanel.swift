@@ -330,6 +330,7 @@ final class AskPanelController {
         model.onToggleStar = { [weak self] in self?.toggleStar() }
         model.onAttachScreenshot = { [weak self] in self?.attachScreenshot() }
         model.onAttachFile = { [weak self] in self?.attachFiles() }
+        model.onPickItem = { [weak self] ref in self?.pick(ref) }
         panel.onMoved = { [weak self] in self?.userMoved() }
         panel.onResized = { [weak self] ended in self?.userResized(ended: ended) }
         model.onToggleSize = { [weak self] in self?.toggleSize() }
@@ -462,6 +463,7 @@ final class AskPanelController {
         isMinimized = true
         awaitingFirstLayout = false
         model.instantText = true
+        model.zoomed = nil // comes back as the chat, not covered by a picture
         stopDecay()
         removeMonitors()
 
@@ -697,8 +699,9 @@ final class AskPanelController {
     /// The file chooser is open: nothing puts the chat away meanwhile.
     private var choosingFile: Bool { chooser != nil }
     private var chooser: NSOpenPanel?
-    /// Files you chose are being read.
-    private var readingFiles = false
+    /// Files you chose, or items from the shelf, are being read.
+    private var readingFiles: Bool { model.loading > 0 }
+    private var loadingItems: Set<UUID> = []
     private static let tooMany = "One question can carry \(AskModel.maxAttachments) things at most."
 
     private func say(_ text: String) {
@@ -736,7 +739,7 @@ final class AskPanelController {
     private func add(files urls: [URL]) {
         let room = AskModel.maxAttachments - model.attachments.count
         let taken = Array(urls.prefix(max(0, room)))
-        readingFiles = true
+        model.beginLoading()
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             var read: [AskModel.Attachment] = []
             var problem = urls.count > taken.count ? Self.tooMany : nil
@@ -747,10 +750,48 @@ final class AskPanelController {
             }
             DispatchQueue.main.async {
                 guard let self, !self.closed else { return }
-                self.readingFiles = false
                 let free = max(0, AskModel.maxAttachments - self.model.attachments.count) // a screenshot may have come in meanwhile
                 withAnimation(Motion.animation(Motion.functional)) { self.model.attachments += read.prefix(free) }
                 if let problem { self.say(problem) }
+                self.model.endLoading(ok: problem == nil)
+            }
+        }
+    }
+
+    /// A click in the Library shelf: adds that screenshot or note to the next question, or takes it off again.
+    private func pick(_ ref: ItemRef) {
+        // The second click of a double-click would take off what the first one added.
+        if let event = NSApp.currentEvent, event.type == .leftMouseUp, event.clickCount > 1 { return }
+        guard model.fatal == nil else { return } // no question can follow
+        touch()
+        model.focusToken += 1 // back to the question, where you type what you want to know about it
+        if model.attachments.contains(where: { $0.item == ref.id }) {
+            return withAnimation(Motion.animation(Motion.small)) { model.attachments.removeAll { $0.item == ref.id } }
+        }
+        guard !loadingItems.contains(ref.id) else { return }
+        guard !model.sentItems.contains(ref.id) else { return say("That is already in this chat, so you can just ask about it.") }
+        guard model.attachments.count + loadingItems.count < AskModel.maxAttachments else { return say(Self.tooMany) }
+        guard let item = ShelfItem.loader(for: ref, in: model.shelfLibrary ?? .shared) else { return say("That is no longer in your Library.") }
+        loadingItems.insert(ref.id)
+        model.beginLoading()
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let result = Result { try item.read() }
+            DispatchQueue.main.async {
+                guard let self, !self.closed else { return }
+                self.loadingItems.remove(ref.id)
+                var problem: String?
+                switch result {
+                case .success(let read):
+                    if self.model.attachments.count < AskModel.maxAttachments {
+                        withAnimation(Motion.animation(Motion.functional)) { self.model.attachments.append(read) }
+                    } else {
+                        problem = Self.tooMany // a file may have come in meanwhile
+                    }
+                case .failure(let error):
+                    problem = ((error as? FileAttach.Failure) ?? .unreadable).message(item.name)
+                }
+                if let problem { self.say(problem) }
+                self.model.endLoading(ok: problem == nil)
             }
         }
     }
@@ -765,6 +806,8 @@ final class AskPanelController {
         ScreenCapture.capture(.screen, at: NSEvent.mouseLocation, pid: selection.pid) { [weak self] data in
             guard let self else { return }
             guard let data else { return self.say("Couldn't capture the screen.") }
+            guard !self.closed else { return }
+            guard self.model.attachments.count < AskModel.maxAttachments else { return self.say(Self.tooMany) } // something else came in meanwhile
             withAnimation(Motion.animation(Motion.functional)) {
                 self.model.attachments.append(.init(data: data, thumb: NSImage(data: data)))
             }
@@ -1004,9 +1047,20 @@ final class AskPanelController {
 
         if let m = NSEvent.addLocalMonitorForEvents(matching: .keyDown, handler: { [weak self] event in
             guard let self, event.window === self.panel else { return event }
-            if event.keyCode == 53 { // Esc
-                self.dismissGesture()
+            if event.keyCode == 53 { // Esc: one step back, and only then the chat itself
+                if self.model.zoomed != nil {
+                    withAnimation(Motion.animation(Motion.small)) { self.model.zoomed = nil }
+                } else if self.model.searchingShelf, self.model.fatal == nil {
+                    self.model.focusToken += 1
+                } else {
+                    self.dismissGesture()
+                }
                 return nil
+            }
+            if self.model.zoomed != nil, !event.modifierFlags.contains(.command) {
+                // A large picture hides the question field: typing puts the picture away, and Return sends nothing unseen.
+                withAnimation(Motion.animation(Motion.small)) { self.model.zoomed = nil }
+                if event.keyCode == 36 || event.keyCode == 76 { return nil }
             }
             self.touch()
             return event
