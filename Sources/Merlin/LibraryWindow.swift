@@ -2179,7 +2179,7 @@ struct NoteDetail: View {
                 DetailMeta(parts: [note.app, DetailMeta.whenText(note.created)])
                 if !note.quote.isEmpty { Callout(text: note.quote) }
                 if note.kind == .missed { Chip(text: "Missed in a quiz") }
-                MarkdownText(text: note.text, streaming: false)
+                AnswerView(text: note.shown, streaming: false)
             }
             PromptBar(placeholder: "Ask about this note…", onLeave: nav.onLeaveText) { onAsk("\(note.question)\n\n\(String(Drawing.withoutPictures(note.text).prefix(3500)))", $0) }
         }
@@ -2335,7 +2335,7 @@ struct BinDetail: View {
                 Text(note.question).font(.mHeading).foregroundStyle(Ink.onSurface)
                 DetailMeta(parts: [note.app, DetailMeta.whenText(item.made)])
                 if !note.quote.isEmpty { Callout(text: note.quote) }
-                MarkdownText(text: note.body, streaming: false)
+                AnswerView(text: note.shown, streaming: false)
             }
         case .screenshot:
             if let shot = item.screenshot {

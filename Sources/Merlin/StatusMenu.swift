@@ -254,6 +254,9 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         The button with two arrows at the top of a chat has its four sizes. The plus button adds a file, a \
         screenshot or something from your Library, and turns Learn mode on.
 
+        The grid button beside it has the study tools: Research, Practice, Simplify and Mark my work. Pick one, \
+        then type a topic, add a photo, or press Return to use what you highlighted. It stays on until you turn it off.
+
         Drag the top of a chat to put it anywhere on your screen; it stays there. Chats stay open, \
         as many as you like at once, until you close them: clicking elsewhere doesn't touch them. Esc, \
         or the box button at the top puts a chat back at the edge, never closes it. The × on the \

@@ -149,6 +149,8 @@ final class AskPanelController {
     private var session: AnswerSession?
     private let choice: ModelChoice
     private let webSearch: Bool
+    /// The study tool the running session was started for.
+    private var mode: ToolMode?
     /// How this chat is answered (decided at the first question).
     private var plan: Router.Plan?
     /// The prompt behind the newest question (the chat shows a label, e.g. "Summarize: overall meaning").
@@ -207,6 +209,8 @@ final class AskPanelController {
         askModel.seesScreen = screenMode != .off
         askModel.learnMode = settings.learnMode
         askModel.onLearnChange = { Settings.shared.learnMode = $0 }
+        askModel.toolLevel = { settings.toolLevel($0) }
+        askModel.onToolLevel = { settings.setToolLevel($0, for: $1) }
         // A new chat starts at the size you picked last (test windows never read it).
         askModel.size = ChatSize.start(saved: Self.demoMode ? nil : settings.chatSizeName)
         model = askModel
@@ -535,8 +539,10 @@ final class AskPanelController {
     private func keep(turn id: UUID) {
         guard let turn = model.turns.first(where: { $0.id == id }) else { return }
         let sector = Library.shared.chat(recordID)?.sector ?? model.sector ?? Sector.other
-        let note = Note(title: String(title.prefix(80)), sector: sector, app: selection.appName, quote: libraryQuote,
+        var note = Note(title: String(title.prefix(80)), sector: sector, app: selection.appName, quote: libraryQuote,
                         question: turn.question, body: Answer.plainText(turn.answer, keepPictures: true), chatID: recordID)
+        // Practice questions stay covered in the notebook too.
+        if Answer.hasCovered(turn.answer) { note.markup = Answer.plainText(turn.answer, keepPictures: true, keepCovers: true) }
         Library.shared.add(note)
         if Settings.shared.mirrorNotes { Notebook.export(note) }
         saveToLibrary() // a kept answer's chat is kept too
@@ -591,6 +597,9 @@ final class AskPanelController {
     private var pendingItems: [AskModel.Attachment] = []
     /// What earlier questions carried: a chat that moves to a new session takes them along.
     private var sentItems: [AskModel.Attachment] = []
+    /// How many of them went with the newest question, and how many of `pendingItems` a new session gets only as a reminder.
+    private var newestItems = 0
+    private var carriedItems = 0
     /// The file chooser is open: nothing puts the chat away meanwhile.
     private var choosingFile: Bool { chooser != nil }
     private var chooser: NSSavePanel? // (an NSOpenPanel is one too)
@@ -748,21 +757,28 @@ final class AskPanelController {
 
     /// The first question: choose who answers, then start only that.
     private func sendFirst(_ prompt: String) {
-        let chosen = Router.plan(.init(prompt: prompt, selection: selection.text,
+        mode = model.toolMode
+        var chosen = Router.plan(.init(prompt: prompt, selection: selection.text,
                                        hasSnip: selection.regionImage != nil || !pendingItems.isEmpty, isBlank: selection.isBlank && pendingItems.isEmpty,
                                        smart: screenMode == .smart, webSearch: webSearch))
-        plan = chosen
-        model.footnote = Self.footnote(choice: choice, web: webSearch, screen: screenMode, plan: chosen)
-        if chosen.lean {
-            startClaude(prompt, chosen) // no screenshot to wait for
+        if let mode { chosen.web = mode.tool.web(setting: webSearch) }
+        let plan = chosen
+        self.plan = plan
+        model.footnote = Self.footnote(choice: mode?.tool.model ?? choice, web: webSearch, screen: screenMode, plan: plan)
+        if plan.lean {
+            startClaude(prompt, plan) // no screenshot to wait for
         } else {
-            whenScreenshotReady { [weak self] in self?.startClaude(prompt, chosen) }
+            whenScreenshotReady { [weak self] in self?.startClaude(prompt, plan) }
         }
     }
 
     /// Later questions go to whoever started the chat, unless they need something it doesn't have.
     private func sendFollowUp(_ prompt: String) {
-        if sessionEnded { // it failed or went away: a new one hears what was said so far
+        let changed = mode != model.toolMode
+        mode = model.toolMode
+        // It failed or went away, or a tool went on or off (other rules, perhaps another model): a new session hears what
+        // was said so far.
+        if sessionEnded || changed {
             return escalate(prompt: prompt, earlier: model.earlierExchanges(), lean: plan?.lean ?? false)
         }
         if let plan, Router.needsEscalation(prompt, from: plan) {
@@ -778,6 +794,7 @@ final class AskPanelController {
         let items = pendingItems
         pendingItems = []
         sentItems += items
+        newestItems = items.count
         text += FileAttach.note(items)
         session?.send(text, images: items.flatMap(\.images))
     }
@@ -788,8 +805,8 @@ final class AskPanelController {
         phase = .working
         touch()
         startWatchdog()
-        screenshot = screenshot ?? sentScreenshot
-        escalate(prompt: lastPrompt, earlier: model.earlierExchanges(), lean: plan?.lean ?? false)
+        // `mode` stays: the question is asked with the tool it was asked with.
+        escalate(prompt: lastPrompt, earlier: model.earlierExchanges(), lean: plan?.lean ?? false, again: true)
     }
 
     /// The question went nowhere: say why under it. The question box stays, so you can try again or ask something else.
@@ -804,7 +821,7 @@ final class AskPanelController {
     /// Starts a Claude session for this chat. `web`: it gets the web tools (the plan decides; lean only affects the screenshot).
     /// nil (and the error shown) if it can't start.
     private func startClaudeSession(web: Bool, features: Prompts.Features) -> ClaudeSession? {
-        let claude = ClaudeSession(model: choice, webSearch: web, features: features)
+        let claude = ClaudeSession(model: mode?.tool.model ?? choice, webSearch: web, features: features, mode: mode)
         attach(claude)
         do {
             try claude.start()
@@ -822,6 +839,7 @@ final class AskPanelController {
         var features = Prompts.features(question: prompt, selection: selection.text + " " + FileAttach.hint(pendingItems), context: context)
         if pendingItems.contains(where: { $0.name != nil && !$0.images.isEmpty }) { features.insert(.maths) } // a photo's maths can't be seen from here
         if model.learnApplies { features.insert(.learn) }
+        if let mode { features.formUnion(mode.tool.features) }
         guard !closed, let claude = startClaudeSession(web: plan.web, features: features) else { return }
         var images: [Data] = []
         if let snip = selection.regionImage { images.append(snip) }
@@ -835,7 +853,9 @@ final class AskPanelController {
                                  hasSnip: selection.regionImage != nil,
                                  selectionLimit: Prompts.isSummary(prompt) ? Prompts.maxSummarySelection : Prompts.maxSelection,
                                  earlier: earlier)
-        text += FileAttach.note(pendingItems, firstImage: firstAdded)
+        text += FileAttach.note(pendingItems, firstImage: firstAdded, carried: carriedItems)
+        newestItems = pendingItems.count - carriedItems
+        carriedItems = 0
         sentItems += pendingItems
         pendingItems = []
         claude.send(text, images: images)
@@ -845,14 +865,17 @@ final class AskPanelController {
     /// Moves the chat to a full Claude session (web search, the screenshot) and asks it `prompt`, with what was
     /// said so far. `note` says why, in the footnote.
     private func escalate(prompt: String, earlier: [(question: String, answer: String)], note: String? = nil,
-                          lean: Bool = false) {
+                          lean: Bool = false, again: Bool = false) {
         session?.stop()
         session = nil
+        carriedItems = sentItems.count - (again ? newestItems : 0)
+        if !lean { screenshot = screenshot ?? sentScreenshot } // the new session has not seen it
         pendingItems = sentItems + pendingItems
         sentItems = []
-        let full = Router.Plan(lean: lean, why: "escalated", web: webSearch && !Router.isFixedTask(prompt))
+        let full = Router.Plan(lean: lean, why: mode.map { "tool: " + $0.tool.rawValue } ?? "escalated",
+                               web: mode?.tool.web(setting: webSearch) ?? (webSearch && !Router.isFixedTask(prompt)))
         plan = full
-        let base = Self.footnote(choice: choice, web: webSearch, screen: screenMode, plan: full)
+        let base = Self.footnote(choice: mode?.tool.model ?? choice, web: webSearch, screen: screenMode, plan: full)
         model.footnote = note.map { "\($0) · \(base)" } ?? base
         if lean { return startClaude(prompt, full, earlier: earlier) }
         whenScreenshotReady { [weak self] in self?.startClaude(prompt, full, earlier: earlier) }
@@ -913,7 +936,6 @@ final class AskPanelController {
             onUpdate?()
         case .turnDone:
             stopWatchdog()
-            sentScreenshot = nil
             model.finishTurn()
             phase = .done
         case .error(let message):
@@ -1138,6 +1160,7 @@ final class AskPanelController {
     /// taken and nothing saved to the library.
     func debugWireHeadless() {
         model.onAsk = { [weak self] prompt in self?.send(prompt) }
+        model.onRetry = { [weak self] in self?.retry() }
         screenshotReady = true
     }
     var debugModel: AskModel { model }

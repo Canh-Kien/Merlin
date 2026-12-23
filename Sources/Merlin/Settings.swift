@@ -75,6 +75,13 @@ final class Settings {
         set { defaults.set(newValue.rawValue, forKey: "screenContext") }
     }
 
+    /// The level you picked last for a study tool (its place in `StudyTool.levels`).
+    func toolLevel(_ tool: StudyTool) -> Int {
+        let saved = defaults.object(forKey: "toolLevel.\(tool.rawValue)") as? Int ?? tool.firstLevel
+        return tool.levels.indices.contains(saved) ? saved : tool.firstLevel
+    }
+    func setToolLevel(_ level: Int, for tool: StudyTool) { defaults.set(level, forKey: "toolLevel.\(tool.rawValue)") }
+
     /// The chat size you picked last (a `ChatSize` name). Older builds saved a dragged size under `chatWidth` and `chatHeight`;
     /// those are left on disk and never read.
     var chatSizeName: String? {

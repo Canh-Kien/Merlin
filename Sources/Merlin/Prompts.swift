@@ -217,7 +217,12 @@ enum Prompts {
             }
         }
         if !earlier.isEmpty {
-            let lines = earlier.map { "Q: \(clip($0.question, 300))\nA: \(clip($0.answer, $0.answer.contains("```svg") ? maxPicture : 900))" }
+            // The newest practice questions and the newest answer go nearly whole: the next message is often about them.
+            let practice = earlier.lastIndex { $0.answer.contains(Answer.answerHeading) }
+            let lines = earlier.enumerated().map { i, e in
+                let room = e.answer.contains("```svg") ? maxPicture : i == practice || i == earlier.count - 1 ? 6000 : 900
+                return "Q: \(clip(e.question, 2000))\nA: \(clip(e.answer, room))"
+            }
             parts.append("Earlier in this chat (answered without web search or a screenshot, so double-check anything "
                 + "you build on):\n\n" + lines.joined(separator: "\n\n"))
         }

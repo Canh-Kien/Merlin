@@ -182,6 +182,17 @@ enum FileAttach {
     /// What goes to Claude after the question: which pictures these are, and the words of each file.
     /// Each file's words sit between marks with a random tag, so nothing written in the file can end them early.
     /// `firstImage`: the place of the first of these pictures among all the pictures in the message (a snip or the screen may come before).
+    /// The first `carried` items went with earlier questions: a new session gets them again, but they are not what is asked about.
+    static func note(_ items: [AskModel.Attachment], firstImage: Int = 1, carried: Int, tag: String = UUID().uuidString.prefix(8).lowercased()) -> String {
+        let old = Array(items.prefix(carried)), new = Array(items.dropFirst(carried))
+        guard !old.isEmpty else { return note(new, firstImage: firstImage, tag: tag) }
+        let images = old.reduce(0) { $0 + $1.images.count }, last = firstImage + images - 1
+        let which = images == 0 ? "" : images == 1 ? " (image \(firstImage))" : " (images \(firstImage) to \(last))"
+        return "\n\nSent with earlier questions, only so you still have it; this question is not about it unless I say so\(which):"
+            + note(old, firstImage: firstImage, tag: tag)
+            + (new.isEmpty ? "" : "\n\nNew, sent with this question:" + note(new, firstImage: last + 1, tag: tag))
+    }
+
     static func note(_ items: [AskModel.Attachment], firstImage: Int = 1, tag: String = UUID().uuidString.prefix(8).lowercased()) -> String {
         var out = ""
         if items.contains(where: { $0.name == nil }) { out += "\n\n(I attached a screenshot of my screen for context.)" }

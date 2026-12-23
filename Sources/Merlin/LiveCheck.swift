@@ -352,6 +352,12 @@ enum LiveCheck {
         symbols()
         lanesLeft += 1
         Task { @MainActor in await cleanChat(); laneDone() }
+        lanesLeft += 1
+        Task { @MainActor in await switchCase(); laneDone() }
+        for tool in StudyTool.allCases where only?.contains("tool-\(tool.rawValue)") == true {
+            lanesLeft += 1
+            Task { @MainActor in await toolCase(tool); laneDone() }
+        }
 
         app.run()
         exit(0)
@@ -486,6 +492,85 @@ enum LiveCheck {
             }
         }
         return out
+    }
+
+    /// One chat: a practice question, whose `claude` is killed half-way; Try again; then the work on it is marked
+    /// (only when `only=` names `tool-switch`).
+    private static func switchCase() async {
+        guard only?.contains("tool-switch") == true else { return }
+        let name = "tool-switch"
+        let job = newChat(name, text: "Solving linear equations with one bracket.")
+        let model = job.chat.debugModel
+        model.toolLevel = { _ in 0 }
+        model.onToolLevel = nil
+        model.pick(.practice)
+        ask(job) { job.chat.debugAsk("One question, and make its answer x = 4.") }
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        (job.chat.debugSession as? ClaudeSession)?.debugKill()
+        for _ in 0..<40 where model.turns.last?.failure == nil { try? await Task.sleep(nanoseconds: 250_000_000) }
+        check("\(name): a killed answer says that it failed (\(model.turns.last?.failure ?? "nothing"))", model.turns.last?.failure != nil)
+        ask(job) { model.onRetry?() }
+        guard let first = await answer(job, turns: 1, seconds: 100) else { return }
+        check("\(name): Try again gives the question, with a covered answer", model.turns.count == 1 && Answer.hasCovered(first.shown))
+        model.pick(.mark)
+        ask(job) { job.chat.debugAsk("My answer to your question: x = 9. I have no working.") }
+        guard let second = await answer(job, turns: 2, seconds: 100) else { return }
+        check("\(name): marking knows the question", second.shown.contains("✗") && second.shown.contains("4"))
+        job.chat.debugSession?.stop()
+    }
+
+    /// A photo of a page, drawn in code: a tilted sheet with handwriting on it.
+    private static func handwriting(_ text: String) -> Data? {
+        guard let rep = NSBitmapImageRep.rgba(pixelsWide: 900, pixelsHigh: 640), let ctx = NSGraphicsContext(bitmapImageRep: rep) else { return nil }
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        NSGraphicsContext.current = ctx
+        NSColor(white: 0.45, alpha: 1).setFill()
+        NSRect(x: 0, y: 0, width: 900, height: 640).fill()
+        ctx.cgContext.translateBy(x: 60, y: 20)
+        ctx.cgContext.rotate(by: 0.05)
+        NSColor(white: 0.93, alpha: 1).setFill()
+        NSRect(x: 0, y: 0, width: 800, height: 560).fill()
+        let font = NSFont(name: "BradleyHandITCTT-Bold", size: 44) ?? .systemFont(ofSize: 44)
+        NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: NSColor(red: 0.1, green: 0.15, blue: 0.4, alpha: 1)])
+            .draw(in: NSRect(x: 40, y: 30, width: 740, height: 500))
+        try? rep.representation(using: .png, properties: [:])?.write(to: out.appendingPathComponent("mark-photo.png"))
+        return rep.representation(using: .jpeg, properties: [.compressionFactor: 0.7])
+    }
+
+    /// One real job for a study tool (only when `only=` names it, like `tool-practice`).
+    private static func toolCase(_ tool: StudyTool) async {
+        let name = "tool-\(tool.rawValue)"
+        let work = "Q1 (3 marks) Solve 2(x - 3) = 10.\n2x - 3 = 10\n2x = 13\nx = 6.5"
+        let (text, question): (String, String) = switch tool {
+        case .research: ("", "What is the UK base interest rate now, and when did it last change?")
+        case .practice: ("A rise in income moves the demand curve for a normal good to the right.", "Two questions, one with a diagram.")
+        case .simplify: ("Osmosis is the net movement of water molecules down a water potential gradient across a partially permeable membrane.", tool.emptyPrompt)
+        case .mark: ("", tool.emptyPrompt)
+        }
+        let job = newChat(name, text: text, image: tool == .mark ? handwriting(work) : nil)
+        job.chat.debugModel.toolLevel = { $0.firstLevel }
+        job.chat.debugModel.onToolLevel = nil
+        job.chat.debugModel.pick(tool)
+        let start = Date()
+        ask(job) { job.chat.debugAsk(question) }
+        guard let a = await answer(job, turns: 1, seconds: 270) else { return }
+        note("[\(name)] \(Int(Date().timeIntervalSince(start))) s, tools used: \(job.tools)")
+        let covered = Answer.pieces(a.shown).filter { if case .covered = $0 { return true } else { return false } }.count
+        switch tool {
+        case .research:
+            check("\(name): it searched and linked", job.tools.contains("WebSearch") && a.shown.contains("](http"))
+        case .practice:
+            check("\(name): answered by Opus", job.models.last?.contains("opus") == true)
+            check("\(name): two covered answers (got \(covered))", covered == 2)
+            check("\(name): it drew a diagram", a.shown.contains("```svg"))
+        case .simplify:
+            check("\(name): 40-150 words (got \(words(a.shown)))", (40...150).contains(words(a.shown)))
+        case .mark:
+            check("\(name): it found the wrong line and the right answer", a.shown.contains("✗") && a.shown.contains("8"))
+        }
+        render(name, question: question, answer: a.shown, footer: "\(tool.title) · \(job.models.last ?? "?")", dark: true)
+        job.chat.debugSession?.stop()
     }
 
     /// E. A normal chat, with the CLI's debug log kept, to read the effort it used.

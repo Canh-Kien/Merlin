@@ -132,6 +132,26 @@ enum UIShots {
                 shot("table-8-chat-small", hostedSize: CGSize(width: model.width, height: 480),
                      panel(mode, radius: AskPanelController.cornerRadius, AskView(model: model).frame(width: model.width, height: 480)))
             }
+            // The study tools: one on, in each small size; practice questions; the toolbox on the full screen.
+            do {
+                drawNow(ToolShots.graph)
+                for (name, size, tool) in [("tools-1-practice", ChatSize.regular, StudyTool.practice), ("tools-2-simplify", .regular, .simplify),
+                                           ("tools-3-small", .small, .practice), ("tools-4-mark", .regular, .mark)] {
+                    let model = chatModel(.empty)
+                    model.size = size
+                    model.pick(tool)
+                    shot(name, hostedSize: CGSize(width: size.width, height: 240),
+                         panel(mode, radius: AskPanelController.cornerRadius, AskView(model: model).frame(width: size.width, height: 240)))
+                }
+                shot("tools-5-questions", hostedSize: CGSize(width: ChatSize.large.width, height: 860),
+                     panel(mode, radius: AskPanelController.cornerRadius, AskView(model: ToolShots.practised()).frame(width: ChatSize.large.width, height: 860)))
+                let filled = ToolShots.practised()
+                fill(filled)
+                shot("tools-6-full", hostedSize: CGSize(width: 1440, height: 860),
+                     panel(mode, radius: AskPanelController.cornerRadius, AskView(model: filled).frame(width: 1440, height: 860)))
+                shot("tools-7-open", hostedSize: CGSize(width: 520, height: 260),
+                     CoveredAnswer(text: ToolShots.worked, done: true, open: true).frame(width: 480).padding(20).background(Theme.card.color))
+            }
             // A longer chat: your questions in bubbles, in the small card and filling the screen; and things waiting to be sent.
             do {
                 let small = longChatModel()
@@ -644,5 +664,45 @@ enum UIShots {
         context.flushGraphics()
         guard let jpeg = rep.representation(using: .jpeg, properties: [.compressionFactor: 0.8]) else { return nil }
         return (jpeg, size)
+    }
+}
+
+/// What the pictures of the study tools show.
+@MainActor
+enum ToolShots {
+    static let graph = """
+    <svg viewBox="0 0 320 220"><title>Supply and demand</title><rect width="320" height="220" fill="white"/><g stroke="black" stroke-width="2" fill="none"><path d="M50 20V180H300"/><path d="M70 160L270 40"/><path d="M70 40L270 160"/></g><g font-family="Helvetica" font-size="13"><text x="20" y="30">Price</text><text x="240" y="200">Quantity</text><text x="274" y="42">S</text><text x="274" y="164">D</text></g></svg>
+    """
+    static let worked = """
+        Demand shifts to the right, from D to D₁. *[1]*
+        The new curve meets supply higher up, so the price rises. *[1]*
+        The quantity traded rises too. *[1]*
+
+        Common mistake: moving the supply curve as well.
+        """
+    static func practised() -> AskModel {
+        let model = AskModel(selection: Selection(text: "A rise in income moves the demand curve for a normal good to the right.", appName: "Safari",
+                                                  context: ContextBox(resolved: nil), pid: 0, mouse: .zero), footnote: "Opus")
+        model.size = .large
+        model.pick(.practice)
+        model.turns = [AskModel.Turn(question: "Two questions on demand", answer: """
+            **Question 1** (3 marks)
+            The diagram shows the market for coffee. Incomes rise. Explain what happens to the price and the quantity.
+
+            ```svg
+            \(graph)
+            ```
+
+            <answer>
+            \(worked)
+            </answer>
+
+            **Question 2** (1 mark)
+            Name one thing that moves the demand curve to the left.
+            <answer>
+            A fall in the price of a substitute. *[1]*
+            </answer>
+            """, done: true, tool: "Practice · Medium")]
+        return model
     }
 }

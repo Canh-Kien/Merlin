@@ -209,6 +209,8 @@ struct Note: Codable, Identifiable, Equatable {
     var isSheet: Bool { kind == .sheet }
     /// What the note says: an old named note ("sheet") keeps its Markdown, tables too, in `markup`.
     var text: String { isSheet && !markup.isEmpty ? markup : body }
+    /// What its page shows: like `text`, but the answers of kept practice questions are covered.
+    var shown: String { markup.isEmpty ? body : markup }
 
     enum CodingKeys: String, CodingKey {
         case id, created, kind, title, sector, app, quote, question, body, chatID, name, markup, updated

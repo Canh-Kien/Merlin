@@ -20,6 +20,9 @@ final class AskModel: ObservableObject {
             var thumb: NSImage?
         }
 
+        /// The study tool that was on, as a small label over the bubble.
+        var tool: String?
+
         /// The words in the bubble.
         var asked: String { added.isEmpty ? question : String(question.dropLast(suffix.count)) }
     }
@@ -57,6 +60,34 @@ final class AskModel: ObservableObject {
     @Published var choosingSummary = false
     /// Learn mode, for this chat: Merlin's answers mark the few words that carry the key ideas. Off unless the panel turns it on.
     @Published var learnMode = false
+    /// The study tool that is on, for this chat. It stays on until you turn it off or pick another one.
+    @Published private(set) var toolMode: ToolMode?
+    /// The level each tool was last set to, and where a new one is remembered.
+    var toolLevel: (StudyTool) -> Int = { $0.firstLevel }
+    var onToolLevel: ((Int, StudyTool) -> Void)?
+
+    /// A click on a tool: on, or off when it was on.
+    func pick(_ tool: StudyTool) {
+        withAnimation(Motion.animation(Motion.functional)) {
+            toolMode = toolMode?.tool == tool ? nil : ToolMode(tool: tool, level: toolLevel(tool))
+        }
+        focusToken += 1
+    }
+
+    /// Return on an empty box can start the tool: there is something to work on, and it has not just been done.
+    var toolHasMaterial: Bool {
+        guard let toolMode else { return false }
+        if !attachments.isEmpty { return true }
+        guard let last = turns.last else { return !selection.isBlank || snipImage != nil }
+        return last.tool != toolMode.label
+    }
+
+    func setLevel(_ level: Int) {
+        guard let tool = toolMode?.tool, tool.levels.indices.contains(level) else { return }
+        withAnimation(Motion.animation(Motion.small)) { toolMode = ToolMode(tool: tool, level: level) }
+        onToolLevel?(level, tool)
+    }
+
     /// This chat sends a screenshot, so Summarize works even with nothing highlighted.
     var seesScreen = false
     /// The first answer named the chat (title and sector).
@@ -168,7 +199,7 @@ final class AskModel: ObservableObject {
     var canToggleLearn: Bool { true }
 
     /// Whether this chat's answers should carry highlighted key words (Learn mode on).
-    var learnApplies: Bool { learnMode && canToggleLearn }
+    var learnApplies: Bool { learnMode && canToggleLearn && toolMode == nil } // a tool has its own way to teach
 
     /// The Learn switch at the top of the chat. Later chats start from this choice. It changes what the model is asked for
     /// from the next question on, so answers already given keep what they have.
@@ -226,11 +257,13 @@ final class AskModel: ObservableObject {
             return
         }
         let q = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        if q.isEmpty, !attachments.isEmpty {
+        if q.isEmpty, let tool = toolMode?.tool, toolHasMaterial {
+            ask(display: tool.emptyPrompt, prompt: tool.emptyPrompt)
+        } else if q.isEmpty, !attachments.isEmpty {
             let about = attachments.contains { $0.name != nil } ? Prompts.aboutFile : Prompts.aboutScreenshot
             ask(display: about, prompt: about)
         } else if q.isEmpty {
-            guard turns.isEmpty else { return }
+            guard turns.isEmpty, toolMode == nil else { return } // a tool with nothing to work on waits for words
             ask(display: Prompts.emptySubmit, prompt: Prompts.emptySubmit)
         } else {
             draft = ""
@@ -244,7 +277,7 @@ final class AskModel: ObservableObject {
         sentItems.formUnion(attachments.compactMap(\.item))
         let added = attachments.map { Turn.Added(name: $0.name, thumb: $0.thumb) }
         withAnimation(Motion.animation(Motion.functional)) {
-            turns.append(Turn(question: display + suffix, added: added, suffix: suffix))
+            turns.append(Turn(question: display + suffix, added: added, suffix: suffix, tool: toolMode?.label))
             isStreaming = true
             status = nil
         }
@@ -415,6 +448,8 @@ struct AskView: View {
     @ObservedObject var model: AskModel
     @FocusState private var fieldFocused: Bool
     @FocusState private var shelfFocused: Bool
+    /// You opened or closed a covered answer just now: the chat does not run to its end then.
+    @State private var answerToggledAt = Date.distantPast
     @State private var threadHeight: CGFloat = 0
     /// How tall the answer area shows (on the full screen: all the room left).
     @State private var threadViewport: CGFloat = 0
@@ -426,11 +461,11 @@ struct AskView: View {
     static let wideFrom: CGFloat = 820
     static let columnWidth: CGFloat = 760
     private var space: HeaderSpace { HeaderSpace(width: cardWidth) }
-    /// The panel on the right. Nil: no room for it, or nothing to show in it.
+    /// The panel on the right: the tools, then what the chat is about. Nil: no room for it.
     private var side: SideSpace? {
-        guard isWide, model.snipImage != nil || !model.selection.isBlank || model.turns.contains(where: { !$0.added.isEmpty }) else { return nil }
-        return SideSpace(width: cardWidth)
+        isWide ? SideSpace(width: cardWidth) : nil
     }
+    private var hasSource: Bool { model.snipImage != nil || !model.selection.isBlank || model.turns.contains { !$0.added.isEmpty } }
     private var column: ReadingColumn { ReadingColumn(on: isWide, width: side?.column ?? Self.columnWidth) }
 
     var body: some View {
@@ -511,11 +546,18 @@ struct AskView: View {
     private var beside: some View {
         ZStack(alignment: .trailing) {
             if let side {
-                SourcePanel(text: model.selection.text, kind: model.selectionKind, app: model.selection.appName, snip: model.snipImage,
-                            files: model.turns.flatMap(\.added)) { image in
-                    withAnimation(Motion.animation(Motion.small)) { model.zoomed = image }
+                VStack(spacing: 12) {
+                    if model.fatal == nil { ToolBox(active: model.toolMode?.tool) { model.pick($0) } }
+                    if hasSource {
+                        SourcePanel(text: model.selection.text, kind: model.selectionKind, app: model.selection.appName, snip: model.snipImage,
+                                    files: model.turns.flatMap(\.added)) { image in
+                            withAnimation(Motion.animation(Motion.small)) { model.zoomed = image }
+                        }
+                        .equatable()
+                    } else {
+                        Spacer(minLength: 0)
+                    }
                 }
-                .equatable()
                 .frame(width: side.panel)
             }
             if let image = model.zoomed {
@@ -641,6 +683,7 @@ struct AskView: View {
                     }
                     Color.clear.frame(height: 1).id("bottom")
                 }
+                .environment(\.answerToggled) { answerToggledAt = Date() }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .modifier(column)
                 .background(GeometryReader { g in
@@ -654,7 +697,7 @@ struct AskView: View {
             .onPreferenceChange(ThreadHeightKey.self) { threadHeight = $0 }
             .onChange(of: threadHeight) {
                 // Only fires when a new line starts, so this glides instead of jittering per letter.
-                guard threadHeight > scrollLimit else { return }
+                guard threadHeight > scrollLimit, Date().timeIntervalSince(answerToggledAt) > 0.6 else { return }
                 scrollToBottom(proxy)
             }
             .onChange(of: model.canGoDeeper) {
@@ -729,6 +772,7 @@ struct AskView: View {
     }
 
     private var placeholder: String {
+        if let tool = model.toolMode?.tool { return tool.placeholder }
         switch model.turns.count {
         case 0:
             if model.selection.isBlank { return "Ask anything…" }
@@ -784,7 +828,7 @@ struct AskView: View {
 
     /// Something to send: words, or a picture or file. (An empty first question still works: it asks for a simpler explanation.)
     private var hasQuestion: Bool {
-        !model.attachments.isEmpty || !model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        model.toolHasMaterial || !model.attachments.isEmpty || !model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     /// Two rows in one box: the words on top, what goes with them and Send below.
@@ -799,7 +843,8 @@ struct AskView: View {
                 .padding(.horizontal, 6).padding(.top, 4)
             HStack(spacing: 8) {
                 plusMenu
-                if model.learnMode { learnPill.transition(.opacity.combined(with: .scale(scale: 0.95, anchor: .leading))) }
+                ToolControls(model: model, listInMenu: side == nil)
+                if model.learnMode, model.toolMode == nil { learnPill.transition(.opacity.combined(with: .scale(scale: 0.95, anchor: .leading))) }
                 Spacer(minLength: 0)
                 Button { model.submit() } label: { SendGlyph(busy: model.isStreaming, canSubmit: model.canSubmit && hasQuestion) }
                     .buttonStyle(PressStyle(scale: 0.92))
@@ -1008,6 +1053,7 @@ private struct TurnView: View {
                 if !turn.added.isEmpty {
                     HStack(spacing: 6) { ForEach(turn.added) { AttachmentTile(name: $0.name, thumb: $0.thumb, maxWidth: turn.added.count > 2 ? 94 : 130) } }
                 }
+                if let tool = turn.tool { Text(tool).font(.geist(11.5)).foregroundStyle(inkTertiary).padding(.trailing, 4) }
                 QuestionBubble(text: turn.asked, roomy: roomy)
             }
             .padding(.leading, roomy ? 160 : 48) // never the full width, so it always reads as your side

@@ -61,8 +61,12 @@ final class ClaudeSession: AnswerSession {
     private var lastTotalCost = 0.0
     private var lastTotalApi = 0.0
 
-    init(model: ModelChoice, webSearch: Bool, features: Prompts.Features = .all, system: String? = nil) {
+    /// The study tool this session is for: its rules come last in the system prompt.
+    private let mode: ToolMode?
+
+    init(model: ModelChoice, webSearch: Bool, features: Prompts.Features = .all, system: String? = nil, mode: ToolMode? = nil) {
         self.model = model
+        self.mode = mode
         self.systemPrompt = system
         self.webSearch = webSearch
         self.features = features
@@ -78,7 +82,8 @@ final class ClaudeSession: AnswerSession {
     var startingSystemPrompt: String { fixedSystemPrompt ?? currentSystemPrompt }
     private var fixedSystemPrompt: String?
     private var currentSystemPrompt: String {
-        systemPrompt ?? Prompts.personalized(Prompts.system(webSearch: webSearch, sectors: Library.shared.sectorsForPrompt, sectorHints: Library.shared.sectorHintsForPrompt, features: features))
+        let base = systemPrompt ?? Prompts.personalized(Prompts.system(webSearch: webSearch, sectors: Library.shared.sectorsForPrompt, sectorHints: Library.shared.sectorHintsForPrompt, features: features))
+        return mode.map { base + "\n\n" + $0.rule } ?? base
     }
 
     /// Settles the system prompt this session starts with (called by `start()`; tests call it without starting a process).
@@ -173,6 +178,9 @@ final class ClaudeSession: AnswerSession {
             }
         }
     }
+
+    /// For the live check: this session's own process dies, as in a crash.
+    func debugKill() { if let process, process.isRunning { kill(process.processIdentifier, SIGKILL) } }
 
     func stop() {
         guard !stopped else { return }
