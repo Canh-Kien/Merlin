@@ -321,6 +321,34 @@ private let inkSecondary = Theme.inkSecondary.color
 private let inkTertiary = Theme.inkTertiary.color
 private let accentText = Theme.accentText.color
 
+/// How much room the chat's header takes, from the chat's width: tight in the small card, and more air (and larger
+/// buttons) as the chat gets wider. Pure.
+struct HeaderSpace: Equatable {
+    /// Between the buttons.
+    let gap: CGFloat
+    /// A button's side, and the Learn switch's height.
+    let button: CGFloat
+    /// From the chat's left and right edges to the header.
+    let edge: CGFloat
+    /// From the chat's top edge to the header.
+    let top: CGFloat
+    /// The header's type and symbols, against the small card's.
+    var type: CGFloat { 1 + (button - 24) / 8 * 0.2 }
+
+    /// The small card's sizes up to here.
+    static let growsFrom: CGFloat = 560
+    static let fullAt: CGFloat = 1440
+
+    init(width: CGFloat) {
+        let t = max(0, (width - Self.growsFrom) / (Self.fullAt - Self.growsFrom))
+        func grow(_ from: CGFloat, _ to: CGFloat, most: CGFloat) -> CGFloat { min(most, (from + (to - from) * t).rounded()) }
+        gap = grow(5, 16, most: 22) // still grows on a screen wider than a laptop's
+        edge = grow(14, 30, most: 40)
+        button = grow(24, 32, most: 32)
+        top = grow(13, 20, most: 20) // with the button, inside the strip that moves the window (`PanelResize.header`)
+    }
+}
+
 struct AskView: View {
     @ObservedObject var model: AskModel
     @FocusState private var fieldFocused: Bool
@@ -335,10 +363,11 @@ struct AskView: View {
     private var isWide: Bool { model.isFilled || (model.isManualSize && cardWidth >= Self.wideFrom) }
     static let wideFrom: CGFloat = 820
     static let columnWidth: CGFloat = 760
+    private var space: HeaderSpace { HeaderSpace(width: cardWidth) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            header
+        VStack(alignment: .leading, spacing: isWide ? 20 : 10) {
+            header.padding(.horizontal, isWide ? space.edge - 14 : 0) // in a narrower chat it lines up with the text below
             sourceRow.modifier(ReadingColumn(on: isWide))
             if !model.turns.isEmpty {
                 thread
@@ -360,8 +389,8 @@ struct AskView: View {
             }
         }
         .padding(.horizontal, 14)
-        .padding(.top, 13)
-        .padding(.bottom, isWide ? 20 : 12)
+        .padding(.top, space.top)
+        .padding(.bottom, isWide ? 28 : 12)
         .foregroundStyle(inkColor)
         .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { cardWidth = $0 }
         // Auto size: the chat's own width, and as tall as its content. A size set by hand: the window's size.
@@ -421,33 +450,27 @@ struct AskView: View {
         } else {
             // The selected passage: what it is (icon and word), then the words themselves behind a thin bar.
             QuoteMark(text: model.selection.text, label: "\(model.selectionKind.title) · \(model.selection.appName)",
-                      icon: model.selectionKind.symbol)
+                      icon: model.selectionKind.symbol, gap: isWide ? 8 : 4)
         }
     }
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 1) {
-            HStack(alignment: .center, spacing: 5) {
+            HStack(alignment: .center, spacing: space.gap) {
                 // Spark and title. Not clickable, so this part of the header drags the chat.
                 HStack(spacing: 8) {
                     SparkMark(busy: model.isStreaming)
                     Text("Merlin") // fixed: a chat's name does not fit beside the pills (the sidebar and Library show it)
-                        .font(.geist(14, .bold))
+                        .font(.geist(14 * space.type, .bold))
                         .lineLimit(1)
+                    if isWide { statusText } // one line with the title, level with the buttons
                 }
                 .allowsHitTesting(false)
                 Spacer(minLength: 0)
                 headerPills
             }
             // The status line has the whole width under them, so a search can be read.
-            Text(model.statusLine)
-                .font(.geist(12))
-                .foregroundStyle(inkSecondary)
-                .lineLimit(1)
-                .padding(.leading, 26)
-                .contentTransition(.opacity)
-                .animation(Motion.animation(Motion.small), value: model.statusLine)
-                .allowsHitTesting(false)
+            if !isWide { statusText.padding(.leading, 26).allowsHitTesting(false) }
         }
         // Empty header space: a double-click fills the screen (the controls above it keep their own clicks).
         // A plain button, not a tap gesture: the window replays a header click to the view (see `ChatPanel.sendEvent`),
@@ -456,14 +479,23 @@ struct AskView: View {
             .buttonStyle(.plain).focusable(false).accessibilityHidden(true))
     }
 
+    private var statusText: some View {
+        Text(model.statusLine)
+            .font(.geist(12 * space.type))
+            .foregroundStyle(inkSecondary)
+            .lineLimit(1)
+            .contentTransition(.opacity)
+            .animation(Motion.animation(Motion.small), value: model.statusLine)
+    }
+
     private var headerPills: some View {
-        HStack(spacing: 5) {
+        HStack(spacing: space.gap) {
             if model.canToggleLearn { learnSwitch }
             // One star: it stars the chat and keeps the newest answer (`ChatStar`).
             let star = ChatStar.state(saveHistory: Settings.shared.saveHistory, starred: model.starred,
                                       canKeep: model.canKeep, newestIsKept: model.newestIsKept)
             if star.shown {
-                HeaderButton(symbol: star.filled ? "star.fill" : "star", help: star.help, active: star.filled) {
+                HeaderButton(symbol: star.filled ? "star.fill" : "star", help: star.help, active: star.filled, size: space.button) {
                     if star.keeps { model.keepNewest() }
                     if star.togglesChat { model.onToggleStar?() }
                 }
@@ -471,11 +503,11 @@ struct AskView: View {
                 .accessibilityLabel(star.help)
             }
             HeaderButton(symbol: model.isFilled ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
-                         help: model.isFilled ? "Back to its size" : "Fill the screen") {
+                         help: model.isFilled ? "Back to its size" : "Fill the screen", size: space.button) {
                 model.onToggleSize?()
             }
             if model.canMinimize {
-                HeaderButton(symbol: "sidebar.right", help: "Put away in the sidebar (keeps working)") {
+                HeaderButton(symbol: "sidebar.right", help: "Put away in the sidebar (keeps working)", size: space.button) {
                     model.onMinimize?()
                 }
                 .transition(.opacity.combined(with: .scale(scale: 0.6)))
@@ -485,7 +517,7 @@ struct AskView: View {
                          ? (Settings.shared.deleteChatOnClose
                             ? "Close this chat (it moves to the Bin, unless it's starred)"
                             : "Close this chat (it stays in your Library, \(KeybindStore.shared.current.chord(.history).display))")
-                         : "Close this chat (history is off, so it won't be kept)") {
+                         : "Close this chat (history is off, so it won't be kept)", size: space.button) {
                 model.onClose?()
             }
         }
@@ -494,14 +526,14 @@ struct AskView: View {
     private var thread: some View {
         ScrollViewReader { proxy in
             ScrollView(.vertical) {
-                VStack(alignment: .leading, spacing: isWide ? 24 : 20) {
+                VStack(alignment: .leading, spacing: isWide ? 32 : 20) {
                     ForEach(model.turns) { turn in
                         TurnView(turn: turn, bubbles: isWide, waiting: turn.id == model.turns.last?.id ? model.statusLine : "")
                             .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 10)),
                                                     removal: .opacity))
                     }
                     if model.canGoDeeper || model.canKeep {
-                        HStack(spacing: 16) {
+                        HStack(spacing: isWide ? 28 : 16) {
                             if model.canGoDeeper {
                                 Button { model.goDeeper() } label: {
                                     Label("Go deeper", systemImage: "arrow.down.right")
@@ -518,8 +550,8 @@ struct AskView: View {
                                 .help("Save this answer to your library")
                             }
                         }
-                        .padding(.leading, isWide ? 14 : 0) // under the words of the bubble, not under its edge
-                        .padding(.top, -8) // it belongs to the answer above it
+                        .padding(.leading, isWide ? 18 : 0) // under the words of the bubble, not under its edge
+                        .padding(.top, isWide ? -16 : -8) // it belongs to the answer above it
                         .transition(.opacity.combined(with: .offset(y: 6)))
                     }
                     Color.clear.frame(height: 1).id("bottom")
@@ -595,11 +627,11 @@ struct AskView: View {
         let on = model.learnMode
         return Button { model.toggleLearn() } label: {
             Text("Learn")
-                .font(.geist(11.5, .medium))
+                .font(.geist(11.5 * space.type, .medium))
                 .fixedSize()
                 .foregroundStyle(on ? Theme.cardSolid.color : inkSecondary)
-                .padding(.horizontal, 9)
-                .frame(height: 24)
+                .padding(.horizontal, 9 + (space.button - 24) * 0.75)
+                .frame(height: space.button)
                 .background(Capsule(style: .circular).fill(on ? inkColor : Color.clear))
                 .overlay(Capsule(style: .circular).strokeBorder(on ? Color.clear : Theme.cardOutline.color, lineWidth: 1))
                 .animation(Motion.still ? nil : Motion.animation(Motion.snappy), value: on)
@@ -681,7 +713,7 @@ struct AskView: View {
             .disabled(!model.canSubmit)
             .help(model.turns.isEmpty ? "Ask (empty = explain simpler)" : "Ask")
         }
-        .padding(5)
+        .padding(isWide ? 8 : 5)
         .background(Capsule(style: .circular).fill(Theme.cardFill.color))
         .overlay(Capsule(style: .circular)
             .strokeBorder(fieldFocused ? Theme.cardOutline.color : Theme.cardBorder.color, lineWidth: 1))
@@ -697,11 +729,14 @@ struct QuoteMark: View {
     var lines: Int? = 2
     /// An SF Symbol before the label: what kind of thing was highlighted.
     var icon: String? = nil
+    /// Between the label and the words.
+    var gap: CGFloat = 4
     @State private var drawn: Bool
 
     /// `animated: false` draws the bar already in place (the library has no sweep). `lines: nil` shows the whole quote.
-    init(text: String, label: String? = nil, animated: Bool = true, lines: Int? = 2, icon: String? = nil) {
+    init(text: String, label: String? = nil, animated: Bool = true, lines: Int? = 2, icon: String? = nil, gap: CGFloat = 4) {
         self.icon = icon
+        self.gap = gap
         self.text = text
         self.label = label
         self.lines = lines
@@ -709,7 +744,7 @@ struct QuoteMark: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: gap) {
             if let label {
                 HStack(spacing: 5) {
                     if let icon {
@@ -796,15 +831,16 @@ private struct HeaderButton: View {
     let help: String
     /// Lit up (the star of a starred chat).
     var active = false
+    var size: CGFloat = 24
     let action: () -> Void
     @State private var hovering = false
 
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.geist(10.5, .semibold))
+                .font(.geist(10.5 * size / 24, .semibold))
                 .foregroundStyle(hovering || active ? inkColor : inkSecondary)
-                .frame(width: 24, height: 24)
+                .frame(width: size, height: size)
                 .background(Circle().fill(hovering ? Theme.cardFill.color : Color.clear))
                 .overlay(Circle().strokeBorder(Theme.cardOutline.color, lineWidth: 1))
                 .contentShape(Circle())
@@ -869,12 +905,12 @@ private struct TurnView: View {
     private var isShort: Bool { turn.done && turn.answer.count < 60 && !turn.answer.contains("\n") }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: bubbles ? 10 : 12) {
+        VStack(alignment: .leading, spacing: bubbles ? 16 : 12) {
             VStack(alignment: .trailing, spacing: 6) {
                 if !turn.added.isEmpty {
                     HStack(spacing: 6) { ForEach(turn.added) { AttachmentTile(name: $0.name, thumb: $0.thumb, maxWidth: turn.added.count > 2 ? 94 : 130) } }
                 }
-                QuestionBubble(text: turn.asked)
+                QuestionBubble(text: turn.asked, roomy: bubbles)
             }
             .padding(.leading, bubbles ? 160 : 48) // never the full width, so it always reads as your side
             .frame(maxWidth: .infinity, alignment: .trailing)
@@ -887,7 +923,7 @@ private struct TurnView: View {
                         Text(waiting).font(.geist(13)).foregroundStyle(inkSecondary)
                     }
                 }
-                .padding(.horizontal, 14).padding(.vertical, 11)
+                .padding(.horizontal, 18).padding(.vertical, 15)
                 .background(QuestionBubble.shape(mine: false).fill(Theme.cardHover.color))
                 .overlay(QuestionBubble.shape(mine: false).strokeBorder(Theme.cardBorder.color, lineWidth: 1))
                 .padding(.trailing, 64)
@@ -907,13 +943,15 @@ private struct TurnView: View {
 /// Your own words, in a chat and in a saved one.
 struct QuestionBubble: View {
     let text: String
+    /// In the full-screen chat.
+    var roomy = false
 
     var body: some View {
         Text(text)
             .font(.geist(13, .medium))
             .foregroundStyle(inkColor)
             .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, 12).padding(.vertical, 8)
+            .padding(.horizontal, roomy ? 16 : 12).padding(.vertical, roomy ? 11 : 8)
             .background(Self.shape(mine: true).fill(Theme.bubbleMine.color))
             .accessibilityLabel("You asked: \(text)")
     }

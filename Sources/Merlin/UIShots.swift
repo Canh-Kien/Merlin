@@ -117,6 +117,14 @@ enum UIShots {
                 filled.isFilled = true
                 shot("chat-9-filled", hostedSize: screen,
                      panel(mode, radius: AskPanelController.cornerRadius, AskView(model: filled).frame(width: screen.width, height: screen.height)))
+                // The same chat dragged wide, and on a large screen: the header's buttons get more room with the width.
+                for (name, width) in [("chat-9c-wide", CGFloat(960)), ("chat-9d-large-screen", 1920)] {
+                    let model = longChatModel()
+                    model.isManualSize = true
+                    model.isFilled = true
+                    shot(name, hostedSize: CGSize(width: width, height: 860),
+                         panel(mode, radius: AskPanelController.cornerRadius, AskView(model: model).frame(width: width, height: 860)))
+                }
                 let table = tableChatModel(large: false)
                 table.isManualSize = true
                 table.isFilled = true
