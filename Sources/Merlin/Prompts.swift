@@ -22,6 +22,9 @@ enum Prompts {
     static let calculateRule = "Before you give a number, work the calculation out step by step in your thinking, even when they ask for the number only."
     /// Answers ran past the word limits in this prompt.
     static let lengthRule = "When you're given a maximum word count, here or by the user, aim for about 70% of it, because your replies come out longer than you estimate. When you edit the user's own text or write a piece for a form or application, stay just under the limit instead. Go over a limit rather than leave out safety information."
+    /// Claude draws by writing SVG, which Merlin shows as a picture (`Drawing`). In every chat: a request for a picture often has
+    /// no word that gives it away ("make another cat in this style").
+    static let drawRule = "You can draw. When they want a picture, drawing, icon, diagram, graph or chart, or another one like an image they show you, write one complete SVG in a ```svg block and Merlin shows it as a picture. Give it a viewBox, a short <title>, its own background and careful detail (match the colours, line weight and proportions of any style they show you); use no scripts, links, outside images or animation. Then add at most one short sentence. The word limit doesn't count the SVG. Never say you can't make images, and never tell them to save or open code. If they want a photo, draw it and say in a few words that it's a drawing."
     static func system(webSearch: Bool, sectors: [String] = Sector.defaults, sectorHints: [String: String] = [:], features: Features = .all) -> String {
         var rules = [
             "Answer only what they asked, in 2-4 short plain-language sentences (aim for under ~80 words) unless they ask for more.",
@@ -42,6 +45,7 @@ enum Prompts {
         rules += [
             calculateRule,
             lengthRule,
+            drawRule,
             "Add one tiny concrete example only if it genuinely makes it click.",
             "No headers, no long bullet lists, no preamble, and don't restate or summarize the passage back to them.",
             "If they ask you to go deeper, give a fuller explanation (up to ~200 words), still in plain language.",
@@ -213,13 +217,16 @@ enum Prompts {
             }
         }
         if !earlier.isEmpty {
-            let lines = earlier.map { "Q: \(clip($0.question, 300))\nA: \(clip($0.answer, 900))" }
+            let lines = earlier.map { "Q: \(clip($0.question, 300))\nA: \(clip($0.answer, $0.answer.contains("```svg") ? maxPicture : 900))" }
             parts.append("Earlier in this chat (answered without web search or a screenshot, so double-check anything "
                 + "you build on):\n\n" + lines.joined(separator: "\n\n"))
         }
         parts.append("Question: \(question)")
         return parts.joined(separator: "\n\n")
     }
+
+    /// The longest answer with a picture in it that is sent along whole when a chat starts a new session.
+    static let maxPicture = 12_000
 
     static func clip(_ s: String, _ limit: Int) -> String {
         s.count <= limit ? s : String(s.prefix(limit)) + "…"

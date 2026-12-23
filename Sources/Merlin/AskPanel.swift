@@ -330,6 +330,7 @@ final class AskPanelController {
         model.onToggleStar = { [weak self] in self?.toggleStar() }
         model.onAttachScreenshot = { [weak self] in self?.attachScreenshot() }
         model.onAttachFile = { [weak self] in self?.attachFiles() }
+        model.onSavePicture = { [weak self] image, name in self?.savePicture(image, name: name) }
         model.onPickItem = { [weak self] ref in self?.pick(ref) }
         panel.onMoved = { [weak self] in self?.userMoved() }
         panel.onResized = { [weak self] ended in self?.userResized(ended: ended) }
@@ -641,7 +642,7 @@ final class AskPanelController {
         guard let turn = model.turns.first(where: { $0.id == id }) else { return }
         let sector = Library.shared.chat(recordID)?.sector ?? model.sector ?? Sector.other
         let note = Note(title: String(title.prefix(80)), sector: sector, app: selection.appName, quote: libraryQuote,
-                        question: turn.question, body: Answer.plainText(turn.answer), chatID: recordID)
+                        question: turn.question, body: Answer.plainText(turn.answer, keepPictures: true), chatID: recordID)
         Library.shared.add(note)
         if Settings.shared.mirrorNotes { Notebook.export(note) }
         saveToLibrary() // a kept answer's chat is kept too
@@ -698,7 +699,7 @@ final class AskPanelController {
     private var sentItems: [AskModel.Attachment] = []
     /// The file chooser is open: nothing puts the chat away meanwhile.
     private var choosingFile: Bool { chooser != nil }
-    private var chooser: NSOpenPanel?
+    private var chooser: NSSavePanel? // (an NSOpenPanel is one too)
     /// Files you chose, or items from the shelf, are being read.
     private var readingFiles: Bool { model.loading > 0 }
     private var loadingItems: Set<UUID> = []
@@ -723,15 +724,36 @@ final class AskPanelController {
         chooser.level = NSWindow.Level(rawValue: panel.level.rawValue + 1) // the chat floats: the chooser must be above it
         NSApp.activate() // Merlin is a menu-bar app, so the chooser would open behind the app in front
         chooser.begin { [weak self] response in
-            guard let self else { return }
-            self.chooser = nil
-            guard !self.closed else { return }
-            if !self.isMinimized {
-                self.panel.makeKeyAndOrderFront(nil)
-                self.model.focusToken += 1
-            }
-            self.touch()
+            guard let self, self.chooserClosed() else { return }
             if response == .OK { self.add(files: chooser.urls) }
+        }
+    }
+
+    /// The chat comes back after a file window. False: the chat was closed meanwhile.
+    private func chooserClosed() -> Bool {
+        chooser = nil
+        guard !closed else { return false }
+        if !isMinimized {
+            panel.makeKeyAndOrderFront(nil)
+            model.focusToken += 1
+        }
+        touch()
+        return true
+    }
+
+    /// Asks where to save a picture that Claude drew.
+    private func savePicture(_ image: NSImage, name: String) {
+        if let chooser { return chooser.makeKeyAndOrderFront(nil) }
+        let chooser = NSSavePanel()
+        self.chooser = chooser
+        chooser.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+        chooser.allowedContentTypes = [.png]
+        chooser.nameFieldStringValue = name
+        chooser.level = NSWindow.Level(rawValue: panel.level.rawValue + 1)
+        NSApp.activate()
+        chooser.begin { [weak self] response in
+            if response == .OK, let url = chooser.url { PictureActions.write(image, to: url) } // (saved even if the chat is gone)
+            _ = self?.chooserClosed()
         }
     }
 

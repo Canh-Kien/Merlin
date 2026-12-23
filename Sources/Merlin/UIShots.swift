@@ -68,6 +68,16 @@ enum UIShots {
             }
 
             fillLibrary() // the full-screen chat shows the Library beside it
+            // A picture Claude drew: finished (drawn before the photo is taken), and still being written.
+            drawNow(DrawingTests.cat)
+            for (name, state, width, height) in [("chat-11a-picture", ChatState.picture, AskPanelController.width, CGFloat(560)),
+                                                 ("chat-11b-drawing", .drawing, AskPanelController.width, 480), ("chat-11c-picture-wide", .picture, 1440, 860)] {
+                let model = chatModel(state)
+                model.isFilled = width > 1000
+                model.isManualSize = model.isFilled
+                shot(name, hostedSize: CGSize(width: width, height: height),
+                     panel(mode, radius: AskPanelController.cornerRadius, AskView(model: model).frame(width: width, height: height)))
+            }
             // The chat popup, three states.
             shot("chat-1-empty", hostedSize: CGSize(width: AskPanelController.width, height: 200), panel(mode, radius: AskPanelController.cornerRadius, AskView(model: chatModel(.empty)).frame(width: AskPanelController.width, height: 200)))
             shot("chat-2-thinking", hostedSize: CGSize(width: AskPanelController.width, height: 250), panel(mode, radius: AskPanelController.cornerRadius, AskView(model: chatModel(.thinking)).frame(width: AskPanelController.width, height: 250)))
@@ -183,7 +193,7 @@ enum UIShots {
             // The Library, with a made-up library (mostly screenshots, whose pictures are drawn here). Hosted, because it has scroll
             // views and a search field; the window's three buttons are drawn where macOS puts them.
             fillLibrary()
-            let size = CGSize(width: 1120, height: 700)
+            let size = LibraryPanel.usual
             let smallest = CGSize(width: LibraryPanel.floor.width, height: LibraryPanel.floor.height)
             let shotDefaults = UserDefaults(suiteName: "com.kien.merlin.uishots.library") // "Last used" never goes to your preferences
             defer { shotDefaults?.removePersistentDomain(forName: "com.kien.merlin.uishots.library") }
@@ -309,6 +319,15 @@ enum UIShots {
         return host.snapshotRep()?.cgImage
     }
 
+    /// Draws an SVG and waits for it, so the photo shows the picture and not its placeholder.
+    private static func drawNow(_ svg: String) {
+        var done = false
+        Task { _ = await DrawingRenderer.shared.image(for: svg); done = true }
+        let limit = Date().addingTimeInterval(20)
+        while !done && Date() < limit { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+        if DrawingRenderer.shared.cached(svg) == nil { print("UISHOTS: the picture was not drawn") }
+    }
+
     /// A neutral desktop stand-in, so frosted and translucent surfaces read.
     private static func backdrop(_ mode: Mode) -> some View {
         LinearGradient(colors: mode.dark ? [Color(white: 0.22), Color(white: 0.30)] : [Color(white: 0.74), Color(white: 0.84)],
@@ -336,7 +355,7 @@ enum UIShots {
 
     // MARK: Fake chats
 
-    private enum ChatState { case empty, thinking, answer, link, code, maths, snip }
+    private enum ChatState { case empty, thinking, answer, link, code, maths, snip, picture, drawing }
 
     /// A finished chat whose answer is the economics terms table; `large` is the wide (1.5×) chat. Settings are not touched.
     private static func tableChatModel(large: Bool) -> AskModel {
@@ -388,6 +407,12 @@ enum UIShots {
         switch state {
         case .empty, .link, .code, .maths, .snip:
             break
+        case .picture:
+            model.turns = [AskModel.Turn(question: "can you make another cat in this style?",
+                                         answer: "```svg\n\(DrawingTests.cat)\n```\n\nThis one holds a heart.", done: true)]
+        case .drawing:
+            model.turns = [AskModel.Turn(question: "can you make another cat in this style?", answer: "```svg\n" + DrawingTests.cat.prefix(220))]
+            model.isStreaming = true
         case .thinking:
             model.turns = [AskModel.Turn(question: "Can you give me an example?")]
             model.isStreaming = true

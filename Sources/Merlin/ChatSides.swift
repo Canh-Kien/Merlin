@@ -81,7 +81,7 @@ struct ShelfItem: Identifiable, Equatable {
         }
     }
 
-    /// What a note says to Claude: what was highlighted, what you asked, and the answer you kept.
+    /// What a note says to Claude: what was highlighted, what you asked, and the answer you kept (a picture as its code, so Claude can change it).
     static func words(_ note: Note) -> String {
         var parts: [String] = []
         if !note.quote.isBlank { parts.append("Highlighted: " + note.quote) }

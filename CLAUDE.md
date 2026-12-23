@@ -6,7 +6,8 @@ A macOS menu-bar helper for side questions about text on screen. Swift + SwiftPM
 - `Sources/Merlin/`: the app and its tests (`*Tests.swift`). Large folder: search for symbols, read only the lines you need.
 - `Sources/SwiftMath/`: vendored LaTeX typesetter. Do not edit.
 - `README.md`: short feature and test overview. If the docs and the code disagree, the code wins.
-- Voice, agents, local mode, MCP, video, drawings and quizzes were removed. Old chats and stored settings keys must keep working (`OldBlocks.swift`); never delete the user's data on disk, except when the user deletes it in the app (a chat deleted for good also loses its old `Visuals/<chat id>` folder).
+- `Drawing.swift`: pictures in answers. Claude writes SVG, which is cleaned and drawn in a web view that is never shown (scripts off, nothing loads).
+- Voice, agents, local mode, MCP, video, lesson drawings and quizzes were removed. Old chats and stored settings keys must keep working (`OldBlocks.swift`); never delete the user's data on disk, except when the user deletes it in the app (a chat deleted for good also loses its old `Visuals/<chat id>` folder).
 
 ## Build and test
 ```

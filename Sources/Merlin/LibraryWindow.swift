@@ -12,6 +12,14 @@ enum LibraryHooks {
 final class LibraryPanel: NSPanel, NSWindowDelegate {
     /// The smallest the window may be made (its content fits from here up; each page scrolls).
     static let floor = NSSize(width: 920, height: 520)
+    /// The size it opens at: the settings fill it, and the Library shows three cards in a row.
+    static let usual = NSSize(width: 960, height: 620)
+
+    /// A window saved at the old, larger size: `usual`, around the same middle. One that is smaller already stays.
+    static func tightened(_ frame: NSRect) -> NSRect {
+        let w = min(frame.width, usual.width), h = min(frame.height, usual.height)
+        return NSRect(x: (frame.midX - w / 2).rounded(), y: (frame.midY - h / 2).rounded(), width: w, height: h)
+    }
 
     /// Where a window should sit so all of it is on `visible` (a screen's visible frame): no taller or wider than it (but never
     /// under `floor` unless the screen itself is smaller), and moved in so no edge hangs off. A frame that already fits is unchanged.
@@ -105,7 +113,7 @@ final class LibraryWindow {
     }
 
     /// The Library's window around `root`, set up exactly as the app uses it (tests build the same one, never shown).
-    static func makePanel<Root: View>(_ root: Root, size: CGSize = CGSize(width: 1120, height: 700)) -> LibraryPanel {
+    static func makePanel<Root: View>(_ root: Root, size: CGSize = LibraryPanel.usual) -> LibraryPanel {
         let host = NSHostingController(rootView: root)
         // The window's size is yours, never the content's. By default the hosting controller sizes the window to what the
         // SwiftUI content would ideally like: the settings page's Assistant asks for ~2,200 pt of height, so opening it grew
@@ -144,7 +152,12 @@ final class LibraryWindow {
                 onAskImage: { [weak self] data, app in self?.onAskImage?(data, app) },
                 onNewChat: { [weak self] in self?.onNewChat?() }) })
             w.setFrameAutosaveName("MerlinDashboard")
-            if !w.setFrameUsingName("MerlinDashboard") { w.center() }
+            if !w.setFrameUsingName("MerlinDashboard") {
+                w.center()
+            } else if !UserDefaults.standard.bool(forKey: "libraryTightened") { // once: after that the size is yours again
+                w.setFrame(LibraryPanel.tightened(w.frame), display: false)
+            }
+            UserDefaults.standard.set(true, forKey: "libraryTightened")
             window = w
         }
         // All of the window on the screen it opens on (a size saved while it was too tall comes back fitted, and is saved so).
@@ -743,7 +756,7 @@ struct FeedItem: Identifiable, Equatable {
 
     init(note: Note) {
         ref = ItemRef(kind: .note, id: note.id)
-        title = note.question; sector = note.sector; snippet = note.body.replacingOccurrences(of: "\n", with: " "); date = note.created
+        title = note.question; sector = note.sector; snippet = Drawing.withoutPictures(note.body).replacingOccurrences(of: "\n", with: " "); date = note.created
         quote = note.quote
     }
 
@@ -2167,7 +2180,7 @@ struct NoteDetail: View {
                 if note.kind == .missed { Chip(text: "Missed in a quiz") }
                 MarkdownText(text: note.text, streaming: false)
             }
-            PromptBar(placeholder: "Ask about this note…", onLeave: nav.onLeaveText) { onAsk("\(note.question)\n\n\(String(note.text.prefix(3500)))", $0) }
+            PromptBar(placeholder: "Ask about this note…", onLeave: nav.onLeaveText) { onAsk("\(note.question)\n\n\(String(Drawing.withoutPictures(note.text).prefix(3500)))", $0) }
         }
     }
 }

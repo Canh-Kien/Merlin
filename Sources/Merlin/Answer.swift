@@ -79,11 +79,21 @@ enum Answer {
     }
 
     /// The answer as plain words, for putting back into a prompt: an old voice clip or block becomes its words.
-    static func plainText(_ answer: String) -> String {
+    /// A picture becomes its name, or with `keepPictures` stays as it is (a kept answer still shows it).
+    static func plainText(_ answer: String, keepPictures: Bool = false) -> String {
         pieces(answer).compactMap { piece -> String? in
             switch piece {
             // Key-word marks are for the screen only; a table becomes readable lines ("Term: … Definition: …"), never pipes.
-            case .text(let t): return Highlights.strip(MarkdownTable.plainText(t)).trimmingCharacters(in: .whitespacesAndNewlines)
+            case .text(let t):
+                func words(_ t: String) -> String { Highlights.strip(MarkdownTable.plainText(t)).trimmingCharacters(in: .whitespacesAndNewlines) }
+                guard keepPictures, t.range(of: "<svg", options: .caseInsensitive) != nil else { return words(Drawing.withoutPictures(t)) }
+                return Drawing.parts(t).map { part in
+                    switch part {
+                    case .prose(let p): return words(p)
+                    case .code(let c): return "```\n\(c)\n```"
+                    case .picture(let svg, _): return "```svg\n\(svg)\n```"
+                    }
+                }.joined(separator: "\n\n")
             }
         }.filter { !$0.isEmpty }.joined(separator: " ")
     }

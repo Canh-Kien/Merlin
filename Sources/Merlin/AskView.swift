@@ -95,6 +95,8 @@ final class AskModel: ObservableObject {
     @Published var searchingShelf = false
     /// A picture from the source panel, shown large over the chat.
     @Published var zoomed: NSImage?
+    /// Asks where to save a picture from an answer.
+    var onSavePicture: ((NSImage, String) -> Void)?
     /// Files or Library items still being read for the next question. Return waits for them, so a question never leaves without them.
     @Published private(set) var loading = 0
     private(set) var submitWhenLoaded = false
@@ -188,7 +190,10 @@ final class AskModel: ObservableObject {
     /// Old blocks become plain words so they read well in a prompt.
     func earlierExchanges(excludingNewest: Bool = true) -> [(question: String, answer: String)] {
         let past = excludingNewest ? Array(turns.dropLast()) : turns
-        return past.filter { $0.done && !$0.isError }.map { ($0.question, Answer.plainText($0.answer)) }
+        let done = past.filter { $0.done && !$0.isError }
+        // The newest picture goes along as its code, so "make the hat red" still works; older ones by name.
+        let drawn = done.last { t in t.answer.count < Prompts.maxPicture && Drawing.parts(t.answer).contains { if case .picture = $0 { return true }; return false } }?.id
+        return done.map { ($0.question, Answer.plainText($0.answer, keepPictures: $0.id == drawn)) }
     }
 
     func beginLoading() { loading += 1 }
@@ -468,6 +473,15 @@ struct AskView: View {
         }
         .environment(\.colorScheme, .dark) // the card is dark in light mode too (maths and tables follow this)
         .environment(\.onCard, true)
+        .environment(\.pictureActions, pictureActions)
+    }
+
+    private var pictureActions: PictureActions {
+        var out = PictureActions()
+        // Shown large over the whole chat: only the wide chat has the room (in the small one it is as wide as the card already).
+        if sides != nil { out.zoom = { image in withAnimation(Motion.animation(Motion.small)) { model.zoomed = image } } }
+        if let save = model.onSavePicture { out.save = save }
+        return out
     }
 
     /// Your Library on the left and the source on the right, under the header. They lie beside the messages, so the messages
@@ -983,6 +997,10 @@ private struct TurnView: View {
     var waiting = ""
 
     private var hasAnswer: Bool { !turn.answer.isEmpty || turn.done }
+    /// A picture and a sentence or two: the bubble is as wide as the picture, with no empty side.
+    private var isPicture: Bool {
+        Drawing.isMostlyPicture(turn.answer, streaming: !turn.done)
+    }
     /// A one-line answer gets a bubble its own size. Anything longer keeps the full width, so it doesn't change while text flows in.
     private var isShort: Bool { turn.done && turn.answer.count < 60 && !turn.answer.contains("\n") }
 
@@ -1000,7 +1018,7 @@ private struct TurnView: View {
             if bubbles {
                 Group {
                     if hasAnswer {
-                        answer.frame(maxWidth: isShort ? nil : .infinity, alignment: .leading)
+                        answer.frame(maxWidth: isShort || isPicture ? nil : .infinity, alignment: .leading)
                     } else {
                         Text(waiting).font(.geist(13)).foregroundStyle(inkSecondary)
                     }
@@ -1079,26 +1097,20 @@ struct ShimmerText: View {
     }
 }
 
-/// Inline markdown plus ``` code fences — enough for short answers.
+/// Inline markdown, ``` code fences and pictures (see `Drawing`) — enough for short answers.
 struct MarkdownText: View {
     let text: String
     var streaming = false
-    @Environment(\.onCard) private var onCard
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            ForEach(Array(Self.segments(text).enumerated()), id: \.offset) { _, seg in
-                if seg.isCode {
-                    Text(seg.text)
-                        .font(.mCode)
-                        .foregroundStyle(inkColor)
-                        .padding(8)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(RoundedRectangle(cornerRadius: Theme.Radius.chip, style: .continuous).fill(onCard ? Theme.cardInset.color : raised))
-                        .overlay(RoundedRectangle(cornerRadius: Theme.Radius.chip, style: .continuous).strokeBorder(hair, lineWidth: 1))
-                } else {
+            ForEach(Array(Drawing.parts(text, streaming: streaming).enumerated()), id: \.offset) { _, part in
+                switch part {
+                case .code(let code): CodeBox(text: code)
+                case .picture(let svg, let done): DrawingCard(svg: svg, done: done)
+                case .prose(let words):
                     // Tables first (a table's lines are not prose), then display equations and prose as before.
-                    ForEach(Array(MarkdownTable.blocks(seg.text, streaming: streaming).enumerated()), id: \.offset) { _, block in
+                    ForEach(Array(MarkdownTable.blocks(words, streaming: streaming).enumerated()), id: \.offset) { _, block in
                         switch block {
                         case .table(let table):
                             TableCard(table: table, streaming: streaming)
@@ -1433,7 +1445,7 @@ private struct SourceChip: View {
 }
 
 /// A quiet text action (no box): grey, ink on hover, dips to 0.97 when pressed.
-private struct GhostStyle: ButtonStyle {
+struct GhostStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         GhostBody(configuration: configuration)
     }

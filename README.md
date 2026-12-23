@@ -10,6 +10,7 @@ A macOS menu-bar helper for side questions about text on your screen. It asks Cl
 - **Chips and follow-ups.** Simpler, Example?, Define terms, Summarize (overall meaning, or keywords) and Go deeper.
 - **Web and screen.** Claude can search the web and see your screen when a question needs it. Tap Shift twice to add a screenshot.
 - **Side panels.** When a chat fills the screen, your Library is on the left (a click adds a screenshot or a note to the question) and the source is on the right.
+- **Pictures.** Ask for a drawing, a diagram or a chart. Claude writes it as SVG, and Merlin shows the picture, with Copy, Save and Code. Claude cannot make photos.
 - **Photos and files.** The plus button adds a photo, a PDF, a Word file or a text file to your question. Your Mac reads the file; its words or pictures go to Claude.
 - **Maths and tables.** Equations are typeset. Comparisons and definitions show as tables.
 - **Learn mode.** Answers follow the size of the question and highlight the key terms.
@@ -64,4 +65,4 @@ swift build -c release
 
 ## Removed features
 
-Merlin once had voice, agents, a local model, an MCP server, video summaries, drawings and quizzes. They are in the git history. Old chats still open: those blocks show as plain text, and the files on disk stay where they are.
+Merlin once had voice, agents, a local model, an MCP server, video summaries, separate lesson drawings and quizzes. They are in the git history. Old chats still open: those blocks show as plain text, and the files on disk stay where they are.

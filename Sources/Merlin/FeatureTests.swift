@@ -11,6 +11,7 @@ enum FeatureTests {
         routerChecks(check)
         uiFixChecks(check)
         keptChecks(check)
+        DrawingTests.run(check)
         binChecks(check)
         MainActor.assumeIsolated { headerPressChecks(check) }
         closeDeleteChecks(check)

@@ -346,7 +346,7 @@ struct BinItem: Codable, Identifiable, Equatable {
     var snippet: String {
         switch kind {
         case .chat: return chat?.snippet ?? ""
-        case .note: return note?.body.replacingOccurrences(of: "\n", with: " ") ?? ""
+        case .note: return note.map { Drawing.withoutPictures($0.body).replacingOccurrences(of: "\n", with: " ") } ?? ""
         case .screenshot: return screenshot?.snippet ?? ""
         }
     }
@@ -364,7 +364,7 @@ struct BinItem: Codable, Identifiable, Equatable {
     var searchText: String {
         switch kind {
         case .chat: return [chat?.title, chat?.sector, chat?.quote, chat?.transcript].compactMap { $0 }.joined(separator: " ")
-        case .note: return [note?.title, note?.sector, note?.quote, note?.question, note?.body].compactMap { $0 }.joined(separator: " ")
+        case .note: return [note?.title, note?.sector, note?.quote, note?.question, note.map { Drawing.withoutPictures($0.body) }].compactMap { $0 }.joined(separator: " ")
         case .screenshot:
             return [screenshot?.title, screenshot?.sector, screenshot?.app, screenshot?.windowTitle, screenshot?.text].compactMap { $0 }.joined(separator: " ")
         }
@@ -919,7 +919,7 @@ final class Library {
         let terms = SearchTerms(query)
         return notes.filter { n in
             if let sector, n.sector != sector { return false }
-            return terms.matches(n.title + " " + n.sector + " " + n.quote + " " + n.question + " " + n.body)
+            return terms.matches(n.title + " " + n.sector + " " + n.quote + " " + n.question + " " + Drawing.withoutPictures(n.body))
         }
     }
 

@@ -277,7 +277,7 @@ struct LibrarySettingsView: View {
             } else if section == .sectors {
                 // The editor brings its own header and scrolling; it only gets the same centred column.
                 SectorEditorView(store: sectorStore)
-                    .frame(maxWidth: 632).padding(.top, 18)
+                    .frame(maxWidth: Self.columnWidth + 32).padding(.horizontal, 16).padding(.top, 18)
                     .frame(maxWidth: .infinity)
             } else {
                 scrolling { page() }.id(section) // a new section starts at its top
@@ -287,10 +287,13 @@ struct LibrarySettingsView: View {
         .clipped()
     }
 
+    /// How wide the settings get. In the window's usual size they fill the page, with 32 pt on each side.
+    static let columnWidth: CGFloat = 820
+
     /// The centred column, scrolling, and bringing the row "Find a setting" opened into view.
     private func scrolling<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
         let column = content()
-            .frame(maxWidth: 600, alignment: .leading)
+            .frame(maxWidth: Self.columnWidth, alignment: .leading)
             .padding(32)
             .frame(maxWidth: .infinity)
         return ScrollViewReader { proxy in
@@ -1166,9 +1169,10 @@ extension LibrarySettingsView {
                 print("  saved \(name)")
             }
             // Inside the Library window: at its usual size and at its smallest (920 × 520), and "Find a setting" results.
-            let usual = CGSize(width: 1120, height: 700), smallest = CGSize(width: 920, height: 520)
+            let usual = LibraryPanel.usual, smallest = CGSize(width: 920, height: 520)
             for (file, section, size, query) in [("general", Section.general, usual, ""), ("sectors", .sectors, usual, ""),
-                                                 ("storage", .storage, usual, ""), ("min", .general, smallest, ""),
+                                                 ("storage", .storage, usual, ""), ("appearance", .appearance, usual, ""), ("answers", .rules, usual, ""),
+                                                 ("shortcuts", .shortcuts, usual, ""), ("usage", .usage, usual, ""), ("min", .general, smallest, ""),
                                                  ("min-storage", .storage, smallest, ""), ("min-sectors", .sectors, smallest, ""),
                                                  ("search", .general, usual, "delete"), ("search-empty", .general, smallest, "zzqx")] {
                 let plain = inWindowShot(section: section, size: size, dark: isDark, data: data, sectorStore: store, answersStore: emptyStore)
