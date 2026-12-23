@@ -242,7 +242,7 @@ enum Drawing {
     static func fileName(_ title: String?) -> String {
         let safe = (title ?? "").components(separatedBy: CharacterSet(charactersIn: "/\\:?%*|\"<>\n")).joined(separator: " ")
             .trimmingCharacters(in: CharacterSet(charactersIn: " ."))
-        return (safe.isEmpty ? "Merlin picture" : safe) + ".png"
+        return (safe.isEmpty ? "\(AppName.shown) picture" : safe) + ".png"
     }
 }
 

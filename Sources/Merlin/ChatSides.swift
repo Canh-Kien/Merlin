@@ -1,35 +1,27 @@
 import AppKit
 import SwiftUI
 
-/// The two panels beside a chat that fills the screen. Left: your Library, to add a screenshot or a note to the question.
-/// Right: what the chat is about, in full, and the files that went with your questions. Neither one asks Claude anything.
+/// What lies beside or above the messages. Your Library opens above the question field, to add a screenshot or a note to the
+/// question. On the full screen, what the chat is about stays in view on the right. Neither one asks Claude anything.
 
-/// How wide the panels and the messages between them are, from the chat's width. Pure.
+/// How wide the panel on the right and the messages beside it are, from the chat's width. Pure.
 struct SideSpace: Equatable {
-    /// Each panel's width: both sides are the same, so the messages stay in the middle.
     let panel: CGFloat
     /// The messages' width.
     let column: CGFloat
 
     static let gap: CGFloat = 24
-    static let least: CGFloat = 220
-    static let most: CGFloat = 400
-    /// On a small screen the messages give up some room for the panels, but no more than this.
-    static let leastColumn: CGFloat = 660
+    static let least: CGFloat = 240
+    static let most: CGFloat = 380
+    /// On a small screen the messages give up some room for the panel, but no more than this.
+    static let leastColumn: CGFloat = 560
 
-    /// Nil: too narrow for panels, so the chat stays as it is without them.
+    /// Nil: too narrow for a panel, so the chat stays as it is without it.
     init?(width: CGFloat) {
-        let beside = HeaderSpace(width: width).edge + Self.gap
-        let room = (width - AskView.columnWidth) / 2 - beside
-        if room >= Self.least {
-            panel = min(room.rounded(.down), Self.most)
-            column = AskView.columnWidth
-        } else {
-            let left = width - 2 * (Self.least + beside)
-            guard left >= Self.leastColumn else { return nil }
-            panel = Self.least
-            column = left
-        }
+        panel = min(Self.most, max(Self.least, (width * 0.24).rounded(.down)))
+        let left = width - 2 * HeaderSpace(width: width).edge - Self.gap - panel
+        guard left >= Self.leastColumn else { return nil }
+        column = min(AskView.columnWidth, left)
     }
 }
 
@@ -96,7 +88,7 @@ struct ShelfItem: Identifiable, Equatable {
     }
 }
 
-/// Your Library beside the chat. A click adds an item to the question; another click takes it off again.
+/// Your Library, above the question field. A click adds an item to the question; another click takes it off again.
 struct LibraryShelf: View, Equatable {
     nonisolated(unsafe) let library: Library // only compared by identity in `==`
     /// Waiting to go with the next question.
@@ -104,16 +96,18 @@ struct LibraryShelf: View, Equatable {
     /// Went with an earlier question: Claude has them already.
     let sent: Set<UUID>
     let focus: FocusState<Bool>.Binding
+    let onClose: () -> Void
     let onPick: (ItemRef) -> Void
 
     @State private var query = ""
     @State private var items: [ShelfItem]
 
-    init(library: Library, waiting: Set<UUID>, sent: Set<UUID>, focus: FocusState<Bool>.Binding, onPick: @escaping (ItemRef) -> Void) {
+    init(library: Library, waiting: Set<UUID>, sent: Set<UUID>, focus: FocusState<Bool>.Binding, onClose: @escaping () -> Void, onPick: @escaping (ItemRef) -> Void) {
         self.library = library
         self.waiting = waiting
         self.sent = sent
         self.focus = focus
+        self.onClose = onClose
         self.onPick = onPick
         _items = State(initialValue: Motion.still ? ShelfItem.all(in: library) : []) // pictures for design reviews don't wait
     }
@@ -125,7 +119,16 @@ struct LibraryShelf: View, Equatable {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Add from your Library").mLabelStyle()
+            HStack {
+                Text("Add from your Library").mLabelStyle()
+                Spacer(minLength: 0)
+                Button(action: onClose) {
+                    Image(systemName: "xmark").font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.inkSecondary.color)
+                        .frame(width: 24, height: 24).contentShape(Rectangle())
+                }
+                .buttonStyle(PressStyle(scale: 0.92)).help("Close (Esc)").accessibilityLabel("Close the Library list")
+            }
+            .frame(height: 16)
             search
             if items.isEmpty {
                 Text(query.isBlank ? "Screenshots you take and answers you keep show up here." : "Nothing matches “\(query)”.")
@@ -258,18 +261,24 @@ struct SourcePanel: View, Equatable {
     private var hasSource: Bool { snip != nil || !text.isBlank }
 
     var body: some View {
-        ScrollView(.vertical) {
-            VStack(alignment: .leading, spacing: 12) {
-                if hasSource || files.isEmpty { source }
-                if !files.isEmpty {
-                    Text("Files in this chat").mLabelStyle().padding(.top, hasSource ? 10 : 0)
-                    ForEach(files) { file in added(file) }
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+        // As tall as what is in it. Longer than the chat: it scrolls.
+        ViewThatFits(in: .vertical) {
+            content.sidePanel(tall: false)
+            ScrollView(.vertical) { content }.sidePanel()
         }
-        .scrollBounceBehavior(.basedOnSize)
-        .sidePanel()
+        .frame(maxHeight: .infinity, alignment: .top)
+    }
+
+    private var content: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if hasSource || files.isEmpty { source }
+            if !files.isEmpty {
+                Text("Files in this chat").mLabelStyle().padding(.top, hasSource ? 10 : 0)
+                ForEach(files) { file in added(file) }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     @ViewBuilder
@@ -295,7 +304,7 @@ struct SourcePanel: View, Equatable {
 
     private func label(_ what: String, icon: String) -> some View {
         HStack(spacing: 5) {
-            Image(systemName: icon).font(.system(size: 10.5, weight: .semibold)).foregroundStyle(Theme.spark.color).accessibilityHidden(true)
+            Image(systemName: icon).font(.system(size: 10.5, weight: .semibold)).foregroundStyle(Theme.inkSecondary.color).accessibilityHidden(true)
             Text(app.isBlank ? what : "\(what) · \(app)").mLabelStyle().lineLimit(1)
         }
     }
@@ -317,9 +326,11 @@ struct SourcePanel: View, Equatable {
     }
 
     private func picture(_ image: NSImage, name: String, tallest: CGFloat) -> some View {
-        Button { onZoom(image) } label: {
+        // The width that gives the tallest height allowed: so the box hugs the picture, wide or tall.
+        let widest = image.size.height > 0 ? tallest * image.size.width / image.size.height : tallest
+        return Button { onZoom(image) } label: {
             Image(nsImage: image).resizable().interpolation(.high).scaledToFit()
-                .frame(maxWidth: .infinity, maxHeight: tallest, alignment: .leading)
+                .frame(maxWidth: widest)
                 .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous))
                 .contentShape(Rectangle())
         }
@@ -353,9 +364,9 @@ struct ZoomedPicture: View {
 
 private extension View {
     /// A panel beside the chat: one quiet step up from the card.
-    func sidePanel() -> some View {
+    func sidePanel(tall: Bool = true) -> some View {
         padding(16)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .frame(maxWidth: .infinity, maxHeight: tall ? .infinity : nil, alignment: .topLeading)
             .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.045)))
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
     }

@@ -75,43 +75,11 @@ final class Settings {
         set { defaults.set(newValue.rawValue, forKey: "screenContext") }
     }
 
-    /// The last chat size set by hand (a drag on a chat's edge); a new chat starts at it. Nil: the auto size (the chat
-    /// grows with its answer). Replaces the old "make bigger" switch (`largePopup`): on first read, a Mac that had it on
-    /// gets the old big size saved once, and `largePopup` is never read again.
-    var chatSize: CGSize? {
-        get {
-            migrateLargePopup()
-            let w = defaults.double(forKey: Self.chatWidthKey), h = defaults.double(forKey: Self.chatHeightKey)
-            return w > 0 && h > 0 ? CGSize(width: w, height: h) : nil
-        }
-        set {
-            migrateLargePopup() // so an old switch can't come back over a size set (or cleared) later
-            if let s = newValue, s.width > 0, s.height > 0 {
-                defaults.set(Double(s.width), forKey: Self.chatWidthKey)
-                defaults.set(Double(s.height), forKey: Self.chatHeightKey)
-            } else {
-                defaults.removeObject(forKey: Self.chatWidthKey)
-                defaults.removeObject(forKey: Self.chatHeightKey)
-            }
-        }
-    }
-    static let chatWidthKey = "chatWidth", chatHeightKey = "chatHeight"
-    /// The old "make bigger" chat: 570 wide, and a 540 pt answer area plus about 120 pt of header, source line and question box.
-    static let largeChatSize = CGSize(width: 570, height: 660)
-
-    private func migrateLargePopup() {
-        guard !defaults.bool(forKey: "chatSizeMigrated") else { return }
-        defaults.set(true, forKey: "chatSizeMigrated")
-        if defaults.double(forKey: Self.chatWidthKey) <= 0, defaults.bool(forKey: "largePopup") {
-            defaults.set(Double(Self.largeChatSize.width), forKey: Self.chatWidthKey)
-            defaults.set(Double(Self.largeChatSize.height), forKey: Self.chatHeightKey)
-        }
-    }
-
-    /// Whether the chat sidebar is unfolded (otherwise it's a slim strip of dots).
-    var sidebarOpen: Bool {
-        get { defaults.object(forKey: "sidebarOpen") as? Bool ?? true }
-        set { defaults.set(newValue, forKey: "sidebarOpen") }
+    /// The chat size you picked last (a `ChatSize` name). Older builds saved a dragged size under `chatWidth` and `chatHeight`;
+    /// those are left on disk and never read.
+    var chatSizeName: String? {
+        get { defaults.string(forKey: "chatSizeName") }
+        set { defaults.set(newValue, forKey: "chatSizeName") }
     }
 
     // MARK: Personal settings. Stored on this Mac only, never in the repo. Empty means they add nothing to any prompt.
@@ -220,9 +188,6 @@ final class Settings {
         get { defaults.object(forKey: "screenshotRetentionDays") as? Int ?? 0 }
         set { defaults.set(newValue, forKey: "screenshotRetentionDays") }
     }
-
-    /// How many agents (open and minimized chats) can exist at once.
-    let maxAgents = 10
 
     /// Apps where Merlin never looks at selections (password managers, the Dock).
     let excludedBundleIDs: Set<String> = [

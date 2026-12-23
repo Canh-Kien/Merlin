@@ -103,6 +103,12 @@ final class LibraryWindow {
         bringForward(takeKeyboard: takeKeyboard)
     }
 
+    /// Opens the Library with this item's page showing (a saved chat in the dock on the screen edge).
+    func show(item: ItemRef) {
+        show(mode: .all)
+        state.open(item)
+    }
+
     /// The settings page, inside this window (in place of the Library, which waits underneath exactly as it was). Opens the
     /// window first if it's closed. The Library's own Settings button, ⌘, and "edit sectors" all come here.
     func showSettings(section: LibrarySettingsView.Section = .general) {
@@ -124,7 +130,7 @@ final class LibraryWindow {
                              styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView, .nonactivatingPanel],
                              backing: .buffered, defer: false)
         w.contentViewController = host
-        w.title = "Merlin Dashboard"
+        w.title = "\(AppName.shown) Library"
         w.titleVisibility = .hidden
         w.titlebarAppearsTransparent = true // the dashboard draws its own top bar; the window's three buttons float over it
         w.appearance = NSAppearance(named: .darkAqua) // the card is dark in light mode too (menus and traffic lights follow)
@@ -405,7 +411,7 @@ final class LibraryState: ObservableObject {
         switch ref.kind {
         case .chat:
             guard let c = library.chat(ref.id) else { return }
-            guard !c.starred else { announce("Starred, so it stays. Unstar it first.", undo: []); return }
+            guard !c.starred else { announce("Bookmarked, so it stays. Remove the bookmark first.", undo: []); return }
             library.delete(chat: ref.id); noun = "Chat"
         case .note:
             guard library.notes.contains(where: { $0.id == ref.id }) else { return }
@@ -439,14 +445,14 @@ final class LibraryState: ObservableObject {
             }
         }
         guard !ids.isEmpty else {
-            if keptStarred > 0 { announce("Starred, so they stay. Unstar them first.", undo: []) }
+            if keptStarred > 0 { announce("Bookmarked, so they stay. Remove the bookmarks first.", undo: []) }
             return
         }
         multi = []
         picked = []
         if let sel = selection, ids.contains(sel.id) { selection = next }
         var text = ids.count == 1 ? "Moved to the Bin" : "\(ids.count) items moved to the Bin"
-        if keptStarred > 0 { text += " · \(keptStarred) starred kept" }
+        if keptStarred > 0 { text += " · \(keptStarred) bookmarked kept" }
         announce(text, undo: ids)
     }
 
@@ -822,7 +828,7 @@ enum Feed {
     static func groups(_ items: [FeedItem], now: Date = Date(), calendar: Calendar = .current) -> [FeedGroup] {
         var out: [FeedGroup] = []
         let stars = items.filter(\.starred)
-        if !stars.isEmpty { out.append(FeedGroup(label: "Starred", items: stars)) }
+        if !stars.isEmpty { out.append(FeedGroup(label: "Bookmarked", items: stars)) }
         for item in items where !item.starred {
             let label = dayLabel(item.date, now: now, calendar: calendar)
             if let last = out.last, last.label == label { out[out.count - 1].items.append(item) } else { out.append(FeedGroup(label: label, items: [item])) }
@@ -1102,8 +1108,8 @@ struct LibraryView: View {
         VStack(spacing: 0) {
             Color.clear.frame(height: 40) // the window's close, minimize and zoom buttons
             HStack(spacing: 10) {
-                SparkMark(busy: false).frame(width: 18)
-                Text("Merlin").font(.geist(14, .bold)).foregroundStyle(Ink.onSurface)
+                BeingsMark(size: 22)
+                Text(AppName.shown).font(.geist(14, .bold)).foregroundStyle(Ink.onSurface)
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 20).padding(.bottom, 12)
@@ -1419,7 +1425,7 @@ struct LibraryView: View {
     @ViewBuilder
     private func emptyPage(blank: Bool) -> some View {
         if blank {
-            EmptyNote(text: "Highlight text anywhere to ask Merlin.\nScreenshots you take show up here too.", glyph: .spark, line: "Nothing here yet") {
+            EmptyNote(text: "Highlight text anywhere to ask \(AppName.shown).\nScreenshots you take show up here too.", line: "Nothing here yet") {
                 Button(action: onNewChat) { Text("Start a new chat").primaryButtonLook(height: 28) }.buttonStyle(LibPressStyle())
             }
         } else if !state.query.isEmpty {
@@ -1434,7 +1440,7 @@ struct LibraryView: View {
         } else {
             switch state.kind {
             case .chat: EmptyNote(text: Settings.shared.saveHistory ? "Chats show up here when you close them." : "Save history is off in Settings, so chats are not kept.", line: "No chats here", symbol: "bubble.left") {}
-            case .note: EmptyNote(text: "Tap Keep under an answer to save it.", line: "No notes here", symbol: "bookmark") {}
+            case .note: EmptyNote(text: "The bookmark at the top of a chat keeps its newest answer here.", line: "No notes here", symbol: "bookmark") {}
             case .screenshot:
                 EmptyNote(text: Settings.shared.saveScreenshots ? "Screenshots you take show up here." : "Saving screenshots is off in Settings.",
                           line: "No screenshots here", symbol: "camera") {}
@@ -1879,22 +1885,17 @@ private struct MovePickerRow: View {
 /// An empty page: a glyph, one line saying what's so ("The Bin is empty"), a sentence of help, and what to do about it.
 struct EmptyNote<Actions: View>: View {
     let text: String
-    var glyph: GlyphKind = .scan
     var line: String?
-    /// An SF Symbol drawn instead of the animated glyph (a still icon for a state that must not read as "loading").
+    /// A still icon. None: just the words.
     var symbol: String?
     /// What to do about it.
     @ViewBuilder var actions: Actions
 
     var body: some View {
         VStack(spacing: 12) {
-            Group {
-                if let symbol {
-                    Image(systemName: symbol).font(.system(size: 26, weight: .light)).foregroundStyle(Ink.onVariant)
-                        .frame(width: 40, height: 40)
-                } else {
-                    Glyph(kind: glyph, size: 40, color: Ink.onVariant, animated: true)
-                }
+            if let symbol {
+                Image(systemName: symbol).font(.system(size: 26, weight: .light)).foregroundStyle(Ink.onVariant)
+                    .frame(width: 40, height: 40)
             }
             if let line { Text(line).font(.geist(14, .semibold)).foregroundStyle(Ink.onSurface) }
             Text(text).font(.mUI).foregroundStyle(Ink.onVariant).multilineTextAlignment(.center)
@@ -2071,7 +2072,7 @@ struct ChatDetail: View {
     var body: some View {
         VStack(spacing: 0) {
             DetailHeader(nav: nav, sector: chat.sector, moveRequest: moveRequest, onMove: onMove) {
-                BarIconButton(symbol: chat.starred ? "star.fill" : "star", help: chat.starred ? "Unstar" : "Star: keep on top, safe from delete") {
+                BarIconButton(symbol: chat.starred ? "bookmark.fill" : "bookmark", help: chat.starred ? "Remove the bookmark" : "Bookmark: keep on top, safe from delete") {
                     Library.shared.setStarred(chat.id, !chat.starred)
                 }
                 Menu {
@@ -2080,7 +2081,7 @@ struct ChatDetail: View {
                     Button("Copy for Claude") { copyForClaude() }
                     Divider()
                     if chat.starred {
-                        Button("Unstar to delete") { Library.shared.setStarred(chat.id, false) }
+                        Button("Remove the bookmark to delete") { Library.shared.setStarred(chat.id, false) }
                     } else {
                         Button("Move to Bin", role: .destructive, action: onClear)
                     }
@@ -2104,8 +2105,8 @@ struct ChatDetail: View {
                             Image(systemName: "lock.fill").font(.mMeta).foregroundStyle(Ink.outline)
                         }
                         .buttonStyle(.plain)
-                        .help("You named this chat, so Merlin won't rename it. Click to let Merlin name it again.")
-                        .accessibilityLabel("Let Merlin name it again")
+                        .help("You named this chat, so \(AppName.shown) won't rename it. Click to let \(AppName.shown) name it again.")
+                        .accessibilityLabel("Let \(AppName.shown) name it again")
                     }
                 }
                 DetailMeta(parts: [chat.app, DetailMeta.whenText(chat.created)])
@@ -2228,10 +2229,10 @@ struct ScreenshotDetail: View {
                             Image(systemName: "lock.fill").font(.mMeta).foregroundStyle(Ink.outline)
                         }
                         .buttonStyle(.plain)
-                        .help("You named this screenshot, so Merlin won't relabel it. Click to let Merlin label it again.")
-                        .accessibilityLabel("Let Merlin label it again")
+                        .help("You named this screenshot, so \(AppName.shown) won't relabel it. Click to let \(AppName.shown) label it again.")
+                        .accessibilityLabel("Let \(AppName.shown) label it again")
                     }
-                    Button { ask() } label: { Text("Ask Merlin").primaryButtonLook(height: 28) }
+                    Button { ask() } label: { Text("Ask \(AppName.shown)").primaryButtonLook(height: 28) }
                         .buttonStyle(LibPressStyle()).help("Start a chat about it (it's sent to Claude)")
                 }
                 DetailMeta(parts: [shot.app, DetailMeta.whenText(shot.created), shot.sourceLabel, shot.width > 0 ? "\(shot.width)×\(shot.height)" : ""])

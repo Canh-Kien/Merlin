@@ -53,7 +53,7 @@ enum DrawingTests {
         check("picture: its shape is known from the first tag", Drawing.aspect(cat) == 1.2 && Drawing.aspect(String(cat.prefix(70))) == 1.2
               && Drawing.aspect("<svg width='300px' height=\"100\">") == 3 && Drawing.aspect("<svg>") == 1 && Drawing.aspect("<svg viewBox=\"0 0 9000 1\">") == 4)
         check("picture: its name", Drawing.title(cat) == "A cat with a heart" && Drawing.title("<svg><title>Supply &amp; demand</title></svg>") == "Supply & demand" && Drawing.title("<svg/>") == nil)
-        check("picture: a safe file name", Drawing.fileName("a/b: c") == "a b  c.png" && Drawing.fileName(nil) == "Merlin picture.png" && Drawing.fileName("../..") == "Merlin picture.png")
+        check("picture: a safe file name", Drawing.fileName("a/b: c") == "a b  c.png" && Drawing.fileName(nil) == "Askling picture.png" && Drawing.fileName("../..") == "Askling picture.png")
 
         // Cleaning.
         let good = Drawing.clean(cat) ?? ""

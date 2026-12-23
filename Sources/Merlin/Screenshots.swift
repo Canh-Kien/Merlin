@@ -231,7 +231,7 @@ final class ScreenshotInbox {
         } catch {
             let code = (error as NSError).code
             problem = code == NSFileReadNoPermissionError || code == 257
-                ? "Allow Merlin to read \(folder.lastPathComponent): System Settings → Privacy & Security → Files and Folders"
+                ? "Allow \(AppName.inSystemSettings) to read \(folder.lastPathComponent): System Settings → Privacy & Security → Files and Folders"
                 : nil
             return []
         }

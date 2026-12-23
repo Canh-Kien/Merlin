@@ -18,8 +18,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if paused { self?.askBox.hide() }
         }
         statusMenu.agentCount = { [weak self] in self?.dock.count ?? 0 }
-        statusMenu.onToggleSidebar = { [weak self] in self?.dock.toggleSidebar() }
-        statusMenu.sidebarIsOpen = { [weak self] in self?.dock.sidebarIsOpen ?? true }
+        statusMenu.onToggleDock = { [weak self] in self?.dock.toggleDock() }
+        statusMenu.dockIsVisible = { [weak self] in self?.dock.dockIsVisible ?? false }
         statusMenu.onHistory = { notebook in LibraryWindow.shared.show(notebook: notebook) }
         statusMenu.onScreenshots = { LibraryWindow.shared.show(mode: .screenshots) }
         statusMenu.onBin = { LibraryWindow.shared.show(mode: .bin) }
@@ -38,7 +38,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         hotkeys.onChat = { [weak self] in self?.chatShortcut() }
         hotkeys.onHistory = { LibraryWindow.shared.toggle() }
         hotkeys.onSystemShot = { ScreenshotInbox.shared.noteCaptureKey() }
-        hotkeys.onEdgePanel = { [dock] in dock.toggleSidebar() }
+        hotkeys.onEdgePanel = { [dock] in dock.toggleDock() }
         hotkeys.onDoubleShift = { [dock] in dock.attachScreenshotToOpenChat() }
 
         watcher.onSelection = { [weak self] selection, start, end in
@@ -51,6 +51,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if !question.isEmpty { chat.ask(question, display: question) }
             return true
         }
+
+        dock.start() // the chat dock waits on the right screen edge
 
         if MerlinUITest.isOn() {
             // A UI-test copy: no global hotkeys, no selection watcher (they would fire beside the real Merlin).
@@ -112,7 +114,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard ScreenCapture.hasPermission else {
             let mouse = NSEvent.mouseLocation
             ScreenCapture.requestPermission()
-            Toast.show("Snipping needs Screen Recording permission. Turn Merlin on in System Settings → Privacy & Security → Screen Recording.",
+            Toast.show("Snipping needs Screen Recording permission. Turn \(AppName.inSystemSettings) on in System Settings → Privacy & Security → Screen Recording.",
                        near: NSRect(x: mouse.x, y: mouse.y - 10, width: 1, height: 1))
             return false
         }
@@ -121,12 +123,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// A snip is taken: keep it, then open a chat about it.
     private func askAboutSnip(jpeg: Data, png: Data, mouse: NSPoint, app: NSRunningApplication?) {
-        // Every snip is kept in the dashboard, whether or not there's a free chat to ask about it.
         ScreenshotInbox.shared.addSnip(png: png, app: app)
-        guard dock.hasRoom else {
-            Toast.show("Saved to your screenshots. " + AgentDock.fullMessage, near: NSRect(x: mouse.x, y: mouse.y - 10, width: 1, height: 1))
-            return
-        }
         dock.openSnip(jpeg: jpeg, mouse: mouse, app: app)
     }
 
@@ -228,7 +225,7 @@ if let i = arguments.firstIndex(of: "--summarydemo") {
     Demo.summaries(outputDirectory: (argument(after: i) ?? NSTemporaryDirectory()))
 }
 if let i = arguments.firstIndex(of: "--render-icon"), arguments.indices.contains(i + 1) {
-    ClaudeMark.renderIconset(to: arguments[i + 1])
+    Beings.renderIconset(to: arguments[i + 1])
 }
 if let i = arguments.firstIndex(of: "--demo") {
     Demo.run(outputDirectory: (argument(after: i) ?? NSTemporaryDirectory()))

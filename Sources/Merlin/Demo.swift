@@ -115,7 +115,6 @@ enum Demo {
             return out
         }
 
-        // (The painted check of the old sidebar's circles is gone with them: the edge panel marks a done chat with a dot.)
         print("1 open"); after(0.8) {
             save("1-open.png", agent.debugSnapshot())
             print("2 ask"); agent.debugAsk("What does 'by reference' mean here? Check the web.")
@@ -129,19 +128,16 @@ enum Demo {
                     }
                     func waitDone(_ tries: Int) {
                         if agent.phase == .done || agent.phase == .failed || tries == 0 {
-                            after(1.0) {
-                                // (The old sidebar's landing flash is gone: the edge panel is hidden while a chat lands.)
-                            }
                             after(2.6) {
                                 print("5 expand"); dock.debugExpand(agent)
                                 after(1.2) {
                                     save("5-expanded.png", agent.debugSnapshot())
                                     print("frame after expand: \(agent.debugFrame)")
-                                    print("6 fill the screen"); agent.debugToggleSize()
+                                    print("6 fill the screen"); agent.debugSetSize(.full)
                                     after(1.0) {
                                         save("6-filled.png", agent.debugSnapshot())
                                         print("frame when filled: \(agent.debugFrame)")
-                                        agent.debugToggleSize()
+                                        agent.debugSetSize(.regular)
                                         after(1.0) {
                                             print("frame back to its size: \(agent.debugFrame)")
                                             agent.close()

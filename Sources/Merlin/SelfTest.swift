@@ -133,7 +133,7 @@ enum SelfTest {
         after(3.1) {
             guard let agent = first else { return }
             check("glow comes back when the chat expands", agent.debugGlow.debugIsVisible && aligned(agent))
-            agent.debugToggleSize()
+            agent.debugSetSize(.large)
         }
         after(4.0) {
             guard let agent = first else { return }
@@ -160,18 +160,16 @@ enum SelfTest {
     }
 
     /// Merlin --sidebartest [dir]: runs the chat dock's rules on your real screen with test chats (no Claude questions are
-    /// asked): clicking away keeps a chat, a sidebar row reopens it, dragging places it, only × deletes, the sidebar folds
-    /// and fits 10 chats, chats stay open side by side.
+    /// asked): clicking away keeps a chat, a dock row reopens it, dragging places it, only × closes it, the dock shows and hides
+    /// and fits any number of chats, chats stay open side by side.
     static func sidebarTest(outputDirectory: String?) -> Never {
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
         AskPanelController.demoMode = true
         let wasStay = Settings.shared.chatsStayOpen
         Settings.shared.chatsStayOpen = true
-        let wasOpen = Settings.shared.sidebarOpen
-        Settings.shared.sidebarOpen = true
         let dock = AgentDock()
-        let sidebar = dock.debugSidebar
+        let chats = dock.debugDock
         var failures = 0
         func check(_ name: String, _ ok: Bool) {
             print((ok ? "ok   " : "FAIL ") + name)
@@ -180,7 +178,6 @@ enum SelfTest {
         func after(_ s: Double, _ f: @escaping () -> Void) { DispatchQueue.main.asyncAfter(deadline: .now() + s, execute: f) }
         func finish() -> Never {
             Settings.shared.chatsStayOpen = wasStay
-            Settings.shared.sidebarOpen = wasOpen
             print(failures == 0 ? "SIDEBARTEST PASS" : "SIDEBARTEST FAIL (\(failures))")
             exit(failures == 0 ? 0 : 1)
         }
@@ -198,14 +195,14 @@ enum SelfTest {
         first?.debugInject(question: "What does by reference mean here?", answer: "It means the closure sees later changes.")
 
         after(1.0) {
-            check("the sidebar appears with the chat's row", sidebar.debugIsVisible && sidebar.debugTitles.count == 1)
+            check("the dock has the chat's row, and stays hidden", !chats.debugIsOnScreen && chats.debugTitles.count == 1)
             check("the new chat starts open", first?.debugIsMinimized == false)
             first?.dismissGesture() // what clicking anywhere else does
         }
         after(1.9) {
             check("clicking away keeps the chat (it is not deleted)", first != nil && dock.count == 1)
-            check("…it goes to the sidebar", first?.debugIsMinimized == true && sidebar.debugTitles.count == 1)
-            sidebar.debugClickRow(0)
+            check("…it is put away", first?.debugIsMinimized == true && chats.debugTitles.count == 1)
+            chats.debugClickRow(0)
         }
         after(2.9) {
             guard let agent = first else { finish() }
@@ -215,36 +212,35 @@ enum SelfTest {
             let moved = agent.debugPanelFrame
             check("the chat moves when dragged", abs(moved.minX - (before.minX - 260)) < 1.5 && abs(moved.minY - (before.minY - 110)) < 1.5)
             check("…and is remembered as placed", agent.debugIsPlaced)
-            agent.debugToggleSize()
+            agent.debugSetSize(.full)
             after(1.0) {
-                check("⤢ fills the screen's visible area", agent.debugPanelFrame.equalTo(agent.debugVisibleArea))
-                agent.debugToggleSize()
+                check("full screen fills the screen's visible area", agent.debugPanelFrame.equalTo(agent.debugVisibleArea))
+                agent.debugSetSize(.regular)
+                after(0.8) {
+                check("the default size puts it back where you put it", sameCorner(agent.debugPanelFrame, moved) && abs(agent.debugPanelFrame.width - moved.width) < 1.5)
+                agent.debugSetSize(.large)
                 after(0.6) {
-                check("⤢ again puts it back where you put it, at its width",
-                      sameCorner(agent.debugPanelFrame, moved) && abs(agent.debugPanelFrame.width - moved.width) < 1.5)
-                agent.debugDragRightEdge(by: 80) // a size set by hand
-                let handSized = agent.debugPanelFrame
-                check("a drag on the right edge resizes the chat by hand",
-                      abs(handSized.width - moved.width - 80) < 1.5 && sameCorner(handSized, moved) && agent.debugIsManualSize)
+                let large = agent.debugPanelFrame
+                check("the large size is wider, from the same corner", abs(large.width - ChatSize.large.width) < 1.5 && sameCorner(large, moved))
                 dock.debugMinimize(agent)
                 after(1.0) {
-                    check("it minimizes into the sidebar", agent.debugIsMinimized)
-                    sidebar.debugClickRow(0)
+                    check("it minimizes into the dock", agent.debugIsMinimized)
+                    chats.debugClickRow(0)
                     after(1.0) {
                         check("it reopens right where you left it", sameCorner(agent.debugPanelFrame, moved))
-                        check("…at the size you set by hand", agent.debugPanelFrame.size == handSized.size)
-                        sidebar.debugClickDelete(0) // the × on its row
+                        check("…at the size you picked", agent.debugPanelFrame.size == large.size)
+                        chats.debugClickClose(0) // the × on its row
                     }
+                }
                 }
                 }
             }
         }
-        after(7.2) {
-            check("× on the row deletes the chat", first == nil && dock.count == 0)
-            check("no row is left", sidebar.debugTitles.isEmpty)
+        after(8.4) {
+            check("× on the row closes the chat", first == nil && dock.count == 0)
+            check("no row is left", chats.debugTitles.isEmpty)
         }
-        after(8.0) {
-            check("an empty sidebar goes away", !sidebar.debugIsVisible)
+        after(9.2) {
             // A chat with nothing in it has nothing to keep: clicking away just removes it.
             dock.chatShortcut { Selection(text: "", appName: "Safari", context: ContextBox(resolved: nil), pid: 0, mouse: mouse) }
             weak var blank = dock.debugAgents.last
@@ -253,44 +249,42 @@ enum SelfTest {
                 blank?.dismissGesture()
                 after(0.8) {
                     check("clicking away from a blank chat removes it", blank == nil && dock.count == 0)
-                    folded()
+                    shown()
                 }
             }
         }
-        /// Folded, the sidebar is a slim strip, and a chat still minimizes into it.
-        func folded() {
+        /// The dock shown by the shortcut: a chat minimizes into its row and grows back out of it; the shortcut hides the dock.
+        func shown() {
             dock.open(selection("one"), iconFrame: icon)
             weak var agent = dock.debugAgents.last
             after(0.8) {
-                sidebar.toggle()
+                dock.toggleDock()
                 after(0.6) {
-                    check("folding shrinks the sidebar to a strip", sidebar.debugPanelFrame.width < 40 && !Settings.shared.sidebarOpen)
+                    check("the shortcut shows the dock on the right edge", chats.debugIsOnScreen && chats.debugPanelFrame.width == DockLayout.width)
                     if let agent { dock.debugMinimize(agent) }
                     after(0.8) {
-                        check("a chat still minimizes while the sidebar is folded", agent?.debugIsMinimized == true)
-                        sidebar.toggle()
+                        check("a chat minimizes into the dock", agent?.debugIsMinimized == true)
+                        dock.toggleDock()
                         after(0.6) {
-                            check("unfolding brings the rows back", sidebar.debugPanelFrame.width > 200 && Settings.shared.sidebarOpen)
+                            check("the shortcut again hides it", !chats.debugIsOnScreen)
                             agent?.close()
-                            after(0.5) { ten() }
+                            after(0.5) { twelve() }
                         }
                     }
                 }
             }
         }
-        /// Ten chats fit, all open at once and not on top of each other; an eleventh is refused; a snip hides them for a moment.
-        func ten() {
-            let questions = (1...10).map { "Question number \($0) about supply and demand" }
+        /// Twelve chats, all open at once and not on top of each other; a snip hides them for a moment.
+        func twelve() {
+            let questions = (1...12).map { "Question number \($0) about supply and demand" }
             for q in questions {
                 dock.open(selection(q), iconFrame: icon)
                 dock.debugAgents.last?.debugInject(question: q, answer: "Answer.")
             }
             after(1.5) {
-                check("ten chats fit", dock.count == 10 && sidebar.debugTitles.count == 10)
-                let visible = AgentSidebar.dockScreen?.visibleFrame ?? screen.visibleFrame
-                check("the sidebar fits on screen with ten rows", visible.insetBy(dx: -0.5, dy: -0.5).contains(sidebar.debugPanelFrame))
+                check("twelve chats, no limit", dock.count == 12 && chats.debugTitles.count == 12)
                 let open = dock.debugOpenAgents
-                check("all ten chats are open at once", dock.debugAgents.filter { !$0.debugIsMinimized }.count == 10 && open.count == 10)
+                check("all of them are open at once", dock.debugAgents.filter { !$0.debugIsMinimized }.count == 12 && open.count == 12)
                 check("none of them is hidden or faded", dock.debugAgents.allSatisfy { $0.debugPanelAlpha > 0.9 })
                 var distinct = true
                 for (i, a) in open.enumerated() {
@@ -298,9 +292,6 @@ enum SelfTest {
                 }
                 check("they don't sit exactly on top of each other", distinct)
                 check("a chat has no timer to fade or tuck itself away", dock.debugAgents.allSatisfy { !$0.debugDecayActive })
-                dock.open(selection("an eleventh"), iconFrame: icon)
-                check("an eleventh chat is refused", dock.count == 10)
-                check("…and the open chats are left alone", dock.debugAgents.filter { !$0.debugIsMinimized }.count == 10)
                 dock.prepareForSnip()
                 check("a snip hides every open chat for a moment", dock.debugAgents.allSatisfy { $0.debugHiddenForCapture && $0.debugPanelAlpha < 0.01 })
                 dock.finishSnip()
@@ -312,7 +303,7 @@ enum SelfTest {
                 }
             }
         }
-        /// With "Chats stay open" off, it works the old way: one chat open at a time, the rest in the sidebar.
+        /// With "Chats stay open" off, it works the old way: one chat open at a time, the rest put away.
         func oldWay() {
             Settings.shared.chatsStayOpen = false
             dock.open(selection("first"), iconFrame: icon)

@@ -22,6 +22,6 @@ extension FeatureTests {
         check("chat star: history off: the star keeps the answer only", offKeep.shown && offKeep.keeps && !offKeep.togglesChat && !offKeep.filled)
         let offKept = s(false, false, true, true)
         check("chat star: history off and kept: full, no action", offKept.filled && !offKept.keeps && !offKept.togglesChat)
-        check("chat star: the help text names both jobs", fresh.help.contains("Star") && fresh.help.contains("keep"))
+        check("chat star: the help text names both jobs", fresh.help.contains("Bookmark") && fresh.help.contains("keep"))
     }
 }

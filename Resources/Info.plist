@@ -21,11 +21,11 @@
     <key>LSMinimumSystemVersion</key>
     <string>26.0</string>
     <key>NSDesktopFolderUsageDescription</key>
-    <string>Merlin keeps the screenshots that macOS saves on your Desktop.</string>
+    <string>Askling keeps the screenshots that macOS saves on your Desktop.</string>
     <key>NSDownloadsFolderUsageDescription</key>
-    <string>Merlin keeps the screenshots that macOS saves in your Downloads folder.</string>
+    <string>Askling keeps the screenshots that macOS saves in your Downloads folder.</string>
     <key>NSDocumentsFolderUsageDescription</key>
-    <string>Merlin saves your notes in Documents/Merlin Notes.</string>
+    <string>Askling saves your notes in Documents/Merlin Notes.</string>
     <key>LSUIElement</key>
     <true/>
     <key>NSHighResolutionCapable</key>

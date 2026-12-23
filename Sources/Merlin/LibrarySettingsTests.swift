@@ -62,7 +62,7 @@ extension FeatureTests {
               && LibraryUsage.compact(1240) == "1.2k" && LibraryUsage.compact(12_400) == "12k"
               && LibraryUsage.compact(3_400_000) == "3.4M" && LibraryUsage.compact(2000) == "2k")
         check("settings: dollars", LibraryUsage.dollars(0) == "$0.00" && LibraryUsage.dollars(0.001) == "<$0.01" && LibraryUsage.dollars(1.5) == "$1.50")
-        check("settings: export name", LibraryUsage.exportName(ext: "json", now: now, calendar: cal) == "Merlin Library 2026-10-29.json")
+        check("settings: export name", LibraryUsage.exportName(ext: "json", now: now, calendar: cal) == "Askling Library 2026-10-29.json")
 
         // Storage and retention, on a throwaway Library (the real one is never touched).
         let fm = FileManager.default

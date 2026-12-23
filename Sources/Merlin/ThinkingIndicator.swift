@@ -1,13 +1,5 @@
 import SwiftUI
 
-/// The spark path, for SwiftUI.
-struct SparkShape: Shape {
-    func path(in rect: CGRect) -> Path {
-        let r = min(rect.width, rect.height) / 2
-        return Path(ClaudeMark.path(center: CGPoint(x: rect.midX, y: rect.midY), radius: r))
-    }
-}
-
 /// "Thinking": a thinking orb (its shape follows what Claude is doing) and a line that shimmers and changes its word
 /// every couple of seconds. A `status` (what Claude is actually doing, like "Searching the web…") replaces the words.
 struct ThinkingIndicator: View {

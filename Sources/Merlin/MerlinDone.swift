@@ -1,11 +1,11 @@
 import SwiftUI
 
-/// Merlin's "done": no tick. An empty ring closes into a solid disc, the Merlin spark turns in at its centre, and one ripple
-/// leaves the edge. Empty ring = not yet; solid disc with the spark = done. Still when motion is reduced.
+/// Merlin's "done": no tick. An empty ring closes into a solid disc, the two beings settle in at its centre, and one ripple
+/// leaves the edge. Empty ring = not yet; solid disc with the mark = done. Still when motion is reduced.
 struct MerlinDoneBadge: View {
     var on: Bool
     var size: CGFloat = 16
-    /// The disc, and the spark's colour on it.
+    /// The disc, and the mark's colour on it.
     var ink: Color = Ink.onSurface
     var mark: Color = Theme.canvas.color
 
@@ -21,10 +21,9 @@ struct MerlinDoneBadge: View {
             Circle().strokeBorder(Ink.outline, lineWidth: 1.2).opacity(lit ? 0 : 1)
             Circle().stroke(ink, lineWidth: 1.2).scaleEffect(rippleScale).opacity(rippleOpacity)
             Circle().fill(ink).scaleEffect(lit ? 1 : 0.15).opacity(lit ? 1 : 0)
-            SparkShape()
-                .stroke(mark, style: StrokeStyle(lineWidth: ClaudeMark.lineWidth(radius: size * 0.27), lineCap: .round))
-                .frame(width: size * 0.54, height: size * 0.54)
-                .rotationEffect(.degrees(lit || !moving ? 0 : -75))
+            BeingsShape()
+                .fill(mark, style: FillStyle(eoFill: true))
+                .frame(width: size * 0.62, height: size * 0.62)
                 .scaleEffect(lit ? 1 : 0.2)
                 .opacity(lit ? 1 : 0)
         }
@@ -44,17 +43,16 @@ struct MerlinDoneBadge: View {
     }
 }
 
-/// Just the spark, for places that are already a filled box (it turns in when the box fills).
+/// Just the mark, for places that are already a filled box (it settles in when the box fills).
 struct MerlinSparkMark: View {
     var color: Color
     var size: CGFloat = 11
     @State private var appeared = Motion.still || Motion.reduceMotion
 
     var body: some View {
-        SparkShape()
-            .stroke(color, style: StrokeStyle(lineWidth: ClaudeMark.lineWidth(radius: size / 2), lineCap: .round))
+        BeingsShape()
+            .fill(color, style: FillStyle(eoFill: true))
             .frame(width: size, height: size)
-            .rotationEffect(.degrees(appeared ? 0 : -75))
             .scaleEffect(appeared ? 1 : 0.2)
             .opacity(appeared ? 1 : 0)
             .animation(Motion.still || Motion.reduceMotion ? nil : .spring(response: 0.4, dampingFraction: 0.66), value: appeared)

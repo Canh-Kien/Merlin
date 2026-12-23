@@ -7,8 +7,8 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     var agentCount: () -> Int = { 0 }
     var onSnip: (() -> Void)?
     var onChat: (() -> Void)?
-    var onToggleSidebar: (() -> Void)?
-    var sidebarIsOpen: () -> Bool = { true }
+    var onToggleDock: (() -> Void)?
+    var dockIsVisible: () -> Bool = { false }
     var onHistory: ((_ notebook: Bool) -> Void)?
     var onScreenshots: (() -> Void)?
     var onBin: (() -> Void)?
@@ -26,14 +26,14 @@ final class StatusMenu: NSObject, NSMenuDelegate {
 
     func refresh() {
         let trusted = AXIsProcessTrusted()
-        // The spark normally; a warning bubble while permission is missing.
+        // The mark normally; a warning bubble while permission is missing.
         let image = trusted
-            ? ClaudeMark.menuBarImage()
-            : NSImage(systemSymbolName: "exclamationmark.bubble", accessibilityDescription: "Merlin")
+            ? Beings.menuBarImage()
+            : NSImage(systemSymbolName: "exclamationmark.bubble", accessibilityDescription: AppName.shown)
         image?.isTemplate = true
         item.button?.image = image
         item.button?.appearsDisabled = settings.paused
-        item.button?.toolTip = trusted ? (settings.paused ? "Merlin (paused)" : "Merlin") : "Merlin needs Accessibility permission"
+        item.button?.toolTip = trusted ? (settings.paused ? "\(AppName.shown) (paused)" : AppName.shown) : "\(AppName.shown) needs Accessibility permission"
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
@@ -45,7 +45,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         let statusItem = NSMenuItem(title: status, action: nil, keyEquivalent: "")
         statusItem.isEnabled = false
         menu.addItem(statusItem)
-        let agents = NSMenuItem(title: "Chats: \(agentCount()) of \(settings.maxAgents)", action: nil, keyEquivalent: "")
+        let agents = NSMenuItem(title: "Chats: \(agentCount())", action: nil, keyEquivalent: "")
         agents.isEnabled = false
         menu.addItem(agents)
 
@@ -61,7 +61,9 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         let chat = action("New Chat", #selector(chatFromMenu))
         Self.showShortcut(binds.chord(.chat), on: chat)
         menu.addItem(chat)
-        menu.addItem(action(sidebarIsOpen() ? "Fold Chat Sidebar" : "Unfold Chat Sidebar", #selector(toggleSidebarFromMenu)))
+        let chats = action(dockIsVisible() ? "Hide Chats" : "Show Chats", #selector(toggleDockFromMenu))
+        Self.showShortcut(binds.chord(.edgePanel), on: chats)
+        menu.addItem(chats)
         let history = action("Chat History…", #selector(historyFromMenu))
         Self.showShortcut(binds.chord(.history), on: history)
         menu.addItem(history)
@@ -82,7 +84,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
 
         menu.addItem(.separator())
 
-        menu.addItem(action(settings.paused ? "Resume Merlin" : "Pause Merlin", #selector(togglePause)))
+        menu.addItem(action(settings.paused ? "Resume \(AppName.shown)" : "Pause \(AppName.shown)", #selector(togglePause)))
 
         let web = action("Web Search", #selector(toggleWebSearch))
         web.state = settings.webSearch ? .on : .off
@@ -92,7 +94,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         stay.state = settings.chatsStayOpen ? .on : .off
         menu.addItem(stay)
 
-        let shots = action("Save My Screenshots to the Dashboard", #selector(toggleSaveScreenshots))
+        let shots = action("Save My Screenshots to the Library", #selector(toggleSaveScreenshots))
         shots.state = settings.saveScreenshots ? .on : .off
         menu.addItem(shots)
 
@@ -124,8 +126,8 @@ final class StatusMenu: NSObject, NSMenuDelegate {
 
         menu.addItem(.separator())
         menu.addItem(action("Token Savings…", #selector(showSavings)))
-        menu.addItem(action("How to Use Merlin", #selector(showHelp)))
-        menu.addItem(action("Quit Merlin", #selector(quit), key: "q"))
+        menu.addItem(action("How to Use \(AppName.shown)", #selector(showHelp)))
+        menu.addItem(action("Quit \(AppName.shown)", #selector(quit), key: "q"))
     }
 
     /// Puts `chord` on a menu item as its key equivalent (display only: the real shortcut is caught by Hotkeys). A chord a menu
@@ -150,7 +152,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         onPauseChanged?(settings.paused)
     }
 
-    @objc private func toggleSidebarFromMenu() { onToggleSidebar?() }
+    @objc private func toggleDockFromMenu() { onToggleDock?() }
     @objc private func historyFromMenu() { DispatchQueue.main.async { [weak self] in self?.onHistory?(false) } }
     @objc private func notebookFromMenu() { DispatchQueue.main.async { [weak self] in self?.onHistory?(true) } }
     @objc private func screenshotsFromMenu() { DispatchQueue.main.async { [weak self] in self?.onScreenshots?() } }
@@ -220,10 +222,10 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     }
 
     @objc private func showHelp() {
-        alert("How to use Merlin", Self.helpText(KeybindStore.shared.current))
+        alert("How to use \(AppName.shown)", Self.helpText(KeybindStore.shared.current))
     }
 
-    /// The "How to Use Merlin" text. The shortcuts named in it are the saved ones, not the defaults.
+    /// The "How to Use \(AppName.shown)" text. The shortcuts named in it are the saved ones, not the defaults.
     static func helpText(_ binds: Keybinds) -> String {
         /// "press ⌥Tab", or "hold Tab, press Space" for a hold-Tab chord.
         func press(_ command: ShortcutCommand) -> String {
@@ -237,36 +239,36 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         2. Click the ask box that appears above your words.
         3. Type what's confusing and press Return. Press Return on an empty box to open the chat.
 
-        Long passage? Tap "Summarize", then pick "Overall meaning" (the main point and what supports it) or \
-        "Keywords & concepts" (the key terms, each explained in a line).
-
         Want to ask without selecting anything? For a chat right at your mouse, \(press(.chat)) \
         (anything you've selected comes along). Use it again to put the chat away.
 
         Can't select it (a scanned PDF, an image, a diagram)? \(snipFirst), then drag \
         a box around it. Press Space to pick a whole window, or Esc to cancel.
 
-        Your chats rest in the small black sidebar at the top-right of your screen, up to 10 at once. Each \
-        row has a circle that shows when the chat works and a check when the answer is ready. \
-        Click a row to open that chat; click it again to put it back. Hover a row and click × to \
-        close it (it stays in your History). To fold the sidebar to a strip of dots, \(press(.edgePanel)) \
-        (or use the sidebar's button, or this menu).
+        Your chats rest at the right edge of the screen, behind a thin handle at the middle of its height. Rest \
+        the mouse there and they slide in, newest first, with your saved chats below; move away and they hide. \
+        The handle turns yellow when a chat you put away has a new answer. Click a row to open that chat; click it \
+        again to put it back. Hover a row and click × to close it (it stays in your Library). To show or hide \
+        them without the mouse, \(press(.edgePanel)) (or use this menu).
+
+        The button with two arrows at the top of a chat has its four sizes. The plus button adds a file, a \
+        screenshot or something from your Library, and turns Learn mode on.
 
         Drag the top of a chat to put it anywhere on your screen; it stays there. Chats stay open, \
         as many as you like at once, until you close them: clicking elsewhere doesn't touch them. Esc, \
-        or the Minimize button puts a chat back in the sidebar, never closes it. The × on the \
-        chat or on its sidebar row closes it, and a saved chat stays in History.
+        or the box button at the top puts a chat back at the edge, never closes it. The × on the \
+        chat or on its row closes it, and a saved chat stays in the Library.
 
-        Delete something in the dashboard (the trash button on any row, the Delete key, or the buttons on a \
-        page) and it moves to the Bin instead of vanishing. The Bin is in the dashboard's sidebar and in this \
+        Delete something in the Library (the trash button on any row, the Delete key, or the buttons on a \
+        page) and it moves to the Bin instead of vanishing. The Bin is in the Library's sidebar and in this \
         menu: restore anything, or delete it for good. Things wait there 30 days.
 
-        Every screenshot you take (Cmd-Shift-3, 4 or 5, or a Merlin snip) is saved on its own to \
-        Screenshots in the History window (\(library)), labeled by what's in it. \(library) opens \
+        Every screenshot you take (Cmd-Shift-3, 4 or 5, or a \(AppName.shown) snip) is saved on its own to \
+        Screenshots in the Library (\(library)), labeled by what's in it. \(library) opens \
         over your work without switching you away from it.
 
         Your chats are saved on this Mac, filed into sectors (Math, Language…) and named when you close them (never one you renamed yourself): see \
-        "Chat History…" and "Notes…" in this menu. Tap the star at the top right of a chat to keep the newest \
+        "Chat History…" and "Notes…" in this menu. Tap the bookmark at the top of a chat to keep the newest \
         answer in your library.
 
         "Token Savings…" shows what was saved by leaving out the screenshot and web search when a question doesn't need them.

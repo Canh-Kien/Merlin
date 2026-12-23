@@ -67,19 +67,19 @@ extension FeatureTests {
     }
 
     /// Photos and files added with the plus button: what is read, what is refused, and what Claude is told.
-    /// The panels beside a full-screen chat: their widths, what the shelf lists, and what a click on it sends.
+    /// The panel beside a full-screen chat: its width. Then what the shelf lists, and what a click on it sends.
     static func shelfChecks(_ check: (String, Bool) -> Void) {
         // Widths.
-        check("sides: a chat too narrow for both panels has none", SideSpace(width: 960) == nil && SideSpace(width: 1180) == nil && SideSpace(width: 0) == nil)
-        let small = SideSpace(width: 1280), laptop = SideSpace(width: 1440), big = SideSpace(width: 1920)
-        check("sides: on a small laptop the messages give up a little room", small.map { $0.panel == SideSpace.least && $0.column < AskView.columnWidth && $0.column >= SideSpace.leastColumn } == true)
-        check("sides: on a laptop the messages keep their width", laptop.map { $0.panel >= 250 && $0.column == AskView.columnWidth } == true)
-        check("sides: a large screen gives the panels more, up to a limit", big?.panel == SideSpace.most && big?.column == AskView.columnWidth)
-        check("sides: panels and messages never overlap", stride(from: CGFloat(300), through: 3000, by: 7).allSatisfy { width in
+        check("side: a chat too narrow for the panel has none", SideSpace(width: 820) == nil && SideSpace(width: 0) == nil)
+        let small = SideSpace(width: 1000), laptop = SideSpace(width: 1440), big = SideSpace(width: 1920)
+        check("side: in a narrow window the messages give up a little room", small.map { $0.panel >= SideSpace.least && $0.column < AskView.columnWidth && $0.column >= SideSpace.leastColumn } == true)
+        check("side: on a laptop the messages keep their width", laptop.map { $0.panel >= 300 && $0.column == AskView.columnWidth } == true)
+        check("side: a large screen gives the panel more, up to a limit", big?.panel == SideSpace.most && big?.column == AskView.columnWidth)
+        check("side: panel and messages never overlap", stride(from: CGFloat(300), through: 3000, by: 7).allSatisfy { width in
             guard let s = SideSpace(width: width) else { return true }
-            return s.panel >= SideSpace.least && 2 * (s.panel + HeaderSpace(width: width).edge + SideSpace.gap) + s.column <= width
+            return s.panel >= SideSpace.least && s.panel + 2 * HeaderSpace(width: width).edge + SideSpace.gap + s.column <= width
         })
-        check("sides: once there is room for them, a wider chat keeps them", stride(from: CGFloat(1210), through: 3000, by: 7).allSatisfy { SideSpace(width: $0) != nil })
+        check("side: once there is room for it, a wider chat keeps it", stride(from: CGFloat(900), through: 3000, by: 7).allSatisfy { SideSpace(width: $0) != nil })
 
         // The shelf, on a throwaway library.
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("merlin-shelf-\(UUID().uuidString)")
@@ -236,7 +236,7 @@ extension FeatureTests {
               Set(all.map(\.id)).count == all.count && Set(all.map(\.title)).count == all.count
               && Set(all.map { "\($0.defaultChord.keyCode)-\($0.defaultChord.display)" }).count == all.count
               && all.allSatisfy { !$0.title.isEmpty && !$0.detail.isEmpty })
-        check("commands: the anywhere shortcuts keep the ids and chords they always had (the sidebar's is last)",
+        check("commands: the anywhere shortcuts keep the ids and chords they always had (the dock's is last)",
               ShortcutCommand.inScope(.global).map(\.id) == ["snip", "chat", "history", "edgePanel"]
               && d.chord(.edgePanel) == Chord(keyCode: 30, holdTab: true) && d.chord(.edgePanel).display == "Tab + ]"
               && d.action(keyCode: 30, flags: [], tabHeld: true) == .edgePanel && d.action(keyCode: 30, flags: [], tabHeld: false) == nil
@@ -353,7 +353,7 @@ extension FeatureTests {
             ("⌘C", Chord(keyCode: 8, command: true), "macOS for Copy"), ("⌘V", Chord(keyCode: 9, command: true), "macOS for Paste"),
             ("⌘Q", Chord(keyCode: 12, command: true), "macOS for Quit"), ("⌘W", Chord(keyCode: 13, command: true), "macOS for Close Window"),
             ("⌘⇧4", Chord(keyCode: 21, command: true, shift: true), "macOS for Screenshots"),
-            ("Esc", Chord(keyCode: 53), "Merlin for closing or cancelling"), ("Return", Chord(keyCode: 36), "Merlin for Send"),
+            ("Esc", Chord(keyCode: 53), "Askling for closing or cancelling"), ("Return", Chord(keyCode: 36), "Askling for Send"),
         ]
         for (name, chord, thing) in fixedNames {
             check("fixed chords: \(name) is known as '\(thing)'", Keybinds.fixedUse(of: chord) == thing)
@@ -418,7 +418,7 @@ extension FeatureTests {
               plain.contains("Click the ask box that appears") && plain.contains("after you use the ask box and ask")
               && !plain.contains("Merlin symbol") && !plain.contains("click the ?"))
         check("help: the default shortcuts",
-              plain.contains("Hold Tab, press \\, then drag") && plain.contains("press ⌥⇧Tab") && plain.contains("History window (⇧⌘L)"))
+              plain.contains("Hold Tab, press \\, then drag") && plain.contains("press ⌥⇧Tab") && plain.contains("Library (⇧⌘L)"))
         _ = m.set(Chord(keyCode: 49, holdTab: true), for: .snip)
         _ = m.set(Chord(keyCode: 48, option: true), for: .chat)
         let mine = StatusMenu.helpText(m.current)

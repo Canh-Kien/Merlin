@@ -41,7 +41,7 @@ extension FeatureTests {
         let selection = Selection(text: "github.com/apple/swift", appName: "Safari", context: ContextBox(resolved: nil), pid: 0, mouse: .zero)
         let model = AskModel(selection: selection, footnote: "")
         check("kind: the popup knows its own selection's kind", model.selectionKind == .link)
-        check("status: a new chat is ready", model.statusLine == "Ready")
+        check("status: a new chat has nothing to say", model.statusLine.isEmpty)
         model.turns = [AskModel.Turn(question: "q")]
         model.isStreaming = true
         check("status: thinking before the first word", model.statusLine == "Thinking…")
@@ -52,8 +52,8 @@ extension FeatureTests {
         check("status: answering once words arrive", model.statusLine == "Answering…")
         model.isStreaming = false
         model.turns[0].done = true
-        check("status: ready again", model.statusLine == "Ready")
-        model.turns[0].isError = true
-        check("status: an error says so", model.statusLine == "Something went wrong")
+        check("status: nothing again once it is done", model.statusLine.isEmpty && model.beings == .ready)
+        model.turns[0].failure = "x"
+        check("status: the beings show an error", model.beings == .failed)
     }
 }

@@ -1,23 +1,23 @@
 import AppKit
 
-/// What a row in the sidebar can do to its chat. `AskPanelController` is the real one; the tests use a stand-in, so
-/// the × is checked to reach `closeFromUser` (which honours "Delete chat when I close it"), never a plain `close`.
-protocol SidebarRowTarget: AnyObject {
+/// What the × on a dock row does to its chat. `AskPanelController` is the real one; the tests use a stand-in, so the × is
+/// checked to reach `closeFromUser` (which honours "Delete chat when I close it"), never a plain `close`.
+protocol DockRowTarget: AnyObject {
     func closeFromUser()
-    func toggleStar()
 }
 
-extension AskPanelController: SidebarRowTarget {}
+extension AskPanelController: DockRowTarget {}
 
-/// Tracks every agent (up to `Settings.maxAgents`): which ones are open, and the small sidebar they rest in.
+/// Tracks every live chat: which ones are open, and the dock on the screen edge where they rest (`ChatDock`).
 ///
 /// Chats stay where you put them. Any number can be open at once (each is its own window), clicking elsewhere doesn't tuck
-/// them away, and nothing closes a chat but you: the × deletes it, the minimize button (or Esc) sends it to the sidebar.
+/// them away, and nothing closes a chat but you: the × closes it, the minimize button (or Esc) puts it away in the dock.
 /// (With "Chats stay open" off in the menu, it works the old
 /// way: one chat at a time, put away when you click off it.)
 final class AgentDock {
     private final class Entry {
         let agent: AskPanelController
+        let opened = Date()
         init(_ agent: AskPanelController) { self.agent = agent }
         var id: ObjectIdentifier { ObjectIdentifier(agent) }
     }
@@ -25,7 +25,8 @@ final class AgentDock {
     private var entries: [Entry] = []
     /// The chats on screen, least recently used first; the last one is the one you used most recently.
     private var openIDs: [ObjectIdentifier] = []
-    private let sidebar: AgentSidebar
+    private let dock: ChatDock
+    private var newAnswers = NewAnswers()
     /// Chats hidden while a snip is being taken.
     private var hiddenForSnip: [AskPanelController] = []
 
@@ -35,23 +36,22 @@ final class AgentDock {
     private var front: AskPanelController? { openAgents.last }
 
     var count: Int { entries.count }
-    /// Room for another chat (a chat that's open and still empty makes way for it).
-    var hasRoom: Bool {
-        Self.hasRoom(total: entries.count, openEmpty: openAgents.filter(\.isEmptyChat).count, limit: Settings.shared.maxAgents)
-    }
-    /// An open chat that is still empty makes way for a new one, so it doesn't count against the limit.
-    static func hasRoom(total: Int, openEmpty: Int, limit: Int) -> Bool { total - openEmpty < limit }
-    /// `sidebar`: tests pass one that never makes a window.
-    init(sidebar: AgentSidebar = AgentSidebar()) {
-        self.sidebar = sidebar
-        sidebar.onSelect = { [weak self] id in self?.debugRouted?(.select, id); self?.select(id) }
-        sidebar.onStar = { [weak self] id in self?.route(.star, id) }
-        sidebar.onDelete = { [weak self] id in self?.route(.delete, id) }
+    /// `dock`: tests pass one that never makes a window.
+    init(dock: ChatDock = ChatDock()) {
+        self.dock = dock
+        dock.model.onSelect = { [weak self] id in self?.debugRouted?(.select, id); self?.select(id) }
+        dock.model.onClose = { [weak self] id in self?.route(.close, id) }
+        dock.model.onOpenSaved = { id in LibraryWindow.shared.show(item: ItemRef(kind: .chat, id: id)) }
+        dock.model.onLibrary = { LibraryWindow.shared.show() }
+        dock.savedChats = { [weak self] in self?.savedChats() ?? [] }
     }
 
-    enum RowAction { case star, delete, select }
+    /// The app: the dock waits on the screen edge from now on, also with no chats.
+    func start() { dock.start() }
 
-    /// For the unit run: sees every click, star and × that reaches the dock from the sidebar.
+    enum RowAction { case close, select }
+
+    /// For the unit run: sees every click and × that reaches this from the dock.
     var debugRouted: ((RowAction, ObjectIdentifier) -> Void)?
 
     private func route(_ action: RowAction, _ id: ObjectIdentifier) {
@@ -60,12 +60,11 @@ final class AgentDock {
         Self.route(action, to: agent)
     }
 
-    /// The row's star and ×. The × is `closeFromUser`: with "Delete chat when I close it" on, the chat goes to the Bin.
-    static func route(_ action: RowAction, to target: SidebarRowTarget) {
+    /// The row's × is `closeFromUser`: with "Delete chat when I close it" on, the chat goes to the Bin.
+    static func route(_ action: RowAction, to target: DockRowTarget) {
         switch action {
-        case .star: target.toggleStar()
-        case .delete: target.closeFromUser()
-        case .select: break // opening is the dock's own job
+        case .close: target.closeFromUser()
+        case .select: break // opening is this class's own job
         }
     }
 
@@ -81,8 +80,9 @@ final class AgentDock {
     }
 
     /// Clears the way for a snip so the picture is of your screen, not of Merlin: open chats hide for a moment (and come
-    /// back in `finishSnip`). With chats set to the old way, the open one goes to the sidebar.
+    /// back in `finishSnip`). With chats set to the old way, the open one is put away.
     func prepareForSnip() {
+        dock.setHiddenForCapture(true)
         if stayOpen {
             hiddenForSnip = openAgents
             hiddenForSnip.forEach { $0.setHiddenForCapture(true) }
@@ -93,6 +93,7 @@ final class AgentDock {
 
     /// The snip is over (taken or cancelled): the chats that hid for it come back.
     func finishSnip() {
+        dock.setHiddenForCapture(false)
         hiddenForSnip.forEach { $0.setHiddenForCapture(false) }
         hiddenForSnip = []
     }
@@ -111,7 +112,7 @@ final class AgentDock {
         if stayOpen {
             let mouse = NSEvent.mouseLocation
             if let under = openAgents.last(where: { $0.frame.contains(mouse) }) {
-                if under.isFocused { under.dismissGesture() } else { markOpen(under); syncSidebar(); under.focus() }
+                if under.isFocused { under.dismissGesture() } else { markOpen(under); syncDock(); under.focus() }
                 return
             }
         } else if let current = front {
@@ -135,8 +136,8 @@ final class AgentDock {
     /// A chat about some saved text that starts by asking `prompt` (the History window's question box).
     func openChat(about text: String, asking prompt: String) {
         let m = NSEvent.mouseLocation
-        let selection = Selection(text: text, appName: "Merlin", context: ContextBox(resolved: nil), pid: 0, mouse: m)
-        open(selection, iconFrame: NSRect(x: m.x, y: m.y - 26, width: 26, height: 26))?.ask(prompt, display: prompt)
+        let selection = Selection(text: text, appName: AppName.shown, context: ContextBox(resolved: nil), pid: 0, mouse: m)
+        open(selection, iconFrame: NSRect(x: m.x, y: m.y - 26, width: 26, height: 26)).ask(prompt, display: prompt)
     }
 
     /// A chat about a screenshot from the dashboard (the picture is sent with the first question).
@@ -150,26 +151,17 @@ final class AgentDock {
         open(selection, iconFrame: NSRect(x: mouse.x + 6, y: mouse.y - 32, width: 26, height: 26))
     }
 
-    /// Returns the new chat, or nil when the house is full (so a question meant for it is never asked in another chat).
     @discardableResult
-    func open(_ selection: Selection, iconFrame: NSRect) -> AskPanelController? {
-        // Full house: say so, and leave the chats you have open alone. (A chat that's open but still empty has nothing to
-        // keep, so it makes way for the new one.)
-        let limit = Settings.shared.maxAgents
-        let empties = openAgents.filter(\.isEmptyChat)
-        guard Self.hasRoom(total: entries.count, openEmpty: empties.count, limit: limit) else {
-            Toast.show(Self.fullMessage, near: iconFrame)
-            return nil
-        }
-        empties.forEach { $0.close() }
-        // Old way: only one chat is open at a time; the one on screen goes to the sidebar.
+    func open(_ selection: Selection, iconFrame: NSRect) -> AskPanelController {
+        openAgents.filter(\.isEmptyChat).forEach { $0.close() } // nothing to keep: it makes way for the new one
+        // Old way: only one chat is open at a time; the one on screen is put away.
         if !stayOpen { front?.dismissGesture() }
         let agent = AskPanelController(selection: selection, iconFrame: iconFrame)
         wire(agent, iconFrame: iconFrame)
         agent.cascade = cascadeOffset(for: agent)
         entries.append(Entry(agent))
         markOpen(agent)
-        syncSidebar()
+        syncDock()
         agent.show()
         return agent
     }
@@ -178,7 +170,7 @@ final class AgentDock {
         agent.onMinimizeRequest = { [weak self, weak agent] in
             if let agent { self?.minimize(agent) }
         }
-        agent.onUpdate = { [weak self] in self?.syncSidebar() }
+        agent.onUpdate = { [weak self] in self?.syncDock() }
         agent.onClosed = { [weak self, weak agent] in
             if let agent { self?.remove(agent) }
         }
@@ -208,41 +200,30 @@ final class AgentDock {
     }
     static let cascadeStep: CGFloat = 32
 
-    static var fullMessage: String {
-        "All \(Settings.shared.maxAgents) chats are in use. Hover one in the sidebar and click × to delete it."
-    }
+    // MARK: - The dock
 
-    // MARK: - Sidebar
+    /// The rows' order: `entries` grows at its end.
+    static func newestFirst<T>(_ entries: [T]) -> [T] { entries.reversed() }
 
-    /// One chat's row. The status leads and, once Claude has filed the chat, its sector trails, so a narrow row clips the
-    /// sector, never the status. The done line has no sector: "Done · click to read · Economics" doesn't fit the row.
-    static func row(id: ObjectIdentifier, title: String, phase: AgentPhase, activity: String?, sector: String?,
-                    isOpen: Bool, starred: Bool, canStar: Bool) -> AgentSidebar.Row {
-        let subtitle: String
-        switch phase {
-        // One vocabulary, the same on every row: the open row's selection bar already says "open", so it shows the real
-        // state. A click on the open row puts the chat away, so it never says "click to read".
-        case .idle: subtitle = "Waiting for your question"
-        case .working: subtitle = activity ?? "Working on it…"
-        case .done: subtitle = isOpen ? "Done" : "Done · click to read"
-        case .failed: subtitle = "Something went wrong" // a click only opens the chat; nothing retries from the row
-        }
-        let filed = phase == .done ? "" : (sector.map { " · \($0)" } ?? "")
-        return AgentSidebar.Row(id: id, title: title, subtitle: subtitle + filed, phase: phase, isOpen: isOpen,
-                                starred: starred, canStar: canStar)
-    }
-
-    private func syncSidebar() {
-        sidebar.sync(entries.map { entry in
-            let agent = entry.agent
-            return Self.row(id: entry.id, title: agent.title, phase: agent.phase, activity: agent.activity, sector: agent.sector,
-                            isOpen: openIDs.contains(entry.id), starred: agent.isStarred, canStar: Settings.shared.saveHistory)
+    private func syncDock() {
+        newAnswers.update(entries.map { ($0.id, $0.agent.phase, openIDs.contains($0.id)) })
+        dock.sync(Self.newestFirst(entries).map { entry in
+            DockChat(id: entry.id, title: entry.agent.title, phase: entry.agent.phase, activity: entry.agent.activity,
+                     isOpen: openIDs.contains(entry.id), isNew: newAnswers.ids.contains(entry.id))
         })
     }
 
-    /// Folds the sidebar to its strip of dots, or unfolds it (the menu and Tab + ]).
-    func toggleSidebar() { sidebar.toggle() }
-    var sidebarIsOpen: Bool { sidebar.isOpen }
+    /// The Library's chats, newest first, without the ones that are live here.
+    private func savedChats() -> [DockSaved] {
+        DockSaved.rows(Library.shared.chats, live: entries.map { entry in
+            (entry.opened, entry.agent.debugTurns.filter { $0.done && !$0.isError && !$0.answer.isEmpty }
+                .map { ChatRecord.Turn(question: $0.question, answer: $0.answer) })
+        })
+    }
+
+    /// Shows or hides the dock (the menu and Tab + ]).
+    func toggleDock() { dock.toggle() }
+    var dockIsVisible: Bool { dock.isVisible }
 
     /// A click on a row: opens that chat, or puts it away if it's already open.
     private func select(_ id: ObjectIdentifier) {
@@ -253,29 +234,28 @@ final class AgentDock {
     // MARK: - Minimize / expand
 
     private func minimize(_ agent: AskPanelController) {
-        guard let index = entries.firstIndex(where: { $0.agent === agent }) else { return }
-        let id = entries[index].id
+        guard entries.contains(where: { $0.agent === agent }) else { return }
         markClosed(agent)
-        syncSidebar()
-        // The chat flies into its row's circle; the row lights up where it lands.
-        agent.minimize(into: sidebar.discFrame(at: index)) { [weak self] in self?.sidebar.flash(id) }
+        syncDock()
+        // The chat flies into its row's mark, or into the handle on the edge.
+        agent.minimize(into: dock.landing(for: ObjectIdentifier(agent))) {}
     }
 
     private func expand(_ agent: AskPanelController) {
         if !stayOpen, let current = front, current !== agent { current.dismissGesture() }
-        guard let index = entries.firstIndex(where: { $0.agent === agent }) else { return }
-        let from = sidebar.discFrame(at: index)
+        guard entries.contains(where: { $0.agent === agent }) else { return }
+        let from = dock.landing(for: ObjectIdentifier(agent))
         agent.cascade = cascadeOffset(for: agent)
         markOpen(agent)
-        syncSidebar()
-        agent.expand(from: from, beside: sidebar.frame)
+        syncDock()
+        agent.expand(from: from, beside: dock.openingFrame)
     }
 
     private func remove(_ agent: AskPanelController) {
         guard let index = entries.firstIndex(where: { $0.agent === agent }) else { return }
         entries.remove(at: index)
         markClosed(agent)
-        syncSidebar()
+        syncDock()
     }
 
     // MARK: - Debug hooks for --demo
@@ -285,7 +265,7 @@ final class AgentDock {
     var debugOpenAgents: [AskPanelController] { openAgents }
     func debugMinimize(_ agent: AskPanelController) { minimize(agent) }
     func debugExpand(_ agent: AskPanelController) { expand(agent) }
-    var debugSidebar: AgentSidebar { sidebar }
+    var debugDock: ChatDock { dock }
 }
 
 /// A short message near the cursor that fades on its own.

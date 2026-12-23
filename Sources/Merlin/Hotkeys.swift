@@ -21,7 +21,7 @@ final class Hotkeys {
 
     /// Raw values are the `ShortcutCommand` ids (`command` looks them up by it).
     enum Action: String, CaseIterable, Equatable { case snip, chat, history, edgePanel }
-    /// The sidebar's shortcut: fold or unfold it.
+    /// Shows or hides the chat dock.
     var onEdgePanel: (() -> Void)?
 
     /// Two quick Shift taps (touched only on the tap thread).

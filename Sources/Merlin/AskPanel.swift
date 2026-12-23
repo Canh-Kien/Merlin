@@ -40,36 +40,20 @@ struct HeaderPress {
 /// button). Done here, not in SwiftUI, because SwiftUI keeps the mouse for itself.
 final class ChatPanel: FloatingPanel {
     var onMoved: (() -> Void)?
-    /// A drag on an edge changed the size (`ended`: the button came up).
-    var onResized: ((_ ended: Bool) -> Void)?
+    /// The full screen stays where it is.
+    var staysPut = false
     private var press = HeaderPress()
     /// The mouse-down being held back until we know whether it's a drag or a click.
     private var heldDown: NSEvent?
     private var originStart = NSPoint.zero
     /// The click count of the newest header press (2: the second click of a double-click).
     private(set) var headerClickCount = 0
-    /// An edge drag under way: which edge, and where the window and the pointer started.
-    private var resizing: (zone: PanelResize.Zone, frame: NSRect, pointer: NSPoint)?
-    var isResizing: Bool { resizing != nil }
-    private var resizeChanged = false
-
-    /// The edge cursors sit in their own view on top of the content (it never takes a click).
-    override var contentView: NSView? {
-        didSet {
-            guard let contentView, edges.superview !== contentView else { return }
-            edges.frame = contentView.bounds
-            edges.autoresizingMask = [.width, .height]
-            contentView.addSubview(edges, positioned: .above, relativeTo: nil)
-        }
-    }
-    private let edges = ResizeEdgesView()
-
     /// The padding strip along the top and the whole header row. (The header's controls still get their clicks: see `sendEvent`.)
     func startsDrag(at p: NSPoint) -> Bool {
-        frame.height - p.y < PanelResize.header
+        frame.height - p.y < ChatFrame.header
     }
 
-    /// The screen a resize may fill: the visible frame of the screen the chat is on.
+    /// What the full screen fills: the visible frame of the screen the chat is on.
     var visibleArea: NSRect {
         (screen ?? NSScreen.screens.first { $0.frame.intersects(frame) } ?? NSScreen.main)?.visibleFrame
             ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
@@ -83,30 +67,10 @@ final class ChatPanel: FloatingPanel {
             headerClickCount = event.clickCount
             originStart = frame.origin
             if !AskPanelController.demoMode, !isKeyWindow { makeKey() } // clicking the chat still gives it the keyboard
-        case .leftMouseDown:
-            // An edge (the 6 pt band outside the content's padding, so no control is there): a resize. Not passed on.
-            guard let zone = PanelResize.zone(at: event.locationInWindow, in: frame.size) else { return super.sendEvent(event) }
-            resizing = (zone, frame, convertPoint(toScreen: event.locationInWindow))
-            resizeChanged = false
-            ResizeEdgesView.cursor(for: zone).set()
-            if !AskPanelController.demoMode, !isKeyWindow { makeKey() }
-        case .leftMouseDragged where resizing != nil:
-            guard let r = resizing else { return }
-            let p = convertPoint(toScreen: event.locationInWindow)
-            let target = PanelResize.resized(r.frame, zone: r.zone, by: NSPoint(x: p.x - r.pointer.x, y: p.y - r.pointer.y),
-                                             within: visibleArea)
-            if target != frame {
-                setFrame(target, display: true) // live, no animation
-                resizeChanged = true
-                onResized?(false)
-            }
-        case .leftMouseUp where resizing != nil:
-            resizing = nil
-            if resizeChanged { onResized?(true) } // a click on the edge that didn't move it is not a size set by hand
-            resizeChanged = false
         case .leftMouseDragged where press.isHeld:
             if let delta = press.moved(to: convertPoint(toScreen: event.locationInWindow)) {
                 heldDown = nil // it's a drag now: the control under the press never hears of it
+                guard !staysPut else { return }
                 setFrameOrigin(NSPoint(x: originStart.x + delta.x, y: originStart.y + delta.y))
                 onMoved?()
             }
@@ -123,65 +87,21 @@ final class ChatPanel: FloatingPanel {
     }
 }
 
-/// Shows a resize cursor over the chat's edges. A tracking area that is always active (the chat is a non-activating panel,
-/// often not the key window, where cursor rects don't update), setting the cursor on each move. Never takes a click.
-final class ResizeEdgesView: NSView {
-    private var showing: PanelResize.Zone?
-
-    static func cursor(for zone: PanelResize.Zone) -> NSCursor {
-        switch zone {
-        case .left: return .frameResize(position: .left, directions: .all)
-        case .right: return .frameResize(position: .right, directions: .all)
-        case .bottom: return .frameResize(position: .bottom, directions: .all)
-        case .bottomLeft: return .frameResize(position: .bottomLeft, directions: .all)
-        case .bottomRight: return .frameResize(position: .bottomRight, directions: .all)
-        }
-    }
-
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        trackingAreas.forEach(removeTrackingArea)
-        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect],
-                                       owner: self, userInfo: nil))
-    }
-
-    override func mouseMoved(with event: NSEvent) { update(event) }
-    override func mouseEntered(with event: NSEvent) { update(event) }
-    override func mouseExited(with event: NSEvent) {
-        guard showing != nil, !((window as? ChatPanel)?.isResizing ?? false) else { return }
-        showing = nil
-        NSCursor.arrow.set()
-    }
-
-    private func update(_ event: NSEvent) {
-        guard let window, !((window as? ChatPanel)?.isResizing ?? false) else { return }
-        let zone = PanelResize.zone(at: event.locationInWindow, in: window.frame.size)
-        if let zone {
-            Self.cursor(for: zone).set()
-        } else if showing != nil {
-            NSCursor.arrow.set() // leaving the edge: back to the arrow (the content sets its own, e.g. over text)
-        }
-        showing = zone
-    }
-}
-
 /// Owns one agent: its popup window, its Claude session, its screenshot and its decay timer.
 /// The AgentDock decides where it goes when minimized.
 final class AskPanelController {
     enum Anchor {
         case selection(NSRect) // the ? icon's frame (or the snip's end point)
-        case dock(NSRect)      // the sidebar's frame; the chat opens to its left
+        case dock(NSRect)      // the dock's frame; the chat opens to its left
     }
 
-    /// Normal width; the "make bigger" toggle multiplies it (see AskModel.width).
-    static let width: CGFloat = 380
+    /// The default size's width.
+    static let width: CGFloat = ChatSize.regular.width
     static let cornerRadius: CGFloat = Theme.Radius.card
     /// `--demo` runs without taking keyboard focus from whatever the user is doing.
     static var demoMode = false
 
-    /// Seconds of idleness before the popup starts fading, and when it goes back to the sidebar.
+    /// Seconds of idleness before the popup starts fading, and when it goes back to the dock.
     private static let fadeStart: TimeInterval = 16
     private static let minimizeAfter: TimeInterval = 20
     /// Don't hold the first question back forever waiting on a screenshot.
@@ -189,7 +109,7 @@ final class AskPanelController {
 
     /// Called once, as soon as closing begins.
     var onClosed: (() -> Void)?
-    /// The user (or a click-away) wants this put back in the sidebar.
+    /// The user (or a click-away) wants this put back in the dock.
     var onMinimizeRequest: (() -> Void)?
     /// This chat just took the keyboard (you clicked or typed in it): the dock treats it as the one you're using.
     var onFocused: (() -> Void)?
@@ -200,7 +120,7 @@ final class AskPanelController {
     /// Hidden for a moment so a snip doesn't catch it. It comes straight back after.
     private var hiddenForCapture = false
     private var alphaBeforeCapture: CGFloat = 1
-    /// Phase or activity changed (drives the sidebar row).
+    /// Phase or activity changed (drives the dock row).
     var onUpdate: (() -> Void)?
 
     private(set) var phase: AgentPhase = .idle {
@@ -240,13 +160,8 @@ final class AskPanelController {
     /// Where you dragged the chat to (its top-left corner). Once set, the chat stays there: it opens
     /// there, grows from there, and doesn't fade away by itself.
     private var placedTopLeft: NSPoint?
-    /// A size set by hand (or the filled screen). Set: the chat keeps it, through minimize and restore, and stops growing
-    /// with its answer (the answer area scrolls). Nil: the auto size.
-    private var manualSize: CGSize?
-    /// The ⤢ button: fill the screen, and back.
-    private var fill = FillToggle()
-    /// The running hand resize started on a filled chat (so its end is not saved for new chats).
-    private var dragStartedFilled = false
+    /// Fills the screen: the chat keeps this frame, through minimize and restore, and its answer area scrolls.
+    private var isFull: Bool { model.size == .full }
     private var contentHeight: CGFloat = 140
     private var monitors: [Any] = []
     private var tick: Timer?
@@ -262,11 +177,17 @@ final class AskPanelController {
 
     private var screenshot: Data?
     private var screenshotReady = false
+    /// The one that went with a question, in case that question has to be asked again.
+    private var sentScreenshot: Data?
+    /// The session failed or went away. The next question starts a new one.
+    private var sessionEnded = false
     /// Work that needs the screenshot (the first question to Claude), waiting for it to arrive or time out.
     private var afterScreenshot: (() -> Void)?
 
     /// No word from the answerer for this long while a question is out: give up instead of waiting forever.
     private static let stallTimeout: TimeInterval = 180
+    /// …and much sooner when this Mac has no internet.
+    private static let offlineTimeout: TimeInterval = 8
     private var watchdog: Timer?
     private var lastEvent = Date()
 
@@ -286,15 +207,8 @@ final class AskPanelController {
         askModel.seesScreen = screenMode != .off
         askModel.learnMode = settings.learnMode
         askModel.onLearnChange = { Settings.shared.learnMode = $0 }
-        // A new chat starts at the auto size: its height fits its content. Only a sane width from the last hand resize
-        // carries over (test windows never read it: a stale saved size can't move them).
-        let center = NSPoint(x: iconFrame.midX, y: iconFrame.midY)
-        let screenArea = (NSScreen.screens.first { NSMouseInRect(center, $0.frame, false) } ?? NSScreen.main)?.visibleFrame
-            ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        askModel.startWidth = Self.demoMode ? nil
-            : ChatStartSize.resolve(saved: settings.chatSize, screen: screenArea)
-        manualSize = nil
-        askModel.isManualSize = false
+        // A new chat starts at the size you picked last (test windows never read it).
+        askModel.size = ChatSize.start(saved: Self.demoMode ? nil : settings.chatSizeName)
         model = askModel
         panel = ChatPanel(size: NSSize(width: askModel.width, height: 140),
                           canKey: !Self.demoMode) // test windows can never take your typing
@@ -324,7 +238,7 @@ final class AskPanelController {
         model.onHeight = { [weak self] h in self?.resize(toContentHeight: h) }
         model.onClose = { [weak self] in self?.closeFromUser() }
         model.onMinimize = { [weak self] in self?.onMinimizeRequest?() }
-        model.onMeta = { [weak self] in self?.onUpdate?() } // the sidebar row takes the new name
+        model.onMeta = { [weak self] in self?.onUpdate?() } // the dock row takes the new name
         model.onTurnComplete = { [weak self] in self?.turnCompleted() }
         model.onKeep = { [weak self] id in self?.keep(turn: id) }
         model.onToggleStar = { [weak self] in self?.toggleStar() }
@@ -333,10 +247,11 @@ final class AskPanelController {
         model.onSavePicture = { [weak self] image, name in self?.savePicture(image, name: name) }
         model.onPickItem = { [weak self] ref in self?.pick(ref) }
         panel.onMoved = { [weak self] in self?.userMoved() }
-        panel.onResized = { [weak self] ended in self?.userResized(ended: ended) }
-        model.onToggleSize = { [weak self] in self?.toggleSize() }
+        model.onSizeMenu = { [weak self] in self?.showSizes() }
+        model.onRetry = { [weak self] in self?.retry() }
         model.onHeaderTap = { [weak self] in
-            if self?.panel.headerClickCount == 2 { self?.toggleSize() } // a double-click on empty header space
+            guard let self, self.panel.headerClickCount == 2 else { return } // a double-click on empty header space
+            self.setSize(self.model.size.toggled)
         }
         model.onActivity = { [weak self] in self?.touch() }
         model.onAsk = { [weak self] prompt in self?.send(prompt) }
@@ -423,7 +338,7 @@ final class AskPanelController {
         model.turns.isEmpty && model.draft.isEmpty && model.attachments.isEmpty && !choosingFile && !readingFiles && selection.isBlank
     }
 
-    /// Click-away / Esc / the shortcut: the chat goes back to the sidebar, still there to reopen.
+    /// Click-away / Esc / the shortcut: the chat goes back to the dock, still there to reopen.
     /// Only the × buttons delete a chat (a completely empty one has nothing to keep, so it just goes away).
     func dismissGesture() {
         guard !choosingFile else { return }
@@ -437,28 +352,7 @@ final class AskPanelController {
         touch()
     }
 
-    /// An edge was dragged: from now on the chat keeps this size (and spot). At the end of the drag the size is saved as
-    /// the one new chats start at.
-    private func userResized(ended: Bool) {
-        guard !closed, !isMinimized else { return }
-        WindowMotion.cancel(panel) // an auto-grow or a fill still running must not fight the drag
-        if fill.isFilled { dragStartedFilled = true } // a drag that starts on a filled chat is never saved
-        fill.forget()
-        model.isFilled = false
-        manualSize = panel.frame.size
-        if !model.isManualSize { model.isManualSize = true }
-        placedTopLeft = NSPoint(x: panel.frame.minX, y: panel.frame.maxY)
-        if ended {
-            if !Self.demoMode, ChatStartSize.shouldSave(size: panel.frame.size, startedFilled: dragStartedFilled,
-                                                                 screen: panel.visibleArea) {
-                Settings.shared.chatSize = panel.frame.size
-            }
-            dragStartedFilled = false
-        }
-        touch()
-    }
-
-    /// Flies a snapshot of the chat into its sidebar circle. `landed` runs when it arrives.
+    /// Flies a snapshot of the chat into its dock row. `landed` runs when it arrives.
     func minimize(into disc: NSRect, landed: @escaping () -> Void) {
         guard !closed, !isMinimized else { return }
         isMinimized = true
@@ -484,7 +378,7 @@ final class AskPanelController {
         }
     }
 
-    /// Grows the chat back out of its sidebar circle (to where you left it, or beside the sidebar).
+    /// Grows the chat back out of its dock row (to where you left it, or beside the dock).
     func expand(from disc: NSRect, beside sidebar: NSRect) {
         guard !closed else { return }
         isMinimized = false
@@ -540,7 +434,7 @@ final class AskPanelController {
     /// Set when "Delete chat when I close it" moved this chat to the Bin, so nothing saves it again.
     private var movedToBinOnClose = false
 
-    /// The × (on the chat or in the sidebar). With "Delete chat when I close it" on, a saved chat that isn't starred goes to the Bin
+    /// The × (on the chat or in the dock). With "Delete chat when I close it" on, a saved chat that isn't starred goes to the Bin
     /// (never hard-deleted) and a short "Moved to Bin · Undo" bar shows. Every other way a chat closes keeps it.
     func closeFromUser() {
         guard !closed else { return }
@@ -632,7 +526,7 @@ final class AskPanelController {
         let now = !isStarred
         model.starred = now
         library.setStarred(recordID, now) // nothing to do yet if it isn't saved: saveToLibrary applies it then
-        onUpdate?() // the sidebar row shows it too
+        onUpdate?() // the dock row shows it too
     }
 
     var isStarred: Bool { Library.shared.chat(recordID)?.starred ?? model.starred }
@@ -719,7 +613,7 @@ final class AskPanelController {
         chooser.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary] // also over an app that fills the screen
         chooser.allowsMultipleSelection = true
         chooser.canChooseDirectories = false
-        chooser.message = "Choose photos or files to ask Merlin about"
+        chooser.message = "Choose photos or files to ask \(AppName.shown) about"
         chooser.prompt = "Add"
         chooser.level = NSWindow.Level(rawValue: panel.level.rawValue + 1) // the chat floats: the chooser must be above it
         NSApp.activate() // Merlin is a menu-bar app, so the chooser would open behind the app in front
@@ -790,6 +684,7 @@ final class AskPanelController {
         if model.attachments.contains(where: { $0.item == ref.id }) {
             return withAnimation(Motion.animation(Motion.small)) { model.attachments.removeAll { $0.item == ref.id } }
         }
+        withAnimation(Motion.animation(Motion.functional)) { model.showsShelf = false } // picked: back to the question
         guard !loadingItems.contains(ref.id) else { return }
         guard !model.sentItems.contains(ref.id) else { return say("That is already in this chat, so you can just ask about it.") }
         guard model.attachments.count + loadingItems.count < AskModel.maxAttachments else { return say(Self.tooMany) }
@@ -823,7 +718,7 @@ final class AskPanelController {
         guard model.attachments.count < AskModel.maxAttachments else { return say(Self.tooMany) }
         guard ScreenCapture.hasPermission else {
             ScreenCapture.requestPermission()
-            return say("Turn on Screen Recording for Merlin in System Settings, then tap Shift twice again.")
+            return say("Turn on Screen Recording for \(AppName.inSystemSettings) in System Settings, then tap Shift twice again.")
         }
         ScreenCapture.capture(.screen, at: NSEvent.mouseLocation, pid: selection.pid) { [weak self] data in
             guard let self else { return }
@@ -867,6 +762,9 @@ final class AskPanelController {
 
     /// Later questions go to whoever started the chat, unless they need something it doesn't have.
     private func sendFollowUp(_ prompt: String) {
+        if sessionEnded { // it failed or went away: a new one hears what was said so far
+            return escalate(prompt: prompt, earlier: model.earlierExchanges(), lean: plan?.lean ?? false)
+        }
         if let plan, Router.needsEscalation(prompt, from: plan) {
             escalate(prompt: prompt, earlier: model.earlierExchanges())
             return
@@ -884,6 +782,25 @@ final class AskPanelController {
         session?.send(text, images: items.flatMap(\.images))
     }
 
+    /// "Try again": the same question, with the same pictures and files, to a new session.
+    private func retry() {
+        guard !closed, model.beginRetry() else { return }
+        phase = .working
+        touch()
+        startWatchdog()
+        screenshot = screenshot ?? sentScreenshot
+        escalate(prompt: lastPrompt, earlier: model.earlierExchanges(), lean: plan?.lean ?? false)
+    }
+
+    /// The question went nowhere: say why under it. The question box stays, so you can try again or ask something else.
+    private func failed(_ message: String) {
+        stopWatchdog()
+        sessionEnded = !(session?.isAlive ?? false)
+        guard model.isStreaming || model.turns.isEmpty else { return } // it ended between two questions: nothing was lost
+        model.fail(message)
+        phase = .failed
+    }
+
     /// Starts a Claude session for this chat. `web`: it gets the web tools (the plan decides; lean only affects the screenshot).
     /// nil (and the error shown) if it can't start.
     private func startClaudeSession(web: Bool, features: Prompts.Features) -> ClaudeSession? {
@@ -893,9 +810,7 @@ final class AskPanelController {
             try claude.start()
             return claude
         } catch {
-            stopWatchdog()
-            model.fail(error.localizedDescription, sessionDead: true)
-            phase = .failed
+            failed(error.localizedDescription)
             return nil
         }
     }
@@ -924,7 +839,7 @@ final class AskPanelController {
         sentItems += pendingItems
         pendingItems = []
         claude.send(text, images: images)
-        if shot != nil { screenshot = nil }
+        if shot != nil { (sentScreenshot, screenshot) = (shot, nil) }
     }
 
     /// Moves the chat to a full Claude session (web search, the screenshot) and asks it `prompt`, with what was
@@ -945,6 +860,7 @@ final class AskPanelController {
 
     private func attach(_ new: AnswerSession) {
         session = new
+        sessionEnded = false
         new.onEvent = { [weak self] event in self?.handle(event) }
         new.onUsage = { [weak self] usage in self?.record(usage) }
     }
@@ -961,6 +877,7 @@ final class AskPanelController {
     // MARK: - Stalls
 
     private func startWatchdog() {
+        Internet.watch()
         lastEvent = Date()
         guard watchdog == nil else { return }
         watchdog = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] timer in
@@ -975,11 +892,12 @@ final class AskPanelController {
     }
 
     private func checkStall() {
-        guard !closed, model.isStreaming, Date().timeIntervalSince(lastEvent) > Self.stallTimeout else { return }
-        stopWatchdog()
+        let quiet = Date().timeIntervalSince(lastEvent)
+        let offline = quiet > Self.offlineTimeout && Internet.isOff
+        guard !closed, model.isStreaming, offline || quiet > Self.stallTimeout else { return }
         session?.stop()
-        model.fail("Claude didn't answer in time.", sessionDead: true)
-        phase = .failed
+        failed(offline ? Internet.offMessage : "Claude didn't answer in time.")
+        sessionEnded = true
         onUpdate?()
     }
 
@@ -995,12 +913,11 @@ final class AskPanelController {
             onUpdate?()
         case .turnDone:
             stopWatchdog()
+            sentScreenshot = nil
             model.finishTurn()
             phase = .done
         case .error(let message):
-            stopWatchdog()
-            model.fail(message, sessionDead: !(session?.isAlive ?? false))
-            phase = .failed
+            failed(message)
         }
         touch()
     }
@@ -1061,7 +978,7 @@ final class AskPanelController {
         removeMonitors()
         guard !Self.demoMode else { return } // the user's own clicks mustn't interfere with --demo
         // Clicks in other apps put the chat away, unless chats are set to stay until you close them (the default).
-        // (Global monitors never see Merlin's own windows, like the sidebar.)
+        // (Global monitors never see Merlin's own windows, like the dock.)
         if !Settings.shared.chatsStayOpen,
            let m = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown], handler: { [weak self] _ in
             self?.dismissGesture()
@@ -1072,7 +989,8 @@ final class AskPanelController {
             if event.keyCode == 53 { // Esc: one step back, and only then the chat itself
                 if self.model.zoomed != nil {
                     withAnimation(Motion.animation(Motion.small)) { self.model.zoomed = nil }
-                } else if self.model.searchingShelf, self.model.fatal == nil {
+                } else if self.model.showsShelf {
+                    withAnimation(Motion.animation(Motion.small)) { self.model.showsShelf = false }
                     self.model.focusToken += 1
                 } else {
                     self.dismissGesture()
@@ -1096,38 +1014,62 @@ final class AskPanelController {
 
     // MARK: - Layout
 
-    /// The header's ⤢ button (or a double-click on the header): fill the screen's visible area, and again to go back to
-    /// the exact size and spot it had. 0.25 s ease-out (none with Reduce Motion). While filled the size is fixed.
-    private func toggleSize() {
-        guard !closed, !isMinimized, !inFlight, !awaitingFirstLayout, !panel.isResizing else { return }
-        // An auto-size chat may be mid-grow: go back to where that grow was heading, not a half-grown frame.
-        let current = manualSize == nil ? targetFrame(height: contentHeight) : panel.frame
-        let to = fill.toggle(current: current, manual: manualSize != nil, screen: panel.visibleArea)
-        model.isFilled = fill.isFilled
-        manualSize = to.manual ? to.frame.size : nil
-        if to.manual { model.isManualSize = true }
-        let duration: TimeInterval = Motion.reduceMotion || Motion.still ? 0 : 0.25
-        WindowMotion.animate(panel, to: to.frame, duration: duration) { [weak self] in
+    /// The header's size button: the four sizes, with a check mark at the one it has.
+    private func showSizes() {
+        guard !closed, !isMinimized, !inFlight, !awaitingFirstLayout else { return }
+        touch()
+        let menu = NSMenu()
+        for size in ChatSize.allCases {
+            let item = NSMenuItem(title: size.title, action: #selector(SizeMenuTarget.pick(_:)), keyEquivalent: "")
+            item.target = sizeTarget
+            item.representedObject = size.rawValue
+            item.state = size == model.size ? .on : .off
+            item.image = NSImage(systemSymbolName: size.symbol, accessibilityDescription: nil)
+            menu.addItem(item)
+        }
+        // Under the header, at the pointer (kept inside the chat for a press from the keyboard).
+        let mouse = panel.convertPoint(fromScreen: NSEvent.mouseLocation)
+        let at = NSPoint(x: min(max(mouse.x - 12, 12), hosting.bounds.width - 60), y: hosting.isFlipped ? 46 : hosting.bounds.height - 46)
+        menu.popUp(positioning: nil, at: at, in: hosting)
+    }
+
+    private lazy var sizeTarget = SizeMenuTarget { [weak self] in self?.setSize($0) }
+
+    private final class SizeMenuTarget: NSObject {
+        let onPick: (ChatSize) -> Void
+        init(onPick: @escaping (ChatSize) -> Void) { self.onPick = onPick }
+        @objc func pick(_ item: NSMenuItem) {
+            if let size = (item.representedObject as? String).flatMap(ChatSize.init(rawValue:)) { onPick(size) }
+        }
+    }
+
+    /// One of the four sizes. 0.25 s ease-out (none with Reduce Motion). The chat keeps its top-left corner where it can.
+    private func setSize(_ size: ChatSize) {
+        guard !closed, !isMinimized, !inFlight, !awaitingFirstLayout, size != model.size else { return }
+        let wasFull = isFull
+        model.size = size
+        panel.staysPut = size == .full
+        if size == .full { model.takesWindowSize = true }
+        // The size you pick is where the next chat starts. Going to the full screen and back changes nothing there.
+        if size != .full, !wasFull, !Self.demoMode { Settings.shared.chatSizeName = size.rawValue }
+        WindowMotion.animate(panel, to: targetFrame(height: contentHeight), duration: Motion.reduceMotion || Motion.still ? 0 : 0.25) { [weak self] in
             guard let self else { return }
             self.panel.invalidateShadow()
-            // Back to the auto size: the chat grows with its answer again (from the height it had).
-            if !to.manual { self.model.isManualSize = false }
+            // Out of the full screen: it is as tall as its content again.
+            if self.model.size != .full { self.model.takesWindowSize = false }
         }
         touch()
     }
 
-    /// The window grows and shrinks with its answer only while no size has been set by hand (and it isn't filling the screen).
-    static func followsContent(manualSize: CGSize?, viewIsManual: Bool) -> Bool { manualSize == nil && !viewIsManual }
-
     private func resize(toContentHeight h: CGFloat) {
         guard h > 0 else { return }
         if awaitingFirstLayout {
-            if manualSize == nil { contentHeight = h }
+            if !isFull { contentHeight = h }
             DispatchQueue.main.async { [weak self] in self?.appear() }
             return
         }
-        // A size set by hand wins: the window doesn't follow the content (its height then is the window's, not the answer's).
-        guard Self.followsContent(manualSize: manualSize, viewIsManual: model.isManualSize) else { return }
+        // On the full screen (and on the way there and back) this height is the window's, not the answer's.
+        guard !isFull, !model.takesWindowSize else { return }
         let changed = abs(h - contentHeight) > 0.5
         contentHeight = h
         guard changed, !closed, !isMinimized, !inFlight else { return }
@@ -1135,7 +1077,7 @@ final class AskPanelController {
         WindowMotion.animate(panel, to: target, duration: 0.22) { [weak self] in self?.panel.invalidateShadow() }
     }
 
-    /// Opening below the words (or beside the sidebar) means the bottom edge is the one that moves.
+    /// Opening below the words (or beside the dock) means the bottom edge is the one that moves.
     private var growsDown: Bool {
         switch anchor {
         case .selection(let icon): return icon.minY - visibleFrame(around: icon).minY > 300
@@ -1155,8 +1097,10 @@ final class AskPanelController {
         case .selection(let r), .dock(let r): anchorRect = r
         }
         let vf = visibleFrame(around: placedTopLeft.map { NSRect(origin: $0, size: .zero) } ?? anchorRect)
-        let width = manualSize?.width ?? model.width
-        let height = manualSize?.height ?? min(h, vf.height - 16)
+        if isFull { return vf }
+        model.screenHeight = vf.height
+        let width = model.width
+        let height = min(h, vf.height - 16)
         var x: CGFloat
         var y: CGFloat
 
@@ -1169,22 +1113,17 @@ final class AskPanelController {
                 x = icon.minX - 12
                 y = growsDown ? icon.minY - 4 - height : icon.maxY + 4
             case .dock(let sidebar):
-                x = sidebar.minX - 12 - width                // to the left of the sidebar
-                // A sidebar you've dragged to the left side of the screen has no room there: open on its right instead.
+                x = sidebar.minX - 12 - width                // to the left of the dock
+                // A dock you've dragged to the left side of the screen has no room there: open on its right instead.
                 if x < vf.minX + 8 { x = sidebar.maxX + 12 }
                 y = sidebar.maxY - height                    // top-aligned with it
             }
             x += cascade.x
             y += cascade.y
         }
-        if manualSize != nil {
-            // A size set by hand is kept exactly (only a screen smaller than it trims it); a chat you placed keeps its
-            // spot even flush with the screen's edge.
-            return PanelResize.fit(NSRect(x: x, y: y, width: width, height: height), into: vf, margin: placedTopLeft == nil ? 8 : 0)
-        }
-        x = min(max(x, vf.minX + 8), vf.maxX - model.width - 8)
+        x = min(max(x, vf.minX + 8), vf.maxX - width - 8)
         y = min(max(y, vf.minY + 8), vf.maxY - 8 - height)
-        return NSRect(x: x, y: y, width: model.width, height: height)
+        return NSRect(x: x, y: y, width: width, height: height)
     }
 
     // MARK: - Debug hooks for --demo
@@ -1225,14 +1164,8 @@ final class AskPanelController {
     }
     var debugIsPlaced: Bool { placedTopLeft != nil }
     var debugIsMinimized: Bool { isMinimized }
-    func debugToggleSize() { toggleSize() }
+    func debugSetSize(_ size: ChatSize) { setSize(size) }
     var debugVisibleArea: NSRect { panel.visibleArea }
-    var debugIsManualSize: Bool { manualSize != nil }
-    /// Drags the chat's right edge with mouse events sent through the window (the path a real resize takes).
-    func debugDragRightEdge(by dx: CGFloat) {
-        panel.debugPlayDrag(from: NSPoint(x: panel.frame.width - 2, y: (panel.frame.height - PanelResize.header) / 2),
-                            by: NSSize(width: dx, height: 0))
-    }
     func debugInject(question: String, answer: String) { model.debugInject(question: question, answer: answer) }
     var debugFrame: NSRect { panel.frame }
 

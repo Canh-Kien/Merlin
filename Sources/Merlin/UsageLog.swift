@@ -127,8 +127,8 @@ enum UsageLog {
     /// The text of the "Token Savings" window.
     static func report(_ entries: [Entry], now: Date = Date()) -> String {
         guard !entries.isEmpty else {
-            return "Nothing recorded yet. Ask Merlin a few questions and come back.\n\n"
-                + "Merlin keeps a private count of what each answer used, on this Mac only. It never stores your text."
+            return "Nothing recorded yet. Ask \(AppName.shown) a few questions and come back.\n\n"
+                + "\(AppName.shown) keeps a private count of what each answer used, on this Mac only. It never stores your text."
         }
         let week = summarize(entries.filter { now.timeIntervalSince($0.time) <= 7 * 86_400 })
         let all = summarize(entries)

@@ -46,7 +46,7 @@ enum UIShots {
                 saved += 1
             }
             /// SwiftUI view -> PNG, at scale 2, resolved in this mode's appearance, on a neutral desktop-ish backdrop.
-            func shot<V: View>(_ name: String, margin: CGFloat = 28, hostedSize: CGSize? = nil, _ view: V) {
+            func shot<V: View>(_ name: String, margin: CGFloat = 28, hostedSize: CGSize? = nil, scrolled: CGFloat = 0, _ view: V) {
                 let framed = view
                     .padding(margin)
                     .background(backdrop(mode))
@@ -55,7 +55,7 @@ enum UIShots {
                 if let hostedSize {
                     var img: CGImage?
                     mode.appearance.performAsCurrentDrawingAppearance {
-                        img = hosted(framed, size: CGSize(width: hostedSize.width + margin * 2, height: hostedSize.height + margin * 2), mode)
+                        img = hosted(framed, size: CGSize(width: hostedSize.width + margin * 2, height: hostedSize.height + margin * 2), mode, scrolled: scrolled)
                     }
                     return save(name, img)
                 }
@@ -73,26 +73,41 @@ enum UIShots {
             for (name, state, width, height) in [("chat-11a-picture", ChatState.picture, AskPanelController.width, CGFloat(560)),
                                                  ("chat-11b-drawing", .drawing, AskPanelController.width, 480), ("chat-11c-picture-wide", .picture, 1440, 860)] {
                 let model = chatModel(state)
-                model.isFilled = width > 1000
-                model.isManualSize = model.isFilled
+                if width > 1000 { fill(model) }
                 shot(name, hostedSize: CGSize(width: width, height: height),
                      panel(mode, radius: AskPanelController.cornerRadius, AskView(model: model).frame(width: width, height: height)))
             }
+            // The logo: every state at the sizes the app uses, the menu bar's one-colour version and the app icon.
+            if mode.dark { shot("beings", margin: 0, beingsSheet) }
+            // A question that failed, with some words already there; the chat with the Library open above the question.
+            do {
+                let model = chatModel(.answer)
+                model.autoTitle = "Closures in Swift"
+                model.turns[model.turns.count - 1].failure = Internet.offMessage
+                model.onRetry = {}
+                shot("chat-12-failed", hostedSize: CGSize(width: model.width, height: 560),
+                     panel(mode, radius: AskPanelController.cornerRadius, AskView(model: model).frame(width: model.width, height: 560)))
+                let picking = chatModel(.empty)
+                picking.showsShelf = true
+                picking.learnMode = true
+                shot("chat-13-library", hostedSize: CGSize(width: picking.width, height: 470),
+                     panel(mode, radius: AskPanelController.cornerRadius, AskView(model: picking).frame(width: picking.width, height: 470)))
+            }
             // The chat popup, three states.
-            shot("chat-1-empty", hostedSize: CGSize(width: AskPanelController.width, height: 200), panel(mode, radius: AskPanelController.cornerRadius, AskView(model: chatModel(.empty)).frame(width: AskPanelController.width, height: 200)))
-            shot("chat-2-thinking", hostedSize: CGSize(width: AskPanelController.width, height: 250), panel(mode, radius: AskPanelController.cornerRadius, AskView(model: chatModel(.thinking)).frame(width: AskPanelController.width, height: 250)))
+            shot("chat-1-empty", hostedSize: CGSize(width: AskPanelController.width, height: 240), panel(mode, radius: AskPanelController.cornerRadius, AskView(model: chatModel(.empty)).frame(width: AskPanelController.width, height: 240)))
+            shot("chat-2-thinking", hostedSize: CGSize(width: AskPanelController.width, height: 290), panel(mode, radius: AskPanelController.cornerRadius, AskView(model: chatModel(.thinking)).frame(width: AskPanelController.width, height: 290)))
             shot("chat-3-answer", hostedSize: CGSize(width: AskPanelController.width, height: 560), panel(mode, radius: AskPanelController.cornerRadius, AskView(model: chatModel(.answer)).frame(width: AskPanelController.width, height: 560)))
             // The header's buttons in full (star, size, close; no bookmark): the 380-wide pictures above crop their right edge.
             shot("chat-3b-header", hostedSize: CGSize(width: 640, height: 150), panel(mode, radius: AskPanelController.cornerRadius, AskView(model: chatModel(.answer)).frame(width: 640, height: 150)))
 
             // The highlight-type icon: a link, code, maths and a snip (chat-1-empty above is plain text).
             for (name, state) in [("chat-4-link", ChatState.link), ("chat-5-code", .code), ("chat-6-maths", .maths), ("chat-7-snip", .snip)] {
-                shot(name, hostedSize: CGSize(width: AskPanelController.width, height: 200), panel(mode, radius: AskPanelController.cornerRadius, AskView(model: chatModel(state)).frame(width: AskPanelController.width, height: 200)))
+                shot(name, hostedSize: CGSize(width: AskPanelController.width, height: 240), panel(mode, radius: AskPanelController.cornerRadius, AskView(model: chatModel(state)).frame(width: AskPanelController.width, height: 240)))
             }
 
             // Tables (R1): Merlin's economics terms table at the normal and the wide answer width, half-streamed, with the
             // Copy table button showing, and inside a normal and a wide chat. Hosted, because a ScrollView may be inside.
-            let narrow = AskPanelController.width - 32, wide = ChatStartSize.largeWidth - 32
+            let narrow = AskPanelController.width - 32, wide = ChatSize.large.width - 32
             func tableShot(_ name: String, width: CGFloat, height: CGFloat, _ view: some View) {
                 shot(name, hostedSize: CGSize(width: width + 32, height: height),
                      panel(mode, radius: AskPanelController.cornerRadius,
@@ -110,12 +125,12 @@ enum UIShots {
                 shot(name, hostedSize: CGSize(width: model.width, height: large ? 700 : 560),
                      panel(mode, radius: AskPanelController.cornerRadius, AskView(model: model).frame(width: model.width, height: large ? 700 : 560)))
             }
-            // R5: the same chat at a size set by hand: wide, and the smallest allowed. The answer area scrolls inside.
-            for (name, size) in [("table-7-chat-hand-wide", CGSize(width: 760, height: 520)), ("table-8-chat-smallest", PanelResize.minSize)] {
+            // The small size: the answer area scrolls inside.
+            do {
                 let model = tableChatModel(large: false)
-                model.isManualSize = true
-                shot(name, hostedSize: size,
-                     panel(mode, radius: AskPanelController.cornerRadius, AskView(model: model).frame(width: size.width, height: size.height)))
+                model.size = .small
+                shot("table-8-chat-small", hostedSize: CGSize(width: model.width, height: 480),
+                     panel(mode, radius: AskPanelController.cornerRadius, AskView(model: model).frame(width: model.width, height: 480)))
             }
             // A longer chat: your questions in bubbles, in the small card and filling the screen; and things waiting to be sent.
             do {
@@ -124,23 +139,20 @@ enum UIShots {
                      panel(mode, radius: AskPanelController.cornerRadius, AskView(model: small).frame(width: AskPanelController.width, height: 620)))
                 let screen = CGSize(width: 1440, height: 860)
                 let filled = longChatModel()
-                filled.isManualSize = true
-                filled.isFilled = true
+                fill(filled)
                 shot("chat-9-filled", hostedSize: screen,
                      panel(mode, radius: AskPanelController.cornerRadius, AskView(model: filled).frame(width: screen.width, height: screen.height)))
                 // The same chat dragged wide, and on a large screen: the header's buttons get more room with the width.
                 for (name, width) in [("chat-9c-wide", CGFloat(960)), ("chat-9d-large-screen", 1920)] {
                     let model = longChatModel()
-                    model.isManualSize = true
-                    model.isFilled = true
+                    fill(model)
                     shot(name, hostedSize: CGSize(width: width, height: 860),
                          panel(mode, radius: AskPanelController.cornerRadius, AskView(model: model).frame(width: width, height: 860)))
                 }
                 // The panels beside it: a passage as the source, something from the Library waiting; and a small laptop's screen.
                 for (name, width, state) in [("chat-9e-passage", CGFloat(1440), ChatState.answer), ("chat-9f-small-laptop", 1280, .code)] {
                     let model = chatModel(state)
-                    model.isManualSize = true
-                    model.isFilled = true
+                    fill(model)
                     if let shot = Library.shared.screenshots.first, let read = try? ShelfItem.loader(for: ItemRef(kind: .screenshot, id: shot.id), in: .shared)?.read() {
                         model.attachments = [read]
                     }
@@ -150,8 +162,7 @@ enum UIShots {
                          panel(mode, radius: AskPanelController.cornerRadius, AskView(model: model).frame(width: width, height: 860)))
                 }
                 let table = tableChatModel(large: false)
-                table.isManualSize = true
-                table.isFilled = true
+                fill(table)
                 table.turns.append(AskModel.Turn(question: "Which one matters most?"))
                 table.isStreaming = true
                 shot("chat-9b-filled-table", hostedSize: screen,
@@ -159,8 +170,8 @@ enum UIShots {
                 let adding = chatModel(.snip)
                 let picture = adding.snipImage
                 adding.attachments = [.init(images: [], thumb: nil, name: "Physics chapter 4 notes.pdf", text: "x"), .init(images: [], thumb: nil, name: "Drag worksheet answers.docx", text: "x"), .init(images: [Data()], thumb: picture, name: "photo.jpg")]
-                shot("chat-10-attached", hostedSize: CGSize(width: AskPanelController.width, height: 220),
-                     panel(mode, radius: AskPanelController.cornerRadius, AskView(model: adding).frame(width: AskPanelController.width, height: 220)))
+                shot("chat-10-attached", hostedSize: CGSize(width: AskPanelController.width, height: 260),
+                     panel(mode, radius: AskPanelController.cornerRadius, AskView(model: adding).frame(width: AskPanelController.width, height: 260)))
             }
             // The ask box that appears over a highlight: empty, and with a question typed.
             for (name, draft) in [("askbox-1-empty", ""), ("askbox-2-typed", "What does this mean?")] {
@@ -170,25 +181,42 @@ enum UIShots {
                      panel(mode, radius: AskBox.size.height / 2, AskBoxView(model: box, submit: {})))
             }
 
-            // The chat sidebar: three rows (working, done, error) and the folded strip.
-            var side: CGImage?, strip: CGImage?
-            mode.appearance.performAsCurrentDrawingAppearance {
-                side = AgentSidebar.shotImage(titles: [
-                    ("Closures capture by reference", "Searching the web…", .working, true),
-                    ("Supply shift effects", "Done · click to read", .done, false),
-                    ("Stress in замок", "Something went wrong", .failed, false),
-                ])
-                strip = AgentSidebar.shotImage(titles: [("a", "", .working, false), ("b", "", .done, false), ("c", "", .failed, false)], open: false)
+            // The chat dock: a chat in each state with the mouse on one, the same with saved chats, a long list (at the top and
+            // scrolled), and nothing at all; and its handle, plain and with a new answer.
+            let tokens = (0..<18).map { _ in NSObject() }
+            func live(_ i: Int, _ title: String, _ phase: AgentPhase, _ activity: String? = nil, isOpen: Bool = false, isNew: Bool = false) -> DockChat {
+                DockChat(id: ObjectIdentifier(tokens[i]), title: title, phase: phase, activity: activity, isOpen: isOpen, isNew: isNew)
             }
-            if let side, let strip {
-                shot("sidebar", margin: 24, HStack(alignment: .top, spacing: 24) {
-                    Image(decorative: side, scale: 2)
-                    Image(decorative: strip, scale: 2)
-                })
-            } else {
-                failed.append("sidebar-\(mode.name)")
+            let states = [live(0, "Why does the integral need a constant?", .working, "Searching “constant of integration”"),
+                          live(1, "Closures capture by reference", .done, isOpen: true),
+                          live(2, "Supply shift effects", .done, isNew: true),
+                          live(3, "Stress in замок", .failed),
+                          live(4, "Write a poem about rain", .working),
+                          live(5, "Chat from Safari", .idle)]
+            let saved = DockSaved.rows(Library.shared.chats, live: [])
+            func dock(_ name: String, _ live: [DockChat], _ saved: [DockSaved], hovered: Int? = nil, scrolled: CGFloat = 0) {
+                let model = ChatDockModel()
+                (model.live, model.saved) = (live, saved)
+                let height = DockLayout.height(live: live.count, saved: saved.count, room: 875)
+                shot(name, hostedSize: CGSize(width: DockLayout.width, height: height), scrolled: scrolled,
+                     panel(mode, radius: Theme.Radius.card,
+                           ChatDockView(model: model, hovered: hovered.map { live[$0].id }).frame(width: DockLayout.width, height: height)))
             }
-
+            dock("dock-1-states", states, [], hovered: 0)
+            dock("dock-2-saved", Array(states.prefix(3)), Array(saved.prefix(5)))
+            let long = states + (6..<18).map { live($0, "Question number \($0) about supply and demand", .done) }
+            dock("dock-3-long", long, saved)
+            dock("dock-4-long-scrolled", long, saved, scrolled: 590)
+            dock("dock-5-only-saved", [], Array(saved.prefix(4)))
+            dock("dock-6-empty", [], [])
+            shot("dock-7-handle", margin: 20, HStack(spacing: 40) {
+                ForEach([DockEdgeView.Handle.plain, .newAnswer], id: \.self) { handle in
+                    let view = DockEdgeView(frame: NSRect(origin: .zero, size: DockLayout.zone))
+                    let _ = view.show(handle)
+                    if let picture = view.snapshotRep()?.cgImage { Image(decorative: picture, scale: 2) }
+                }
+            })
+            withExtendedLifetime(tokens) {}
 
             // The Library, with a made-up library (mostly screenshots, whose pictures are drawn here). Hosted, because it has scroll
             // views and a search field; the window's three buttons are drawn where macOS puts them.
@@ -311,12 +339,21 @@ enum UIShots {
 
     /// Real AppKit controls (TextField, ScrollView) render as "no entry" placeholders in ImageRenderer, so views that have them
     /// are hosted in an NSHostingView that is never put in a window and drawn with cacheDisplay (nothing appears on screen).
-    private static func hosted<V: View>(_ view: V, size: CGSize, _ mode: Mode) -> CGImage? {
+    private static func hosted<V: View>(_ view: V, size: CGSize, _ mode: Mode, scrolled: CGFloat = 0) -> CGImage? {
         let host = NSHostingView(rootView: view.environment(\.colorScheme, mode.scheme))
         host.appearance = mode.appearance
         host.frame = NSRect(origin: .zero, size: size)
         host.settleLayout(passes: 4, interval: 0.12) // let state-driven layout (the thread's height, focus) settle
+        if scrolled > 0, let list = firstScrollView(in: host) {
+            list.contentView.scroll(to: NSPoint(x: 0, y: scrolled))
+            list.reflectScrolledClipView(list.contentView)
+            host.settleLayout(passes: 4, interval: 0.12)
+        }
         return host.snapshotRep()?.cgImage
+    }
+
+    private static func firstScrollView(in view: NSView) -> NSScrollView? {
+        (view as? NSScrollView) ?? view.subviews.lazy.compactMap { firstScrollView(in: $0) }.first
     }
 
     /// Draws an SVG and waits for it, so the photo shows the picture and not its placeholder.
@@ -353,6 +390,33 @@ enum UIShots {
         .allowsHitTesting(false)
     }
 
+    /// The chat on the full screen.
+    private static func fill(_ model: AskModel) {
+        model.size = .full
+        model.takesWindowSize = true
+    }
+
+    private static var beingsSheet: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            ForEach([CGFloat(20), 24, 64, 160], id: \.self) { size in
+                HStack(spacing: 24) {
+                    ForEach(BeingsState.allCases, id: \.self) { BeingsMark(state: $0, size: size) }
+                }
+            }
+            HStack(spacing: 24) {
+                Image(nsImage: Beings.menuBarImage()).renderingMode(.template).foregroundStyle(.white)
+                Image(nsImage: Beings.menuBarImage()).renderingMode(.template).foregroundStyle(.black).padding(6).background(.white)
+                Image(nsImage: Beings.menuBarImage()).renderingMode(.template).resizable().frame(width: 100, height: 90).foregroundStyle(.white)
+                if let icon = Beings.appIconPNG(pixels: 256).flatMap(NSImage.init(data:)) {
+                    Image(nsImage: icon).resizable().frame(width: 128, height: 128)
+                    Image(nsImage: icon).resizable().frame(width: 32, height: 32)
+                }
+            }
+        }
+        .padding(24)
+        .background(Theme.beingGround.color)
+    }
+
     // MARK: Fake chats
 
     private enum ChatState { case empty, thinking, answer, link, code, maths, snip, picture, drawing }
@@ -362,7 +426,7 @@ enum UIShots {
         let selection = Selection(text: "Price elasticity of demand measures how responsive quantity demanded is to price.",
                                   appName: "Safari", context: ContextBox(resolved: nil), pid: 0, mouse: .zero)
         let model = AskModel(selection: selection, footnote: "Sonnet · sees your screen")
-        model.startWidth = large ? ChatStartSize.largeWidth : nil
+        model.size = large ? .large : .regular
         model.turns = [AskModel.Turn(question: "Make a table of 5 microeconomics terms with definitions and formulas.",
                                      answer: MarkdownTable.economicsSample, done: true)]
         return model

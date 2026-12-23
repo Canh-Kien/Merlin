@@ -79,7 +79,7 @@ struct LibrarySettingsView: View {
 
     /// The sidebar, in order.
     static let sidebarGroups: [(title: String, sections: [Section])] = [
-        ("Merlin", [.general, .appearance, .rules, .shortcuts]),
+        (AppName.shown, [.general, .appearance, .rules, .shortcuts]),
         ("Library", [.sectors, .storage, .usage]),
     ]
 
@@ -363,7 +363,7 @@ struct LibrarySettingsView: View {
                 LSRow("nameChatsOnClose", "Claude gives a longer chat a better title and sector. A small call.") {
                     LSSwitch("Name chats when they close", isOn: $nameOnClose)
                 }
-                LSRow("deleteChatOnClose", "× on a chat moves it to the Bin, with Undo. Starred chats stay.") {
+                LSRow("deleteChatOnClose", "× on a chat moves it to the Bin, with Undo. Bookmarked chats stay.") {
                     LSSwitch("Delete chat when I close it", isOn: $deleteOnClose)
                 }
             }
@@ -392,7 +392,7 @@ struct LibrarySettingsView: View {
         let split = LibraryUsage.split(data.entries, from: monthStart)
         let local = LibraryUsage.localSavings(data.entries, from: monthStart)
         return VStack(alignment: .leading, spacing: 24) {
-            LSBlock("Totals", note: "Merlin's own calls only. Cost is at API prices; a Claude plan does not bill per token.") {
+            LSBlock("Totals", note: "\(AppName.shown)'s own calls only. Cost is at API prices; a Claude plan does not bill per token.") {
                 HStack(alignment: .top, spacing: 12) {
                     LSPeriodCard(title: "This week", totals: periods.week)
                     LSPeriodCard(title: "This month", totals: periods.month)
@@ -478,7 +478,7 @@ struct LibrarySettingsView: View {
             }
             LSGroup("Your data") {
                 LSRow("stored", "Chats, notes, screenshots and the Bin. A usage count holds none of your text.") { EmptyView() }
-                LSRow("leaves", "To Claude: what you highlight and the text around it, the app's name, what you type or attach, your Answers text, chats that get a name, and your screen when Screen Context is on. Merlin has no server.") { EmptyView() }
+                LSRow("leaves", "To Claude: what you highlight and the text around it, the app's name, what you type or attach, your Answers text, chats that get a name, and your screen when Screen Context is on. \(AppName.shown) has no server.") { EmptyView() }
                 LSRow("markdown", "Kept notes are also written to \(notes). Those files are yours.") { EmptyView() }
                 LSRow("export", "Every chat and note, to a file you choose.") {
                     HStack(spacing: 8) {
@@ -511,7 +511,7 @@ struct LibrarySettingsView: View {
                     .padding(16).frame(maxWidth: .infinity, alignment: .leading)
                     .transition(.opacity)
                 } else {
-                    LSRow("deleteAll", "Every chat (starred too), note, screenshot, the Bin and the usage count.") {
+                    LSRow("deleteAll", "Every chat (bookmarked too), note, screenshot, the Bin and the usage count.") {
                         LSButton("Delete everything…", role: .destructive) { withAnimation(smallSpring) { confirmingDelete = true } }
                     }
                     .transition(.opacity)
@@ -844,9 +844,9 @@ private struct LSRules: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 24) {
-            LSTextBox(key: "context", detail: "What Merlin should always remember about you, in every chat.",
+            LSTextBox(key: "context", detail: "What \(AppName.shown) should always remember about you, in every chat.",
                       placeholder: "I'm a first-year student learning Python and economics. I prefer examples over theory.", text: $context)
-            LSTextBox(key: "rules", detail: "How Merlin must answer in a chat, every time.",
+            LSTextBox(key: "rules", detail: "How \(AppName.shown) must answer in a chat, every time.",
                       placeholder: "Straight forward answer: no beating around the bush, deliver the idea directly.", text: $rules)
         }
     }

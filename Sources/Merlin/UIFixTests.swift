@@ -17,7 +17,7 @@ extension FeatureTests {
         return png
     }
 
-    /// The chat sidebar, the chat limit, the screenshot inbox (finding, keeping and labeling), and the dashboard's store.
+    /// The chat dock, the screenshot inbox (finding, keeping and labeling), and the dashboard's store.
     static func uiFixChecks(_ check: (String, Bool) -> Void) {
         // The chat's header: more room as the chat gets wider, and always inside the strip that moves the window.
         let small = HeaderSpace(width: AskPanelController.width), laptop = HeaderSpace(width: 1440), big = HeaderSpace(width: 2560)
@@ -26,9 +26,8 @@ extension FeatureTests {
         let steps = stride(from: CGFloat(300), through: 3000, by: 50).map { HeaderSpace(width: $0) }
         check("header: a wider chat never gets less room", zip(steps, steps.dropFirst()).allSatisfy { $0.gap <= $1.gap && $0.button <= $1.button && $0.edge <= $1.edge && $0.top <= $1.top })
         check("header: a wider screen than a laptop's still gets more", big.gap > laptop.gap && big.gap <= 22 && big.edge <= 40)
-        check("header: its buttons stay in the strip that moves the window", steps.allSatisfy { $0.top + $0.button <= PanelResize.header })
-        MainActor.assumeIsolated { sidebarChecks(check) }
-        check("chats: room for ten", Settings.shared.maxAgents == 10)
+        check("header: its buttons stay in the strip that moves the window", steps.allSatisfy { $0.top + $0.button <= ChatFrame.header })
+        MainActor.assumeIsolated { dockChecks(check) }
 
         // Labels: from the window's title, then the heading in the picture, then the app.
         check("label: a browser's own name comes off the page title",

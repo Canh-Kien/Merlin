@@ -216,10 +216,10 @@ enum LibraryUsage {
         return try? e.encode(Export(exported: now, chats: chats, notes: notes))
     }
 
-    /// A suggested file name like "Merlin Library 2026-10-29.json".
+    /// A suggested file name like "Askling Library 2026-10-29.json".
     static func exportName(ext: String, now: Date = Date(), calendar: Calendar = .current) -> String {
         let c = calendar.dateComponents([.year, .month, .day], from: now)
-        return String(format: "Merlin Library %04d-%02d-%02d.%@", c.year ?? 0, c.month ?? 0, c.day ?? 0, ext)
+        return String(format: "\(AppName.shown) Library %04d-%02d-%02d.%@", c.year ?? 0, c.month ?? 0, c.day ?? 0, ext)
     }
 }
 

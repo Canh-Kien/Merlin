@@ -111,10 +111,18 @@ enum Theme {
     static let cardBorder = token(0xFFFFFF, 0xFFFFFF, lightAlpha: 0.13, darkAlpha: 0.13)
     static let cardFill = token(0xFFFFFF, 0xFFFFFF, lightAlpha: 0.08, darkAlpha: 0.08)
     static let cardOutline = token(0xFFFFFF, 0xFFFFFF, lightAlpha: 0.24, darkAlpha: 0.24)
+    /// Around Send when there is nothing to send: clear enough to find.
+    static let sendOutline = token(0xFFFFFF, 0xFFFFFF, lightAlpha: 0.38, darkAlpha: 0.38)
     /// Tables and code blocks inside the card: one warm step up from the card.
     static let cardInset = token(0x37332F, 0x37332F)
     /// The orange of the popup's spark and highlight-type icon.
     static let spark = token(0xE08060, 0xE08060)
+
+    // The mark: two beings (see `Beings`). One value each: they always stand on a dark ground.
+    static let beingYou = token(0xFFD93B, 0xFFD93B)
+    static let beingMerlin = token(0xF7F5EE, 0xF7F5EE)
+    static let beingFailed = token(0xFF7A6B, 0xFF7A6B)
+    static let beingGround = token(0x1A1917, 0x1A1917)
 
     // The Library: the same warm card, as a window.
     /// The window's tint over the blur: the card's colour, denser, because whole pages are read on it.

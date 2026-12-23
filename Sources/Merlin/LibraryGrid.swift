@@ -180,8 +180,8 @@ struct LibraryCard: View {
         if let ticked {
             Group {
                 if item.starred && !ticked {
-                    Image(systemName: "star.fill").font(.system(size: 11)).foregroundStyle(Ink.onVariant)
-                        .help("Starred, so it can't be deleted")
+                    Image(systemName: "bookmark.fill").font(.system(size: 11)).foregroundStyle(Ink.onVariant)
+                        .help("Bookmarked, so it can't be deleted")
                 } else {
                     MerlinDoneBadge(on: ticked, size: 18, mark: Ink.solid)
                 }
@@ -199,7 +199,7 @@ struct LibraryCard: View {
                 CardButton(symbol: "xmark.bin", help: "Delete forever", danger: true, probe: "forever:\(item.ref.id)", action: onForever)
             } else if ticked == nil {
                 if item.ref.kind == .chat {
-                    CardButton(symbol: item.starred ? "star.fill" : "star", help: item.starred ? "Unstar" : "Star: keep on top, safe from delete",
+                    CardButton(symbol: item.starred ? "bookmark.fill" : "bookmark", help: item.starred ? "Remove the bookmark" : "Bookmark: keep on top, safe from delete",
                                probe: "star:\(item.ref.id)", action: onStar)
                         .opacity(over || item.starred ? 1 : 0).allowsHitTesting(over || item.starred)
                 }
@@ -234,7 +234,7 @@ struct LibraryCard: View {
                 }
             }
             Divider()
-            if item.ref.kind == .chat { Button(item.starred ? "Unstar" : "Star", action: onStar) }
+            if item.ref.kind == .chat { Button(item.starred ? "Remove Bookmark" : "Bookmark", action: onStar) }
             Button("Move to Bin", role: .destructive, action: onClear).disabled(item.starred) // protected until you unstar it
         }
     }

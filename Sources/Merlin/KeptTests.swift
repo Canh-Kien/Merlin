@@ -29,8 +29,8 @@ extension FeatureTests {
         check("shortcuts: nonsense isn't a chord", chord("nonsense") == nil && chord("cmd+") == nil && chord("") == nil && chord("cmd+banana") == nil)
 
         // The done mark.
-        let spark = SparkShape().path(in: CGRect(x: 0, y: 0, width: 20, height: 20)).boundingRect
-        check("done: the mark is Merlin's spark, centred", spark.width > 12 && abs(spark.midX - 10) < 1 && abs(spark.midY - 10) < 1)
+        let mark = BeingsShape().path(in: CGRect(x: 0, y: 0, width: 20, height: 20)).boundingRect
+        check("done: the mark is the two beings, centred", mark.width > 12 && abs(mark.midX - 10) < 0.5 && abs(mark.midY - 10) < 0.5)
 
         // A stalled one-shot call: its process is ended before `end` returns; one that ignores SIGTERM gets SIGKILL.
         func ended(_ args: [String]) -> Bool {

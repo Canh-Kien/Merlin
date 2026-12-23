@@ -159,10 +159,10 @@ struct ShortcutCommand: Equatable, Identifiable {
         detail: "Open (or put away) a chat at your mouse.", defaultChord: Chord(keyCode: 48, shift: true, option: true))
     static let history = ShortcutCommand(id: "history", scope: .global, title: "Library",
         detail: "Open or close the Library.", defaultChord: Chord(keyCode: 37, command: true, shift: true))
-    /// Folds or unfolds the chat sidebar. The id stays "edgePanel", so a chord saved for it still loads.
+    /// Shows or hides the chats at the screen edge. The id stays "edgePanel", so a chord saved for it still loads.
     /// Tab + ] sits beside Merlin's other Tab chord (Tab + \ snips) and clashes with nothing in `Keybinds.fixed`.
-    static let edgePanel = ShortcutCommand(id: "edgePanel", scope: .global, title: "Fold the chat sidebar",
-        detail: "Fold the chat sidebar to a strip of dots, or unfold it.", defaultChord: Chord(keyCode: 30, holdTab: true))
+    static let edgePanel = ShortcutCommand(id: "edgePanel", scope: .global, title: "Show chats",
+        detail: "Show or hide your chats at the right edge of the screen.", defaultChord: Chord(keyCode: 30, holdTab: true))
 
     // In the Library window.
     static let libraryNewChat = ShortcutCommand(id: "library.newChat", scope: .library, title: "New chat",
@@ -179,7 +179,7 @@ struct ShortcutCommand: Equatable, Identifiable {
     // The settings page lives in the Library window. Each is only live on its own page, but for clashes they count as the
     // same scope as the other Library commands (simple, and never wrong in the safe direction).
     static let libraryOpenSettings = ShortcutCommand(id: "library.openSettings", scope: .library, title: "Open settings",
-        detail: "Open Merlin's settings from the Library.", defaultChord: Chord(keyCode: 43, command: true))
+        detail: "Open \(AppName.shown)'s settings from the Library.", defaultChord: Chord(keyCode: 43, command: true))
     static let libraryBack = ShortcutCommand(id: "library.back", scope: .library, title: "Back to the Library",
         detail: "Leave the settings and go back to the Library.", defaultChord: Chord(keyCode: 33, command: true))
 
@@ -240,9 +240,9 @@ struct Keybinds: Codable, Equatable {
             (cmd(50), "macOS for switching windows"),
             (cmd(20, shift: true), "macOS for Screenshots"), (cmd(21, shift: true), "macOS for Screenshots"),
             (cmd(23, shift: true), "macOS for Screenshots"),
-            (Chord(keyCode: 53), "Merlin for closing or cancelling"), (Chord(keyCode: 36), "Merlin for Send"),
-            (Chord(keyCode: 126), "Merlin for moving through lists"), (Chord(keyCode: 125), "Merlin for moving through lists"),
-            (Chord(keyCode: 51), "Merlin for Move to the Bin"),
+            (Chord(keyCode: 53), "\(AppName.shown) for closing or cancelling"), (Chord(keyCode: 36), "\(AppName.shown) for Send"),
+            (Chord(keyCode: 126), "\(AppName.shown) for moving through lists"), (Chord(keyCode: 125), "\(AppName.shown) for moving through lists"),
+            (Chord(keyCode: 51), "\(AppName.shown) for Move to the Bin"),
         ]
     }()
 

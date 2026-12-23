@@ -288,6 +288,7 @@ final class ClaudeSession: AnswerSession {
         if has(#"rate[ _-]?limit|usage limit|\b429\b|limit (?:reached|exceeded|hit)|(?:hit|reached) (?:your|the) [a-z ]*limit|quota"#) {
             return "You've hit a usage limit for now.\n\n(\(detail))"
         }
+        if Internet.isOff(in: detail) { return "\(Internet.offMessage)\n\n(\(detail))" }
         return detail
     }
 

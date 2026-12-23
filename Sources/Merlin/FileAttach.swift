@@ -13,7 +13,7 @@ enum FileAttach {
         func message(_ name: String) -> String {
             switch self {
             case .tooBig: return "“\(name)” is too big (the limit is \(FileAttach.maxBytes / 1_048_576) MB)."
-            case .unsupported: return "Merlin can't read “\(name)”. Pictures, PDFs, Word and text files work."
+            case .unsupported: return "\(AppName.shown) can't read “\(name)”. Pictures, PDFs, Word and text files work."
             case .empty: return "“\(name)” has no words in it."
             case .locked: return "“\(name)” is locked with a password."
             case .unreadable: return "Couldn't open “\(name)”."

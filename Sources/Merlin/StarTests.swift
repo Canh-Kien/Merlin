@@ -23,14 +23,14 @@ extension FeatureTests {
         library.setStarred(a.id, true)
         check("star: starring doesn't count as new activity", library.chat(a.id)?.updated == beforeUpdated)
 
-        // Sorting: the feed puts starred first and the groups open with "Starred".
+        // Sorting: the feed puts starred first and the groups open with "Bookmarked".
         let items = library.chats.map(FeedItem.init(chat:))
         let ordered = Feed.starredFirst(items.reversed())
         check("star: starred rows lead the list", ordered.first?.ref.id == a.id && ordered.count == 3)
         check("star: the rest keep their order", ordered.dropFirst().map(\.ref.id) == items.reversed().filter { !$0.starred }.map(\.ref.id))
         let groups = Feed.groups(Feed.starredFirst(items))
-        check("star: the first group is Starred", groups.first?.label == "Starred" && groups.first?.items.map(\.ref.id) == [a.id])
-        check("star: no Starred group when nothing is starred", Feed.groups(items.map { var i = $0; i.starred = false; return i }).allSatisfy { $0.label != "Starred" })
+        check("star: the first group is Starred", groups.first?.label == "Bookmarked" && groups.first?.items.map(\.ref.id) == [a.id])
+        check("star: no Starred group when nothing is starred", Feed.groups(items.map { var i = $0; i.starred = false; return i }).allSatisfy { $0.label != "Bookmarked" })
 
         // Protection.
         check("star: a starred chat can't be deleted", !library.delete(chat: a.id) && library.chat(a.id) != nil && library.binned.isEmpty)

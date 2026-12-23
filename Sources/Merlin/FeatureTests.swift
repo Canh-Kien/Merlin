@@ -28,7 +28,7 @@ enum FeatureTests {
         namingChecks(check)
         tableChecks(check)
         chatStarChecks(check)
-        MainActor.assumeIsolated { resizeChecks(check) }
+        MainActor.assumeIsolated { chatSizeChecks(check) }
         themeChecks(check)
         sectorChecks(check)
         librarySettings(check)
