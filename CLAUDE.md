@@ -28,4 +28,5 @@ swift build -c release
 - Commit on `main`. The local history stays private.
 - The GitHub repo is public and takes one squashed commit per publish. Never run a plain `git push` of `main`.
 - Never force-push. Never pull or merge `origin/main` into `main`.
+- Publish each finished, tested change without asking, but only after a check of everything the push adds (text and pictures) for keys, private data and personal details. If anything is unclear, do not push: show the user first.
 - Before a publish: no keys or tokens in the tree, no ignored file tracked, no pictures of real chats, author uses the `users.noreply.github.com` address.
