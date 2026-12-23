@@ -30,3 +30,6 @@ swift build -c release
 - Never force-push. Never pull or merge `origin/main` into `main`.
 - Publish each finished, tested change without asking, but only after a check of everything the push adds (text and pictures) for keys, private data and personal details. If anything is unclear, do not push: show the user first.
 - Before a publish: no keys or tokens in the tree, no ignored file tracked, no pictures of real chats, author uses the `users.noreply.github.com` address.
+- To install and publish a finished, committed change, run `python3 ~/.claude/tools/ship/ship.py go -m "<what changed>"` in the background. It tests, checks for keys, backs up, installs, and pushes one squashed commit. Don't do those steps by hand.
+- If it prints a review list, read every line, open every picture on it, and then run it again with `--seen <ID>`. If anything there is private or unclear, don't: show the user first.
+- Exit code 4 means that another session is shipping. Wait, then run `status`.
