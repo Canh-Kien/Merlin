@@ -212,6 +212,9 @@ if arguments.contains("--tokenbench") { FeatureTests.tokenBench() }
 if let i = arguments.firstIndex(of: "--uishots"), i + 1 < arguments.count { MainActor.assumeIsolated { UIShots.run(directory: arguments[i + 1]) } }
 if let i = arguments.firstIndex(of: "--chromeshots"), i + 1 < arguments.count { MainActor.assumeIsolated { ChromeShots.run(directory: arguments[i + 1]) } }
 if let i = arguments.firstIndex(of: "--orbshots"), i + 1 < arguments.count { MainActor.assumeIsolated { ThinkingOrb.renderShots(to: URL(fileURLWithPath: arguments[i + 1], isDirectory: true)) } }
+// --diagramshots <pictures.json> <dir>: SVGs as the chat draws them. Nothing on screen, no model call.
+if let i = arguments.firstIndex(of: "--diagramlist"), i + 1 < arguments.count { MainActor.assumeIsolated { DiagramTests.list(to: arguments[i + 1], cases: i + 2 < arguments.count ? arguments[i + 2] : nil); exit(0) } }
+if let i = arguments.firstIndex(of: "--diagramshots"), i + 2 < arguments.count { MainActor.assumeIsolated { DiagramTests.render(arguments[i + 1], to: arguments[i + 2]); exit(0) } }
 if arguments.contains("--mathmix") { for (i, m) in MathSheet.mixes(20000).enumerated() { FileHandle.standardError.write(Data("\(i) \(m)\n".utf8)); _ = MathRender.render(m, size: 15, display: i % 2 == 0, dark: true) }; print("mixes ok"); for seed in 1...8 { print("patterns", MathDepth.undercounted(patterns: 20000, seed: UInt64(seed))) }; exit(0) }
 // --mathshots <dir>: every maths and science sign as the chat draws it. Nothing on screen, no model call.
 if let i = arguments.firstIndex(of: "--mathshots"), i + 1 < arguments.count { MainActor.assumeIsolated { MathSheet.render(to: URL(fileURLWithPath: arguments[i + 1], isDirectory: true)); exit(0) } }

@@ -1,6 +1,20 @@
 import AppKit
 
 extension FeatureTests {
+    static let sampleArt = #"""
+        {"title":"Hot tea"}
+        <svg id="cup" viewBox="0 0 800 600">
+          <defs><linearGradient id="blue"><stop stop-color="#4488ff"/><stop offset="1" stop-color="#3366ee"/></linearGradient></defs>
+          <g id="body"><rect x="200" y="100" width="400" height="400" fill="url(#blue)"/></g>
+          <g id="tea"><rect x="250" y="150" width="300" height="60" fill="#aa5500"/></g>
+          <circle cx="700" cy="300" r="40" fill="#fff"/>
+        </svg>
+        <svg id='drop' viewBox='0 0 100 100'><g id='d'><circle cx='50' cy='50' r='40' fill='#0ff'/></g></svg>
+        {"say":"A cup.","do":[{"show":"picture","id":"c","svg":"cup","parts":["body"]}]}
+        {"say":"With tea.","do":[{"change":"c","add":["tea"]},{"change":"c","focus":["tea"]}]}
+        {"say":"Look closer.","do":[{"change":"c","focus":[],"zoom":2},{"show":"path","id":"way","points":[[0,0],[2,1]]},{"show":"picture","id":"d","svg":"drop","at":[0,0]},{"move":"d","along":"way","for":2}]}
+        """#
+
     static let sampleFilm = #"""
         {"title":"Areas grow"}
         {"say":"A square with side x has the area x squared.","do":[{"show":"rect","id":"sq","at":[-3,0.4],"w":3,"h":3,"fill":0.3,"color":"blue"},{"show":"math","id":"m","tex":"\frac{x^2}{1} \times 1","at":[-3,0.4]}]}
@@ -39,6 +53,58 @@ extension FeatureTests {
         let wild = Film(#"{"say":"x","do":[{"show":"circle","r":1e300,"at":[1e9,2]},{"show":"text","text":"a","size":-4,"for":-3},{"show":"axes","id":"a","x":[1,1],"y":[0,0]},{"show":"plot","on":"a","y":"1/x"}]}"#)
         check("film: wild numbers stay in bounds and can be drawn", wild.beats.count == 1 && wild.stage(beat: 0, at: 9).allSatisfy { $0.radius <= 12 && $0.size >= 0.2 } && FilmShots.frame(wild, beat: 0, at: 9) != nil)
         check("film: nothing to read gives no scene", Film("sorry").beats.isEmpty && Film("").stage(beat: 0, at: 0).isEmpty)
+
+        // Drawn pictures.
+        let cupFilm = Film(sampleArt)
+        check("film: a picture stands before the scenes, with quotes and line breaks of its own", cupFilm.beats.count == 3 && cupFilm.title == "Hot tea" && Set(cupFilm.art.keys) == ["cup", "drop"] && !cupFilm.spoken.contains("svg"))
+        check("film: 100 units are 1 on the stage, and nothing is larger than the stage", cupFilm.art["cup"]?.size == CGSize(width: 8, height: 6) && cupFilm.art["drop"]?.size == CGSize(width: 1, height: 1)
+              && FilmArt("<svg viewBox='0 0 9000 700'></svg>").size.width == 14.8 && FilmArt("<svg viewBox='0 0 nan 0'></svg>").size.height == 7)
+        let cup = { (beat: Int, t: Double) in cupFilm.stage(beat: beat, at: t).first { $0.id == "c" } }
+        check("film: only the parts it names, then more, then one in the light", cup(0, 99)?.seen["body"] == 1 && cup(0, 99)?.seen["tea"] == 0 && cup(1, 0.5)?.seen["tea"] == 0.5
+              && cup(1, 99)?.light["tea"] == 1 && cup(1, 99)?.light["body"] == FilmThing.dim && cup(2, 99)?.light["body"] == 1 && cup(2, 99)?.zoom == 2)
+        check("film: a thing runs along a path, half-way at half its length", cupFilm.stage(beat: 2, at: 99).first { $0.id == "d" }.map { near($0.at.x, 2) && near($0.at.y, 1) } == true
+              && FilmThing(["show": "path", "points": [[0, 0], [2, 0], [2, 2]]], id: "p")?.point(along: 0.5) == CGPoint(x: 2, y: 0))
+        check("film: a picture that is not there is no thing", Film(#"{"say":"a","do":[{"show":"picture","id":"x","svg":"none"}]}"#).stage(beat: 0, at: 9).isEmpty)
+        let open = Film("<svg id=\"a\" viewBox=\"0 0 10 10\"><g id=\"x\">\n{\"say\":\"One.\"}\n{\"say\":\"Two.\"}")
+        check("film: a picture that never ends does not take the scenes along", open.beats.count == 2)
+        let split = FilmArt.split(cupFilm.art["cup"]!.svg)
+        check("film: one layer for each part, with the shared colours in all", split.map(\.name) == ["body", "tea", ""] && split.allSatisfy { $0.svg.contains("linearGradient") && $0.svg.components(separatedBy: "display:none").count == 3 })
+        check("film: a group round everything is opened", FilmArt.split("<svg viewBox='0 0 10 10'><g><g id='a'><path d='M0 0'/></g><g id='b'><path d='M0 0'/></g></g></svg>").map(\.name) == ["a", "b"])
+        check("film: nothing in a picture reaches out", FilmArt.split("<svg viewBox='0 0 10 10'><script>x</script><g id='a' onclick='x'><image href='https://a.b/c.png'/></g></svg>").allSatisfy { !$0.svg.contains("https") && !$0.svg.contains("script") && !$0.svg.contains("onclick") })
+        FilmShots.load(cupFilm)
+        let layers = cupFilm.art["cup"]?.layers ?? []
+        check("film: its layers are drawn without paper, and cut to size", layers.map(\.name) == ["body", "tea", ""] && layers[0].box.width < 0.6 && abs(layers[0].box.minX - 0.25) < 0.02 && layers[0].image.width < 900) // (half of 800 points, on a Retina screen)
+        func pixel(_ beat: Int, _ t: Double, _ x: Double, _ y: Double) -> NSColor? {
+            FilmShots.frame(cupFilm, beat: beat, at: t, width: 640).flatMap { NSBitmapImageRep(cgImage: $0).colorAt(x: Int((x + 8) * 40), y: Int((4.5 - y) * 40)) }
+        }
+        check("film: the picture stands on the dark stage where it should", (pixel(0, 99, 0, 0.6)?.blueComponent ?? 0) > 0.6 && (pixel(0, 99, -3.5, 0.6)?.brightnessComponent ?? 1) < 0.15)
+
+        let whole = "<film>\n\(sampleArt)\n</film>\nLook again at the tea.", script = sampleArt.trimmingCharacters(in: .whitespacesAndNewlines)
+        check("film: in an answer it is one piece, pictures and all", Answer.pieces(whole) == [.film(script, done: true), .text("\nLook again at the tea.")])
+        check("film: while its pictures are written, no code and no picture shows", stride(from: 8, to: whole.count - 40, by: 23).allSatisfy { n in
+            Answer.pieces(String(whole.prefix(n)), hidePartial: true).allSatisfy { if case .film(_, false) = $0 { return true } else { return false } }
+        })
+        check("film: search, cards and later questions get its words only", [Answer.plainText(whole), Drawing.withoutPictures(whole)].allSatisfy { $0.contains("With tea.") && $0.contains("Look again") && !$0.contains("<") && !$0.contains("{") })
+        check("film: kept, it still has its pictures", Film(Answer.pieces(Answer.plainText(whole, keepCovers: true)).compactMap { if case .film(let s, _) = $0 { return s } else { return nil } }.first ?? "").art.count == 2)
+        let quiet = UserDefaults(suiteName: "merlin.film.test.art")!
+        defer { quiet.removePersistentDomain(forName: "merlin.film.test.art") }
+        let art = FilmPlayer(cupFilm, store: quiet)
+        art.setMuted(true)
+        func settle(_ p: FilmPlayer) { let end = Date().addingTimeInterval(10); while !p.ready, Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) } }
+        art.play()
+        settle(art)
+        art.pause()
+        art.unload()
+        let gone = !art.ready && cupFilm.art["cup"]?.layers == nil
+        art.go(to: 1)
+        settle(art)
+        check("player: a paused video that gave its pictures back draws them again", gone && art.ready && cupFilm.art["cup"]?.layers?.count == 3 && !art.playing)
+
+        // The pace.
+        let calm = Film(#"{"say":"It costs 3.5 pounds. Why is that?","pause":1.5,"slow":true,"do":[{"show":"dot"}]}"#).beats[0]
+        let brisk = Film(#"{"say":"It costs 3.5 pounds. This is why.","do":[{"show":"dot"}]}"#).beats[0]
+        check("pace: one sentence after the other, and 3.5 stays whole", calm.sentences.map(\.text) == ["It costs 3.5 pounds.", "Why is that?"] && calm.sentences[0].start == Film.lead(calm.actions) && calm.sentences[1].start > 1.5)
+        check("pace: a question gets time to think", calm.rest == 2.5 && brisk.rest == 0.6 && calm.length > brisk.length + 1.9)
 
         // In an answer.
         let answer = "<film>\n\(sampleFilm)\n</film>\nLook again at the square."

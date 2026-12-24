@@ -108,6 +108,7 @@ enum Drawing {
     /// The text with each picture as a few words, for prompts, search and copying: "[Picture: A cat with a heart]".
     static func withoutPictures(_ text: String) -> String {
         guard text.range(of: "<svg", options: .caseInsensitive) != nil else { return text }
+        if Answer.pieces(text).contains(where: { if case .film = $0 { return true } else { return false } }) { return Answer.plainText(text) } // (a video's pictures belong to its script)
         return parts(text).map { part in
             switch part {
             case .prose(let t): return t
@@ -224,11 +225,12 @@ enum Drawing {
     }
 
     /// The page the picture is drawn on. The policy lets nothing load, whatever `clean` may have missed.
-    static func page(_ cleaned: String) -> String {
+    /// `clear`: no paper under it (for a picture in a video).
+    static func page(_ cleaned: String, clear: Bool = false) -> String {
         """
         <!doctype html><html><head><meta charset="utf-8">\
         <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">\
-        <style>html,body{margin:0;background:#fff;overflow:hidden}body{font-family:system-ui}\
+        <style>html,body{margin:0;background:\(clear ? "transparent" : "#fff");overflow:hidden}body{font-family:system-ui}\
         body>svg{display:block;width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important}\
         *{animation:none!important;transition:none!important}</style></head><body>\(cleaned)</body></html>
         """
@@ -252,9 +254,12 @@ enum Drawing {
 /// (NSImage reads SVG too, but loses arrowheads, fonts and shadows.)
 @MainActor
 final class DrawingRenderer {
-    static let shared = DrawingRenderer()
+    static let shared = DrawingRenderer(clear: false)
+    /// Without paper, and without a cache: the layers of the pictures in a video (`FilmArt` keeps those).
+    static let clear = DrawingRenderer(clear: true)
+    private let isClear: Bool
     /// The longest side in points. The picture has the screen's pixels, so twice that on a Retina display.
-    static let side: CGFloat = 900
+    nonisolated static let side: CGFloat = 900
 
     private let cache = NSCache<NSString, NSImage>()
     private var running: [String: Task<NSImage?, Never>] = [:]
@@ -263,19 +268,22 @@ final class DrawingRenderer {
     private let loader = PageLoader() // for as long as there is a web view: it refuses every other page
     private var idle: Task<Void, Never>?
 
-    private init() { cache.countLimit = 12 }
+    private init(clear: Bool) {
+        isClear = clear
+        cache.countLimit = 12
+    }
 
     func cached(_ svg: String) -> NSImage? { cache.object(forKey: svg as NSString) }
 
     /// Nil when it can't be drawn (the caller shows the code instead).
-    func image(for svg: String) async -> NSImage? {
+    func image(for svg: String, side: CGFloat = DrawingRenderer.side) async -> NSImage? {
         if let done = cached(svg) { return done }
         if let task = running[svg] { return await task.value }
         let before = last
         let task = Task<NSImage?, Never> { [weak self] in
             _ = await before?.value
-            let image = await self?.draw(svg)
-            if let image { self?.cache.setObject(image, forKey: svg as NSString) }
+            let image = await self?.draw(svg, side)
+            if let image, self?.isClear == false { self?.cache.setObject(image, forKey: svg as NSString) }
             self?.running[svg] = nil
             return image
         }
@@ -284,17 +292,18 @@ final class DrawingRenderer {
         return await task.value
     }
 
-    private func draw(_ svg: String) async -> NSImage? {
+    private func draw(_ svg: String, _ side: CGFloat) async -> NSImage? {
         guard let cleaned = Drawing.clean(svg) else { return nil }
         idle?.cancel()
         let aspect = Drawing.aspect(svg)
-        let size = aspect >= 1 ? CGSize(width: Self.side, height: (Self.side / aspect).rounded()) : CGSize(width: (Self.side * aspect).rounded(), height: Self.side)
+        let size = aspect >= 1 ? CGSize(width: side, height: (side / aspect).rounded()) : CGSize(width: (side * aspect).rounded(), height: side)
         let view = web ?? Self.makeWebView()
+        if isClear { view.setValue(false, forKey: "drawsBackground") }
         web = view
         view.navigationDelegate = loader
         view.frame = CGRect(origin: .zero, size: size)
         var image: NSImage?
-        if await loader.load(Drawing.page(cleaned), in: view) {
+        if await loader.load(Drawing.page(cleaned, clear: isClear), in: view) {
             image = await loader.snapshot(of: view)
             if image == nil { web = nil }
         } else {

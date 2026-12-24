@@ -152,7 +152,7 @@ struct FilmColour: Equatable {
 
 /// One thing on the stage.
 struct FilmThing: Equatable, Identifiable {
-    enum Kind: String { case text, math, line, arrow, path, circle, dot, rect, axes, plot, area }
+    enum Kind: String { case text, math, line, arrow, path, circle, dot, rect, axes, plot, area, picture }
 
     var id: String
     var kind: Kind
@@ -185,6 +185,10 @@ struct FilmThing: Equatable, Identifiable {
     /// Changing into another curve: the other one, and how far along (0 to 1).
     var other: FilmFormula?
     var mix: Double = 0
+    // A picture: which one, how large, which layers are there, and which are dimmed.
+    var art: FilmArt?
+    var zoom: Double = 1
+    var seen = FilmLights(), light = FilmLights()
     // What the film does with it right now.
     var drawn: Double = 1
     var glow: Double = 0
@@ -198,7 +202,7 @@ struct FilmThing: Equatable, Identifiable {
         return a + (other(at) - a) * mix
     }
 
-    init?(_ d: [String: Any], id: String) {
+    init?(_ d: [String: Any], id: String, art: [String: FilmArt] = [:]) {
         guard let name = d["show"] as? String, let kind = Kind(rawValue: name == "tex" ? "math" : name == "polygon" ? "path" : name) else { return nil }
         self.id = id
         self.kind = kind
@@ -208,6 +212,9 @@ struct FilmThing: Equatable, Identifiable {
         case .area: fill = 0.3
         case .dot: (radius, fill) = (0.12, 1)
         case .math: size = 0.75
+        case .picture:
+            at = CGPoint(x: 0, y: 0.6) // the middle of the free stage
+            self.art = (d["svg"] as? String).flatMap { art[$0] } ?? art[id] ?? (art.count == 1 ? art.first?.value : nil)
         default: break
         }
         set(d)
@@ -216,6 +223,7 @@ struct FilmThing: Equatable, Identifiable {
         case .path: if points.count < 2 { return nil }
         case .plot, .area: if formula == nil { return nil }
         case .line, .arrow: if from == to { return nil }
+        case .picture: if self.art == nil { return nil }
         default: break
         }
     }
@@ -244,7 +252,14 @@ struct FilmThing: Equatable, Identifiable {
         if let v = d["dashed"] as? Bool { dashed = v }
         if let v = limit(number("opacity"), 0, 1) { opacity = v }
         if let v = d["on"] as? String { on = v }
-        if kind == .axes {
+        if kind == .picture {
+            func names(_ key: String) -> [String]? { (d[key] as? String).map { [$0] } ?? (d[key] as? [Any])?.compactMap { $0 as? String } }
+            if let v = limit(number("zoom"), 0.1, 6) { zoom = v } else if let v = limit(number("w", "width"), 0.1, 60), let art { zoom = v / art.size.width }
+            if let v = names("parts") { seen = v.isEmpty || v == ["all"] ? FilmLights() : .only(v, others: 0) }
+            for v in names("add") ?? [] { if v == "all" { seen = FilmLights() } else { seen.own[v] = 1 } }
+            for v in names("remove") ?? [] { seen.own[v] = 0 }
+            if let v = names("focus") { light = v.isEmpty || v == ["all"] ? FilmLights() : .only(v, others: Self.dim) }
+        } else if kind == .axes {
             if let v = Film.range(d["x"]) { x = v }
             if let v = Film.range(d["y"]) { y = v }
             if let v = d["xlabel"] as? String { xLabel = String(v.prefix(40)) }
@@ -254,6 +269,9 @@ struct FilmThing: Equatable, Identifiable {
             if let v = d["y"] as? String, let f = FilmFormula(v) { formula = f } else if let v = Film.number(d["y"]), let f = FilmFormula("\(v)") { formula = f }
         }
     }
+
+    /// How much is left of a layer that is not looked at.
+    static let dim = 0.22
 
     /// On the way from `a` to `b` (the same thing with other properties).
     static func between(_ a: FilmThing, _ b: FilmThing, _ p: Double) -> FilmThing {
@@ -273,6 +291,9 @@ struct FilmThing: Equatable, Identifiable {
         out.fill = mid(a.fill, b.fill)
         out.line = mid(a.line, b.line)
         out.opacity = mid(a.opacity, b.opacity) * (a.words == b.words ? 1 : abs(1 - 2 * p))
+        out.zoom = mid(a.zoom, b.zoom)
+        out.seen = .between(a.seen, b.seen, p)
+        out.light = .between(a.light, b.light, p)
         out.colour = FilmColour(r: mid(a.colour.r, b.colour.r), g: mid(a.colour.g, b.colour.g), b: mid(a.colour.b, b.colour.b))
         if let s = a.span, let e = b.span, s.count == 2, e.count == 2 { out.span = [mid(s[0], e[0]), mid(s[1], e[1])] }
         if a.x.count == 3, b.x.count == 3 { out.x = [mid(a.x[0], b.x[0]), mid(a.x[1], b.x[1]), out.x[2]] }
@@ -294,7 +315,7 @@ struct Film: Equatable {
         enum Work: Equatable {
             case show(FilmThing)
             case move(String, CGPoint)
-            /// Along a plot, from one x to another.
+            /// Along a plot, from one x to another; or along a path, from one part of its length (0 to 1) to another.
             case follow(String, String, Double, Double)
             /// The new properties, as the script wrote them.
             case change(String, String)
@@ -312,14 +333,50 @@ struct Film: Equatable {
         var actions: [Action]
         /// When the last movement ends.
         var motion: Double
-        /// About how long it takes: the longer of the movement and the words.
-        var length: Double
+        /// Harder to follow: the voice takes its time.
+        var slow = false
+        /// Extra time to think, after the words.
+        var pause: Double = 0
+        /// The sentences, said one by one with a breath between them, and about when each begins.
+        var sentences: [(text: String, start: Double)] = []
+        /// About how long it takes: the longer of the movement and the words, and the rest after them.
+        var length: Double = 1
+
+        /// The stillness before the next scene: time to take in what was said.
+        var rest: Double { (say.hasSuffix("?") ? 1 : 0.6) + pause }
+
+        static func == (a: Beat, b: Beat) -> Bool { a.say == b.say && a.actions == b.actions && a.motion == b.motion && a.slow == b.slow && a.pause == b.pause }
+
+        init(say: String, actions: [Action], motion: Double, slow: Bool, pause: Double) {
+            (self.say, self.actions, self.motion, self.slow, self.pause) = (say, actions, motion, slow, pause)
+            var at = Film.lead(actions)
+            for text in Film.sentences(say) {
+                sentences.append((text, at))
+                at += Film.speech(text) * (slow ? 1.13 : 1) + Film.breath
+            }
+            length = max(motion + 0.4, (sentences.isEmpty ? 0 : at - Film.breath) + rest, 1)
+        }
+    }
+
+    /// Between two sentences.
+    static let breath = 0.35
+    /// The picture begins to move first, then the voice says what it means.
+    static func lead(_ actions: [Action]) -> Double { actions.isEmpty ? 0.1 : 0.45 }
+
+    static func sentences(_ say: String) -> [String] {
+        var out: [String] = []
+        say.enumerateSubstrings(in: say.startIndex..., options: .bySentences) { s, _, _, _ in
+            if let s = s?.trimmingCharacters(in: .whitespacesAndNewlines), !s.isEmpty { out.append(s) }
+        }
+        return out.isEmpty && !say.isEmpty ? [say] : out
     }
 
     var title = ""
     var beats: [Beat] = []
     /// What is on the stage when each beat begins.
     private(set) var starts: [[FilmThing]] = []
+    /// Its drawn pictures.
+    private(set) var art: [String: FilmArt] = [:]
 
     var length: Double { beats.reduce(0) { $0 + $1.length } }
     /// All the words, for search, copies and a chat's next session.
@@ -330,16 +387,18 @@ struct Film: Equatable {
     /// Reads a script. A line that can't be read is left out; the rest still plays.
     init(_ script: String) {
         var made = 0
-        for line in script.split(whereSeparator: \.isNewline) {
+        let (art, lines) = FilmArt.take(from: script)
+        self.art = art
+        for line in lines.split(whereSeparator: \.isNewline) {
             guard let d = Self.object(String(line)) else { continue }
             if title.isEmpty, let t = d["title"] as? String { title = String(t.prefix(120)) }
             guard d["say"] != nil || d["do"] != nil, beats.count < Self.maxBeats else { continue }
             var actions: [Action] = [], end = 0.0, last = 0.0
             for step in ((d["do"] as? [Any]) ?? []).prefix(Self.maxActions).compactMap({ $0 as? [String: Any] }) {
                 made += 1
-                guard let work = Self.work(step, number: made) else { continue }
+                guard let work = Self.work(step, number: made, art: art) else { continue }
                 let usual: Double = switch work {
-                case .show(let thing): thing.isWords || thing.kind == .dot ? 0.7 : 1.1
+                case .show(let thing): thing.kind == .picture ? 1.8 : thing.isWords || thing.kind == .dot ? 0.7 : 1.1
                 case .hide: 0.5
                 case .follow: 2.5
                 default: 1
@@ -352,7 +411,7 @@ struct Film: Equatable {
             }
             let say = String(((d["say"] as? String) ?? "").prefix(600)).trimmingCharacters(in: .whitespacesAndNewlines)
             guard !say.isEmpty || !actions.isEmpty else { continue }
-            beats.append(Beat(say: say, actions: actions, motion: end, length: max(end + 0.4, Self.speech(say) + 0.5, 1)))
+            beats.append(Beat(say: say, actions: actions, motion: end, slow: d["slow"] as? Bool ?? false, pause: min(max(Self.number(d["pause"]) ?? 0, 0), 4)))
         }
         var stage: [FilmThing] = []
         for beat in beats {
@@ -371,11 +430,14 @@ struct Film: Equatable {
         return Double(words) / 2.6
     }
 
-    private static func work(_ d: [String: Any], number: Int) -> Action.Work? {
+    private static func work(_ d: [String: Any], number: Int, art: [String: FilmArt]) -> Action.Work? {
         func names(_ v: Any?) -> [String] { (v as? String).map { [$0] } ?? (v as? [Any])?.compactMap { $0 as? String } ?? [] }
-        if d["show"] != nil { return FilmThing(d, id: d["id"] as? String ?? "thing \(number)").map { .show($0) } }
+        if d["show"] != nil { return FilmThing(d, id: d["id"] as? String ?? "thing \(number)", art: art).map { .show($0) } }
         if let id = d["move"] as? String {
-            if let plot = d["along"] as? String, let x = Self.range(d["x"]) { return .follow(id, plot, x[0], x[1]) }
+            if let plot = d["along"] as? String {
+                let x = Self.range(d["x"]) ?? [0, 1]
+                return .follow(id, plot, x[0], x[1])
+            }
             return Self.point(d["to"]).map { .move(id, $0) }
         }
         if let id = d["change"] as? String {
@@ -418,10 +480,14 @@ struct Film: Equatable {
                 let from = thing.middle, dx = (to.x - from.x) * jump, dy = (to.y - from.y) * jump
                 stage[k].shift(dx, dy)
             case .follow(let id, let plot, let a, let b):
-                guard let k = stage.firstIndex(where: { $0.id == id }), let curve = stage.first(where: { $0.id == plot }),
-                      let axes = stage.first(where: { $0.id == curve.on && $0.kind == .axes }) else { continue }
-                let x = a + (b - a) * jump, y = curve.value(x)
-                if y.isFinite { stage[k].at = axes.place(x, y) }
+                guard let k = stage.firstIndex(where: { $0.id == id }), let curve = stage.first(where: { $0.id == plot }) else { continue }
+                let x = a + (b - a) * jump
+                var goal: CGPoint?
+                if let axes = stage.first(where: { $0.id == curve.on && $0.kind == .axes }) {
+                    let y = curve.value(x)
+                    if y.isFinite { goal = axes.place(x, y) }
+                } else { goal = curve.point(along: x) }
+                if let goal { stage[k].shift(goal.x - stage[k].middle.x, goal.y - stage[k].middle.y) }
             case .change(let id, let new):
                 guard let k = stage.firstIndex(where: { $0.id == id }), let d = (try? JSONSerialization.jsonObject(with: Data(new.utf8))) as? [String: Any] else { continue }
                 var goal = stage[k]
@@ -505,6 +571,38 @@ extension FilmThing {
             return CGPoint(x: ((xs.min() ?? 0) + (xs.max() ?? 0)) / 2, y: ((ys.min() ?? 0) + (ys.max() ?? 0)) / 2)
         default: return at
         }
+    }
+
+    /// The point after this part (0 to 1) of the length of a path, a line or a circle.
+    func point(along part: Double) -> CGPoint? {
+        let part = min(max(part, 0), 1)
+        var way: [CGPoint]
+        switch kind {
+        case .line, .arrow: way = [from, to]
+        case .circle: return CGPoint(x: at.x + radius * sin(2 * .pi * part), y: at.y + radius * cos(2 * .pi * part)) // from the top, clockwise
+        case .path:
+            way = smooth && points.count > 2 ? [points[0]] : points
+            let n = points.count
+            if smooth, n > 2 { // the same curve as the painter's
+                func p(_ i: Int) -> CGPoint { closed ? points[(i + n) % n] : points[min(max(i, 0), n - 1)] }
+                for i in 0..<(closed ? n : n - 1) {
+                    let a = p(i - 1), b = p(i), c = p(i + 1), d = p(i + 2)
+                    let u = CGPoint(x: b.x + (c.x - a.x) / 6, y: b.y + (c.y - a.y) / 6), v = CGPoint(x: c.x - (d.x - b.x) / 6, y: c.y - (d.y - b.y) / 6)
+                    for s in 1...8 {
+                        let t = Double(s) / 8, k = 1 - t, w = (k * k * k, 3 * k * k * t, 3 * k * t * t, t * t * t)
+                        way.append(CGPoint(x: w.0 * b.x + w.1 * u.x + w.2 * v.x + w.3 * c.x, y: w.0 * b.y + w.1 * u.y + w.2 * v.y + w.3 * c.y))
+                    }
+                }
+            } else if closed { way.append(points[0]) }
+        default: return nil
+        }
+        let lengths = zip(way, way.dropFirst()).map { hypot($1.x - $0.x, $1.y - $0.y) }
+        var left = lengths.reduce(0, +) * part
+        for (i, length) in lengths.enumerated() {
+            if left <= length, length > 0 { return CGPoint(x: way[i].x + (way[i + 1].x - way[i].x) * left / length, y: way[i].y + (way[i + 1].y - way[i].y) * left / length) }
+            left -= length
+        }
+        return way.last
     }
 
     mutating func shift(_ dx: Double, _ dy: Double) {

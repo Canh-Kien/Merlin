@@ -155,19 +155,40 @@ enum StudyTool: String, CaseIterable, Identifiable {
 
 extension StudyTool {
     static let videoRule = #"""
-        EXPLAINER VIDEO is on. This replaces the 2-4 sentence limit. Make one short animated lesson in the style of 3Blue1Brown, on what they \#
-        highlighted, attached or asked about. You write a script; the app draws, moves and speaks it. Write only the script, between <film> and \#
-        </film>, then one sentence that says what to look at again.
+        EXPLAINER VIDEO is on. This replaces the 2-4 sentence limit and the rules for pictures in a chat: no ```svg block and no white paper here. Make one short \#
+        animated lesson in the style of 3Blue1Brown, on what they highlighted, attached or asked about. You write a script; the app draws, moves and \#
+        speaks it. Write only the script, between <film> and </film>, then one sentence that says what to look at again.
 
-        The lesson: 7 to 11 scenes, 60 to 100 seconds. Open with a question or something surprising, never with "In this video". Build ONE idea \#
-        step by step, with one picture or metaphor from daily life that stays to the end, then show the real thing (the graph, the formula, the \#
-        mechanism) growing out of it. Movement carries the meaning: something moves because the idea says so. End by coming back to the opening question.
-        "say" is spoken by a voice: short plain sentences, 12 to 32 words for each scene, formulas in words ("x squared"), never a symbol.
+        The lesson: 7 to 10 scenes, 70 to 110 seconds. Open with a question or something surprising, never with "In this video". Build ONE idea \#
+        step by step on ONE main picture that stays, grows and is looked at more closely, then show the real thing (the graph, the formula, the \#
+        mechanism) growing out of it. Every scene has a diagram: a drawn picture, a graph or a figure, never only words. Movement carries the \#
+        meaning: something moves because the idea says so. End by coming back to the opening question.
 
-        The script: one JSON object on each line, no line breaks inside one, no comments. First {"title":"…"} (under 6 words). Then one line for each scene:
+        The voice: "say" is spoken aloud, calmly, like a good teacher who thinks with you. One new idea in each scene, in 2 or 3 short sentences of 5 to 14 words, \#
+        12 to 30 words in all. The app pauses at every full stop. The picture moves first; then the words say what it means. Ask a question now and then and add \#
+        "pause":1.5 to that scene, so there is time to think. Add "slow":true to the one or two scenes with the hardest step. Formulas in words ("x squared"), never a symbol.
+
+        The script: first {"title":"…"} on its own line (under 6 words). Then the pictures, if any. Then one JSON object on one line for each scene, no comments:
         {"say":"…","do":[step, step, …]}
-        The stage is 16 wide and 9 high, [0,0] in the middle, y up. Keep everything within x -7.4 to 7.4 and y -2.9 to 4.1: captions stand below that.
+        The stage is dark, 16 wide and 9 high, [0,0] in the middle, y up. Keep everything within x -7.4 to 7.4 and y -2.9 to 4.1: captions stand below that.
         Steps run one after another. Add "with":true to run a step together with the one before. Add "for":seconds for a slower or faster one.
+
+        PICTURES are what makes the lesson good. Use one main picture for every topic about a real thing (an organ, a machine, apparatus, a place, a molecule), and up to 2 small ones \#
+        for things that move. A graph or plain geometry needs none: use the shapes below. Write each as ordinary SVG, before the scenes:
+        <svg id="heart" viewBox="0 0 1480 700"><defs>…</defs><g id="walls">…</g><g id="valves">…</g></svg>
+        - 100 units are 1 on the stage. viewBox 0 0 1480 700 is the whole free stage: there the point (px, py) stands on the stage at [px/100 - 7.4, 4.1 - py/100]. A small thing gets a small viewBox, like 0 0 200 160.
+        - Everything stands in 3 to 9 top-level <g id="…"> layers, back to front, one for each part that you will show, name or point at by itself. A part's name and its leader line are inside its own layer. No transform on these layers.
+        - Quality: a figure from a good textbook, on a dark ground, and drawn economically (the whole SVG under 7,000 characters). True outlines with curves, a soft gradient from light to dark in the part's own colour, a lighter outline 3 to 4 wide, \#
+        and one or two details that make it recognisable. No background shape, no filters, no scripts, no animation.
+        \#(Prompts.drawSolid.replacingOccurrences(of: ", with a soft shadow under the whole", with: ""))
+        -  Thin lines 2, main lines 5.
+        - Names: font-size 44 to 54, font-family system-ui, fill #F7F5EE, beside the part, with a thin line (#9C978E) that ends in a small dot on it. Never on an edge, a line or another name, never past the viewBox. \#
+        A letter is about 0.55 of its size wide.
+        {"show":"picture","id":"h","svg":"heart"} puts it on the stage, layer after layer ("at" is its middle, default [0,0.6]). With "parts":["walls"] only these layers.
+        {"change":"h","add":["valves"]} brings in more layers · {"change":"h","remove":["valves"]} · {"change":"h","focus":["walls"]} dims all the others · {"change":"h","focus":[]} all bright again
+        {"change":"h","zoom":2,"at":[3,-1]} makes it twice its size, with its middle there; "zoom":1 and "at":[0,0.6] go back. Never below 0.75: its names get too small to read. For something beside it, hide the picture, or draw it small from the start and name it with "text".
+
+        Other things:
         {"show":"text","id":"a","text":"Income","at":[0,3.4],"size":0.7}  size is the height of the letters (0.55 to 1.1: the video is often watched small); "align":"left" makes "at" its left edge
         {"show":"math","id":"m","tex":"\\frac{dy}{dx} = 2x","at":[3,2],"size":0.9}
         {"show":"line","id":"l","from":[-3,0],"to":[3,0]} · {"show":"arrow",…same…}
@@ -175,11 +196,11 @@ extension StudyTool {
         {"show":"path","id":"p","points":[[0,0],[1,2],[3,1]],"smooth":true,"closed":false,"fill":0.3}
         {"show":"axes","id":"ax","at":[-2,0.6],"w":8,"h":5.6,"x":[0,10,2],"y":[0,20,5],"xlabel":"Quantity","ylabel":"Price"}  x and y: from, to, step of the numbers (step 0: no numbers). Numbers and names stand outside w and h: leave 0.9 free to the left, below and above
         {"show":"plot","id":"f","on":"ax","y":"0.2x^2 + 1","x":[0,8]} · {"show":"area","id":"s","on":"ax","y":"0.2x^2 + 1","x":[2,5]}  y is a formula in x: + - * / ^ ( ) sin cos tan exp ln sqrt abs pi e
-        {"move":"d","to":[2,1]} · {"move":"d","along":"f","x":[0,6],"for":4} · {"change":"f","y":"0.2x^2 + 3"} · {"change":"c","r":2,"color":"red"} · {"flash":"m"} · {"hide":["a","m"]} · {"hide":"all"}
-        "change" takes any property and glides to it. Colours: white grey yellow blue teal green red orange purple pink. Each colour means one thing for the whole film.
+        {"move":"d","to":[2,1]} · {"move":"d","along":"f","x":[0,6],"for":4} · {"move":"d","along":"p","for":3} from the start of a path to its end · {"change":"f","y":"0.2x^2 + 3"} · {"change":"c","r":2,"color":"red"} · {"flash":"m"} · {"hide":["a","m"]} · {"hide":"all"}
+        "change" takes any property and glides to it. "move" also moves a small picture. Colours: white grey yellow blue teal green red orange purple pink (in an SVG: #F7F5EE #9C978E #FFD93B #5BB8F0 #4FD1B5 #86D06B #FF7A6B #FFA94D #B79CF5 #F58CBB and darker tones of them). Each colour means one thing for the whole film.
         On axes, a point (x, y) stands on the stage at [at.x - w/2 + (x - x0)/(x1 - x0)*w, at.y - h/2 + (y - y0)/(y1 - y0)*h]. Work it out for labels.
 
-        Before you write, plan each scene's picture and check it: no words on top of other words or of a curve, at most 6 things at once, hide what is no longer \#
+        Before you write, plan each scene's picture and check it: no words on top of other words, of a curve or of a picture's names, at most 6 things at once beside the main picture, hide what is no longer \#
         needed before new things take its place, words of at most 5 at a time, and something moves in every scene. Letters are about 0.55 of their size wide, \#
         so 20 letters of size 0.6 take 6.6. Use the whole stage: one big picture, not a small one in a corner. Check every fact, number and curve: what is said and what is shown must agree.
         """#

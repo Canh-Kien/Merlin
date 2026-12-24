@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import SwiftUI
 
 /// Pictures of an explainer video, drawn without a window: to check a script by eye.
@@ -9,6 +10,16 @@ enum FilmShots {
         let renderer = ImageRenderer(content: view)
         renderer.scale = 1
         return renderer.cgImage
+    }
+
+    /// Draws the film's pictures and waits for them.
+    static func load(_ film: Film) {
+        var done = film.art.isEmpty
+        Task {
+            for art in film.art.values { await art.load() }
+            done = true
+        }
+        while !done { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
     }
 
     /// Each scene half-way through its movement and at its end, on one sheet, two scenes in a row.
@@ -39,6 +50,14 @@ enum FilmShots {
         MerlinFonts.register()
         let film = Film((try? String(contentsOfFile: script, encoding: .utf8)) ?? "")
         print("“\(film.title)”: \(film.beats.count) scenes, \(FilmControls.clock(film.length))")
+        load(film)
+        for (id, art) in film.art { print("picture \(id): \(art.size.width) x \(art.size.height), layers \((art.layers ?? []).map(\.name))") }
+        if CommandLine.arguments.contains("speed"), let b = film.beats.indices.max(by: { film.starts[$0].count < film.starts[$1].count }) {
+            let begin = Date()
+            for k in 0..<60 { _ = frame(film, beat: b, at: film.beats[b].motion * Double(k) / 60, width: 1440) }
+            print(String(format: "one frame, 1440 wide: %.1f ms", Date().timeIntervalSince(begin) * 1000 / 60))
+        }
+        if CommandLine.arguments.contains("movie") { movie(film, out) }
         if CommandLine.arguments.contains("play") { play(film) }
         if CommandLine.arguments.contains("window") { window(film, out) }
         for (i, beat) in film.beats.enumerated() where CommandLine.arguments.contains("large") {
@@ -48,6 +67,56 @@ enum FilmShots {
         }
         let ok = sheet(film, to: out.appendingPathComponent("frames.png"))
         exit(ok ? 0 : 1)
+    }
+
+    /// The film with its voice, as frames (`frames.rgba`, 1280 x 720, 24 a second) and sound (`voice.f32`, one channel), with the
+    /// player's own times. No window and no sound from the speakers. ffmpeg makes a file of the two.
+    private static func movie(_ film: Film, _ out: URL) -> Never {
+        let speaker = AVSpeechSynthesizer(), rate = 24.0
+        var sound: [Float] = [], hertz = 22050.0, now = 0.0, frames = 0
+        let path = out.appendingPathComponent("frames.rgba").path // (or a pipe that is there already: the frames are large)
+        guard FileManager.default.fileExists(atPath: path) || FileManager.default.createFile(atPath: path, contents: nil),
+              let file = try? FileHandle(forWritingTo: out.appendingPathComponent("frames.rgba")) else { exit(1) }
+        for (i, b) in film.beats.enumerated() {
+            let voice = FilmPlayer.best(for: b.say)
+            var at = Film.lead(b.actions), captions: [(String, Double)] = []
+            for part in b.sentences {
+                let u = FilmPlayer.utterance(part.text, voice, slow: b.slow)
+                var said: [Float] = [], done = false, news = Date()
+                speaker.write(u) { buffer in
+                    guard let pcm = buffer as? AVAudioPCMBuffer, pcm.frameLength > 0 else { done = true; return }
+                    news = Date()
+                    hertz = pcm.format.sampleRate
+                    if let f = pcm.floatChannelData { said += UnsafeBufferPointer(start: f[0], count: Int(pcm.frameLength)) }
+                    else if let n = pcm.int16ChannelData { said += UnsafeBufferPointer(start: n[0], count: Int(pcm.frameLength)).map { Float($0) / 32768 } }
+                }
+                let limit = Date().addingTimeInterval(20)
+                while !done, Date() < limit, said.isEmpty || Date().timeIntervalSince(news) < 0.4 { RunLoop.main.run(until: Date().addingTimeInterval(0.005)) }
+                captions.append((part.text, at))
+                let start = Int((now + at) * hertz)
+                if sound.count < start { sound += [Float](repeating: 0, count: start - sound.count) }
+                sound += said
+                at += Double(said.count) / hertz + Film.breath
+            }
+            let length = max(b.motion + 0.4, b.sentences.isEmpty ? 0 : at - Film.breath + b.rest, 1)
+            while Double(frames) / rate < now + length {
+                let t = Double(frames) / rate - now
+                let line = captions.last { $0.1 <= t }?.0 ?? captions.first?.0 ?? ""
+                let view = FilmStage(things: film.stage(beat: i, at: t)).overlay(alignment: .bottom) { if !line.isEmpty { FilmCaption(text: line) } }.frame(width: 1280, height: 720)
+                let renderer = ImageRenderer(content: view)
+                renderer.scale = 1
+                guard let image = renderer.cgImage, let c = CGContext(data: nil, width: 1280, height: 720, bitsPerComponent: 8, bytesPerRow: 5120, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                                                      bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { exit(1) }
+                c.draw(image, in: CGRect(x: 0, y: 0, width: 1280, height: 720))
+                file.write(Data(bytes: c.data!, count: 5120 * 720))
+                frames += 1
+            }
+            now += length
+            print(String(format: "scene %d: %.1f s (planned %.1f)", i + 1, length, b.length))
+        }
+        try? sound.withUnsafeBufferPointer { Data(buffer: $0) }.write(to: out.appendingPathComponent("voice.f32"))
+        print("sound \(Int(hertz)) Hz")
+        exit(0)
     }
 
     /// The full screen for a few seconds, without sound: its keys, and a picture of it.

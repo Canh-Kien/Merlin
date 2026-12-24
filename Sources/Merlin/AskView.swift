@@ -251,7 +251,7 @@ final class AskModel: ObservableObject {
         let past = excludingNewest ? Array(turns.dropLast()) : turns
         let done = past.filter { $0.done && !$0.isError }
         // The newest picture goes along as its code, so "make the hat red" still works; older ones by name.
-        let drawn = done.last { t in t.answer.count < Prompts.maxPicture && Drawing.parts(t.answer).contains { if case .picture = $0 { return true }; return false } }?.id
+        let drawn = done.last { t in t.answer.count < Prompts.maxPicture && !Answer.isLive(t.answer) && Drawing.parts(t.answer).contains { if case .picture = $0 { return true }; return false } }?.id
         return done.map { ($0.question, Answer.plainText($0.answer, keepPictures: $0.id == drawn)) }
     }
 

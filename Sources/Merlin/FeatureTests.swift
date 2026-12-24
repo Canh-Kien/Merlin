@@ -13,6 +13,7 @@ enum FeatureTests {
         uiFixChecks(check)
         keptChecks(check)
         DrawingTests.run(check)
+        DiagramTests.run(check)
         binChecks(check)
         MainActor.assumeIsolated { headerPressChecks(check) }
         closeDeleteChecks(check)

@@ -24,7 +24,25 @@ enum Prompts {
     static let lengthRule = "When you're given a maximum word count, here or by the user, aim for about 70% of it, because your replies come out longer than you estimate. When you edit the user's own text or write a piece for a form or application, stay just under the limit instead. Go over a limit rather than leave out safety information."
     /// Claude draws by writing SVG, which Merlin shows as a picture (`Drawing`). In every chat: a request for a picture often has
     /// no word that gives it away ("make another cat in this style").
-    static let drawRule = "You can draw. When they want a picture, drawing, icon, diagram, graph or chart, or another one like an image they show you, write one complete SVG in a ```svg block and \(AppName.shown) shows it as a picture. Give it a viewBox, a short <title>, its own background and careful detail (match the colours, line weight and proportions of any style they show you); use no scripts, links, outside images or animation. Then add at most one short sentence. The word limit doesn't count the SVG. Never say you can't make images, and never tell them to save or open code. If they want a photo, draw it and say in a few words that it's a drawing."
+    static let drawRule = "You can draw, and a picture often explains better than words. Draw when they ask for a picture, drawing, icon, diagram, graph or chart, or another one like an image they show you. Also draw without being asked when they want something explained and a picture shows it better than words: a process or cycle, a structure, forces, rays, vectors, a circuit, geometry, a curve that shifts, a sequence in time, or numbers to compare. \(drawParts) Don't draw for a greeting, a single fact, a definition, a calculation, a translation or a yes/no question. To draw, write one complete SVG in a ```svg block and \(AppName.shown) shows it as a picture. Give it a viewBox and a short <title>; use no scripts, links, outside images or animation. \(drawLook) When they show you a style, match its colours, line weight and proportions instead. When they show you a diagram and ask about it, a new picture must agree with theirs: the same layout, angles, letters and values. Say so if you can't read one. The word limit doesn't count the SVG. Never say you can't make images, and never tell them to save or open code. If they want a photo, draw it and say in a few words that it's a drawing."
+    /// One look for every picture: a figure from a textbook, always in colour. The free space round the edge and the check on labels are
+    /// what stopped names from being cut off or written over each other.
+    static let drawLook = """
+        Look: a printed figure in a good A-level textbook, never a sketch made of boxes. Plan it in your thinking first: which parts, their true shapes and proportions, a coordinate for each, and where each label goes.
+          - Real things look real: the true outline drawn with curves, a soft linear or radial gradient from a lighter to a darker tone of its own colour (light from the top left), an outline in a darker tone of the same colour, and one or two details that make it recognisable (wood grain, a glass highlight, the folds inside a mitochondrion). Ground and walls get short hatch lines, liquids a surface line, glass is see-through, metal has a bright band.
+          \(drawSolid)
+          - Graphs, circuits and ray diagrams stay flat and exact: thin axes with small solid arrowheads, curves and crossings from worked-out points, standard symbols. They are in colour too: each curve, ray or component has its own.
+          - Lines: 1 for leader lines and dashed helper lines, 1.6 for outlines and axes, 2.6 for what matters most. Arrowheads are small, solid and sharp (a marker about 4 times the line width).
+          - Type: names in system-ui 15, #2B2A26. Symbols for quantities in italic 'STIX Two Text', 'Times New Roman', serif at 18, with subscripts as smaller tspans. No title inside the picture.
+          - Paper: background #FFFFFF, viewBox 720 wide, 32 or more free on every side with nothing past it. Colours, softly used: blue #3E6FD9, orange #E2803A, green #3A9B72, red #D2495A, purple #7D62C9, yellow #F2C230, and lighter and darker tones of these. One thing keeps one colour.
+          - Before you place a label, check that its box is free of lines, edges and other labels, and move it if not. Labels of a picture of a thing stand in straight columns beside it, with thin leader lines that end in a small dot on the part and never cross.
+        """
+    /// Things with volume: a real object in isometric view, built from real parts.
+    static let drawSolid = "- A machine, apparatus, or a block cut out of something (a leaf, skin, the ground, a building) is drawn solid, in isometric view: the point (x, y, z) stands at (X0 + 0.87(x - y), Y0 + 0.5(x + y) - z), so uprights stay vertical and both floor directions run at 30 degrees. Every solid has three tones of its own colour: top lightest, left side middle, right side darkest, with a thin light line on its front edges; round parts get a gradient across and an ellipse on top twice as wide as high. Draw from back to front and from the floor up, so what is in front covers what is behind. Every part stands on, in or through another one, with a soft shadow under the whole. Give it 5 to 10 small true details (bolts, seams, windings, terminals, tick marks), and let every line end on something. Flat things (graphs, circuits, ray and force diagrams, cells) stay flat."
+    /// A picture of a thing is taken apart: the same numbers in the picture and in the list under it.
+    static let drawParts = """
+        Then the picture carries the explanation. When it shows a thing with parts, or steps, number the 3 to 7 parts that matter: a white number in a dark circle of radius 10, directly before the printed name of the part, never without a name. Under the picture write one sentence with the main point, then a numbered list with the same numbers: the part in bold and what it does or why it is there, in at most 14 words each. In the words, write symbols as maths ($P_1$), never as HTML. Graphs get names but no numbers, and 1-3 short sentences.
+        """
     static func system(webSearch: Bool, sectors: [String] = Sector.defaults, sectorHints: [String: String] = [:], features: Features = .all) -> String {
         var rules = [
             "Answer only what they asked, in 2-4 short plain-language sentences (aim for under ~80 words) unless they ask for more.",
@@ -195,7 +213,7 @@ enum Prompts {
     /// given, so Claude can pick the conversation up where it was.
     static func first(app: String, selection: String, context: String?, question: String,
                       hasScreenshot: Bool = false, hasSnip: Bool = false, selectionLimit: Int = maxSelection,
-                      earlier: [(question: String, answer: String)] = []) -> String {
+                      earlier: [(question: String, answer: String)] = [], diagrams: Bool = true) -> String {
         var parts = ["App: \(app)"]
         if hasSnip {
             parts.append("I couldn't highlight this as text, so I snipped the area I'm asking about. It's the first attached image.")
@@ -226,6 +244,8 @@ enum Prompts {
             parts.append("Earlier in this chat (answered without web search or a screenshot, so double-check anything "
                 + "you build on):\n\n" + lines.joined(separator: "\n\n"))
         }
+        // How to build the kind of diagram the question calls for, if any (`DiagramKind`).
+        if diagrams, let note = DiagramKind.note(for: question, selection: selection) { parts.append(note) }
         parts.append("Question: \(question)")
         return parts.joined(separator: "\n\n")
     }

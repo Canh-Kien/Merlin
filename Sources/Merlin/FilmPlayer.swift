@@ -22,6 +22,15 @@ final class FilmPlayer: NSObject, ObservableObject, AVSpeechSynthesizerDelegate 
     private var saying: AVSpeechUtterance?
     /// The voice said this beat's sentence to its end. (Not so when it was turned off, or on again, in the middle.)
     private var said = false
+    /// When it was said to its end.
+    private var spoken = 0.0
+    /// The sentences of this scene, as the voice has them, and the one it is at.
+    private var queue: [ObjectIdentifier] = []
+    @Published private var sentence: Int?
+    /// Its pictures are drawn. The clock waits for them.
+    @Published private(set) var ready: Bool
+    /// The last few with drawn pictures: the pictures take memory.
+    private static var loaded: [FilmPlayer] = []
     private let store: UserDefaults
     /// The window it was started in: a chat or the Library.
     weak var home: NSWindow?
@@ -32,6 +41,7 @@ final class FilmPlayer: NSObject, ObservableObject, AVSpeechSynthesizerDelegate 
 
     init(_ film: Film, store: UserDefaults = .standard) {
         self.film = film
+        ready = film.art.isEmpty
         self.store = store
         muted = store.bool(forKey: "filmMuted")
         captions = store.object(forKey: "filmCaptions") as? Bool ?? true
@@ -40,7 +50,14 @@ final class FilmPlayer: NSObject, ObservableObject, AVSpeechSynthesizerDelegate 
     deinit { timer?.invalidate() }
 
     var ended: Bool { started && !playing && beat == film.beats.count - 1 && time >= (film.beats.last?.length ?? 0) }
-    var line: String { film.beats.indices.contains(beat) ? film.beats[beat].say : "" }
+    /// The sentence for the captions: the one being said, or without a voice the one it would be at.
+    var line: String {
+        guard film.beats.indices.contains(beat) else { return "" }
+        let all = film.beats[beat].sentences
+        let at = sentence ?? all.lastIndex { $0.start <= time } ?? 0
+        return all.indices.contains(at) ? all[at].text : ""
+    }
+
 
     /// How full the bar of beat `i` is.
     func share(_ i: Int) -> Double {
@@ -59,10 +76,32 @@ final class FilmPlayer: NSObject, ObservableObject, AVSpeechSynthesizerDelegate 
         if ended || !started { (beat, time, started) = (0, 0, true) }
         playing = true
         last = Date()
-        if let voice, voice.isPaused, saying != nil, !muted { voice.continueSpeaking() } else if time < 0.05 { say() }
+        if !ready { load() }
+        if let voice, voice.isPaused, saying != nil, !muted { voice.continueSpeaking() } else if time < 0.05, ready { say() }
         let t = Timer(timeInterval: 1 / 60, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.tick() } }
         RunLoop.main.add(t, forMode: .common)
         timer = t
+    }
+
+    /// Draws the pictures (well under a second), then begins.
+    private func load() {
+        Self.loaded.removeAll { $0 === self }
+        Self.loaded.append(self)
+        if Self.loaded.count > 2 { Self.loaded.removeFirst().unload() }
+        Task {
+            for art in film.art.values { await art.load() }
+            guard !ready else { return }
+            ready = true
+            last = Date()
+            if playing, time < 0.05, saying == nil { say() }
+        }
+    }
+
+    /// Gives the memory of its pictures back. They are drawn again as soon as it is used.
+    func unload() {
+        guard !playing else { return }
+        film.art.values.forEach { $0.unload() }
+        ready = false
     }
 
     func pause() {
@@ -91,7 +130,7 @@ final class FilmPlayer: NSObject, ObservableObject, AVSpeechSynthesizerDelegate 
         guard film.beats.indices.contains(i) else { return }
         hush()
         (beat, time, started) = (i, 0, true)
-        if playing { say() }
+        if !ready { load() } else if playing { say() }
     }
 
     /// For pictures: this many seconds into the scene.
@@ -116,11 +155,11 @@ final class FilmPlayer: NSObject, ObservableObject, AVSpeechSynthesizerDelegate 
 
     /// Moves the clock. A beat ends when its movement is over and its sentence is said.
     func advance(_ seconds: Double) {
-        guard playing else { return }
+        guard playing, ready else { return }
         let b = film.beats[beat]
         time += seconds
         if saying != nil, time > b.length * 2.5 + 6 { hush() } // the voice never said that it is done: go on without it
-        guard saying == nil, time >= (said ? b.motion + 0.35 : b.length) else { return }
+        guard saying == nil, time >= (said ? max(b.motion + 0.4, spoken + b.rest) : b.length) else { return }
         if beat + 1 < film.beats.count {
             (beat, time) = (beat + 1, 0)
             say()
@@ -133,8 +172,8 @@ final class FilmPlayer: NSObject, ObservableObject, AVSpeechSynthesizerDelegate 
     // MARK: The voice (this Mac's own; nothing is sent)
 
     private func say() {
-        let words = line
-        said = false
+        let b = film.beats[beat], words = b.say
+        (said, sentence, queue) = (false, nil, [])
         guard !muted, !words.isEmpty, !Motion.still, !AskPanelController.demoMode else { return }
         let voice = voice ?? {
             let v = AVSpeechSynthesizer()
@@ -142,17 +181,28 @@ final class FilmPlayer: NSObject, ObservableObject, AVSpeechSynthesizerDelegate 
             self.voice = v
             return v
         }()
-        let utterance = AVSpeechUtterance(string: words)
-        utterance.voice = Self.best(for: words)
-        utterance.rate = AVSpeechUtteranceDefaultSpeechRate * 0.97
-        utterance.volume = volume
-        saying = utterance
-        voice.speak(utterance)
+        let speaker = Self.best(for: words) // one for the whole scene
+        for (i, part) in b.sentences.enumerated() {
+            let utterance = Self.utterance(part.text, speaker, slow: b.slow)
+            utterance.volume = volume
+            utterance.preUtteranceDelay = i == 0 ? Film.lead(b.actions) : Film.breath
+            queue.append(ObjectIdentifier(utterance))
+            saying = utterance // the last one ends it
+            voice.speak(utterance)
+        }
+    }
+
+    static func utterance(_ text: String, _ voice: AVSpeechSynthesisVoice?, slow: Bool) -> AVSpeechUtterance {
+        let u = AVSpeechUtterance(string: text)
+        u.voice = voice
+        u.rate = AVSpeechUtteranceDefaultSpeechRate * (slow ? 0.82 : 0.92)
+        return u
     }
 
     private func hush() {
         saying = nil
         said = false
+        (sentence, queue) = (nil, [])
         voice?.stopSpeaking(at: .immediate)
     }
 
@@ -168,7 +218,12 @@ final class FilmPlayer: NSObject, ObservableObject, AVSpeechSynthesizerDelegate 
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
         let id = ObjectIdentifier(utterance)
-        Task { @MainActor in if let s = self.saying, ObjectIdentifier(s) == id { (self.saying, self.said) = (nil, true) } }
+        Task { @MainActor in if let s = self.saying, ObjectIdentifier(s) == id { (self.saying, self.said, self.spoken) = (nil, true, self.time) } }
+    }
+
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didStart utterance: AVSpeechUtterance) {
+        let id = ObjectIdentifier(utterance)
+        Task { @MainActor in if let i = self.queue.firstIndex(of: id) { self.sentence = i } }
     }
 }
 
@@ -191,7 +246,7 @@ struct FilmCard: View {
             let scenes = script.components(separatedBy: "\"say\"").count - 1
             ZStack {
                 FilmStage.ground
-                ShimmerText(text: scenes == 0 ? "Planning the video…" : "Making scene \(scenes)…")
+                ShimmerText(text: scenes == 0 ? (script.contains("<svg") ? "Drawing the picture…" : "Planning the video…") : "Making scene \(scenes)…")
             }
             .aspectRatio(16 / 9, contentMode: .fit)
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -271,7 +326,7 @@ struct FilmPicture: View {
     }
 }
 
-private struct FilmCaption: View {
+struct FilmCaption: View {
     let text: String
 
     var body: some View {

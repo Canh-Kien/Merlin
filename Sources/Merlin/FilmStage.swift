@@ -94,7 +94,23 @@ struct FilmStage: View {
                              style: .continuous), t, layer, extra)
             case .axes: axes(t, layer)
             case .plot, .area: plot(t, layer, extra)
+            case .picture: picture(t, layer)
             case .text, .math: break
+            }
+        }
+
+        /// Its layers appear one after another.
+        private func picture(_ t: FilmThing, _ layer: GraphicsContext) {
+            guard let art = t.art, let all = art.layers else { return }
+            let shown = all.filter { t.seen[$0.name] > 0.004 }, middle = spot(t.at)
+            let w = art.size.width * t.zoom * unit, h = art.size.height * t.zoom * unit
+            for (i, one) in shown.enumerated() {
+                let come = min(max(t.drawn * (1 + Double(shown.count - 1) * 0.6) - Double(i) * 0.6, 0), 1)
+                var context = layer
+                context.opacity = layer.opacity * t.seen[one.name] * t.light[one.name] * come
+                guard context.opacity > 0.004 else { continue }
+                context.draw(Image(decorative: one.image, scale: 1).interpolation(.high),
+                             in: CGRect(x: middle.x - w / 2 + one.box.minX * w, y: middle.y - h / 2 + one.box.minY * h, width: one.box.width * w, height: one.box.height * h))
             }
         }
 
@@ -169,9 +185,10 @@ struct FilmStage: View {
             }
             let label = max(t.size * 1.15, 0.36) * unit
             if !t.xLabel.isEmpty {
-                let end = spot(right)
+                // Under the numbers; when the axis runs through the middle, under the whole graph, clear of the curves.
+                let low = lowest(t), middle = right.y - low > 0.5, end = spot(CGPoint(x: right.x, y: middle ? low : right.y))
                 marks.draw(marks.resolve(Text(FilmStage.plain(t.xLabel)).font(.geist(label)).foregroundStyle(colour(.white))),
-                           at: CGPoint(x: end.x + past * unit, y: end.y + (t.x[2] > 0 ? 0.56 : 0.16) * unit), anchor: .topTrailing)
+                           at: CGPoint(x: end.x + past * unit, y: end.y + (t.x[2] > 0 && !middle ? 0.56 : 0.16) * unit), anchor: .topTrailing)
             }
             if !t.yLabel.isEmpty {
                 // Above the arrow, clear of the curves; beside it when there is no room above.
@@ -184,6 +201,8 @@ struct FilmStage: View {
                 }
             }
         }
+
+        private func lowest(_ t: FilmThing) -> Double { t.at.y - t.height / 2 }
 
         private func plot(_ t: FilmThing, _ layer: GraphicsContext, _ extra: CGFloat) {
             guard let axes = things.first(where: { $0.id == t.on && $0.kind == .axes }) else { return }

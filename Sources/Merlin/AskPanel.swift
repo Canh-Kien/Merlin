@@ -859,6 +859,7 @@ final class AskPanelController {
             text = extra.text + "\n\n" + text
             claude.didSendExtra(extra.added)
         }
+        if mode.map({ $0.tool == .practice }) ?? true, let note = DiagramKind.note(for: prompt) { text = note + "\n\n" + text }
         let items = pendingItems
         pendingItems = []
         sentItems += items
@@ -920,7 +921,7 @@ final class AskPanelController {
                                  question: prompt, hasScreenshot: shot != nil,
                                  hasSnip: selection.regionImage != nil,
                                  selectionLimit: Prompts.isSummary(prompt) ? Prompts.maxSummarySelection : Prompts.maxSelection,
-                                 earlier: earlier)
+                                 earlier: earlier, diagrams: mode.map { [.practice, .video].contains($0.tool) } ?? true) // (the other tools have their own way to answer)
         text += FileAttach.note(pendingItems, firstImage: firstAdded, carried: carriedItems)
         newestItems = pendingItems.count - carriedItems
         carriedItems = 0
