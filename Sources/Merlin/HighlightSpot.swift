@@ -155,13 +155,16 @@ struct HighlightSpot {
     /// room for that.
     func box(_ size: NSSize, over logo: NSRect) -> NSPoint? {
         let toRight = logo.minX, toLeft = logo.maxX - size.width
+        var heights = [logo.midY - size.height / 2, logo.maxY - size.height, logo.minY]
+        // The logo is under the words, and the box is taller: just under them too.
+        if logo.midY < last.bottom { heights.append(last.bottom - Self.margin - size.height) }
         for x in backwards ? [toLeft, toRight] : [toRight, toLeft] {
-            for y in [logo.midY - size.height / 2, logo.maxY - size.height, logo.minY] {
+            for y in heights {
                 let r = NSRect(x: x, y: y, width: size.width, height: size.height)
                 if area.contains(r), !covers(r) { return r.origin }
             }
         }
-        for y in [logo.midY - size.height / 2, logo.maxY - size.height, logo.minY] {
+        for y in heights {
             let r = clamped(NSRect(x: toRight, y: y, width: size.width, height: size.height))
             if !covers(r) { return r.origin }
         }

@@ -248,6 +248,34 @@ extension FeatureTests {
         first.draft = ""
         voice.source.microphone = { FakeMic(nil) }
 
+        // The small box over a highlight has the button too.
+        let box = AskBox()
+        var sent: [String] = []
+        box.onAsk = { _, question, _ in sent.append(question); return true }
+        box.prepare(blankSelection, at: .zero, in: NSRect(x: 0, y: 0, width: 1000, height: 800))
+        voice.source.microphone = { FakeMic(file, quiet: false) }
+        box.dictate()
+        pump(15) { box.model.draft.contains("integral") }
+        check("dictate: spoken words go into the box over a highlight", box.model.dictating && box.model.draft.contains("integral") && FakeMic.on == 1)
+        box.submit()
+        check("dictate: …Return turns the microphone off first", FakeMic.on == 0 && sent.isEmpty)
+        pump { !sent.isEmpty }
+        check("dictate: …and then the whole question goes, once", sent == ["Why does the integral need a constant?"] && !box.isHolding && voice.phase == .off)
+        voice.source.microphone = { FakeMic(nil) }
+        box.prepare(blankSelection, at: .zero, in: NSRect(x: 0, y: 0, width: 1000, height: 800))
+        box.dictate()
+        pump { voice.phase == .listening }
+        box.dismiss(.scroll)
+        check("dictate: …a scroll doesn't close it while you speak", box.isHolding && voice.phase == .listening)
+        box.dismiss(.click)
+        check("dictate: …a click elsewhere closes it and turns the microphone off", !box.isHolding && FakeMic.on == 0 && voice.phase == .off)
+        box.prepare(blankSelection, at: .zero, in: NSRect(x: 0, y: 0, width: 1000, height: 800))
+        box.dictate()
+        pump { voice.phase == .listening }
+        box.prepare(blankSelection, at: .zero, in: NSRect(x: 0, y: 0, width: 1000, height: 800))
+        check("dictate: …and so does the next highlight", FakeMic.on == 0 && voice.phase == .off && !box.model.dictating)
+        box.hide()
+
         first.isStreaming = true
         toggle(first)
         first.draft = "typed early"

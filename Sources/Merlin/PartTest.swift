@@ -87,7 +87,7 @@ extension SelfTest {
             print("     words: \(box.debugWords ?? "none")")
             check("equations come along as LaTeX", box.debugWords?.contains("$F = 0$") == true && box.debugWords?.contains("\\sqrt") == true)
             check("the small logo opens when you chose it", box.debugPanel.isVisible && box.debugPanel.frame.size == AskBox.logoSize)
-            let p = box.debugPanel, middle = NSPoint(x: 17, y: 17)
+            let p = box.debugPanel, middle = NSPoint(x: 16, y: 16)
             for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
                 if let e = NSEvent.mouseEvent(with: type, location: middle, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: p.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) { app.postEvent(e, atStart: false) }
             }

@@ -111,8 +111,8 @@ enum Theme {
     static let cardBorder = token(0xFFFFFF, 0xFFFFFF, lightAlpha: 0.13, darkAlpha: 0.13)
     static let cardFill = token(0xFFFFFF, 0xFFFFFF, lightAlpha: 0.08, darkAlpha: 0.08)
     static let cardOutline = token(0xFFFFFF, 0xFFFFFF, lightAlpha: 0.24, darkAlpha: 0.24)
-    /// Around Send when there is nothing to send: clear enough to find.
-    static let sendOutline = token(0xFFFFFF, 0xFFFFFF, lightAlpha: 0.38, darkAlpha: 0.38)
+    /// Behind Send when there is nothing to send: clear enough to find.
+    static let sendRest = token(0xFFFFFF, 0xFFFFFF, lightAlpha: 0.14, darkAlpha: 0.14)
     /// Tables and code blocks inside the card: one warm step up from the card.
     static let cardInset = token(0x37332F, 0x37332F)
     /// The orange of the popup's spark and highlight-type icon.

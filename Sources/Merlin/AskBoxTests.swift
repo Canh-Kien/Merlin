@@ -26,6 +26,21 @@ extension FeatureTests {
         check("ask box: a scroll keeps a box in use",
               !AskBox.closes(on: .scroll, draft: "why", hasKeyboard: false) && !AskBox.closes(on: .scroll, draft: "", hasKeyboard: true))
 
+        // The logo: under the pointer, to its right, as Merlin's button was. The window is 3 pt larger on each side.
+        func logo(_ a: (CGFloat, CGFloat), _ b: (CGFloat, CGFloat), _ boxes: HighlightBoxes? = nil) -> NSRect {
+            let end = NSPoint(x: b.0, y: b.1)
+            return NSRect(origin: AskBox.logoOrigin(at: end, HighlightSpot(boxes, from: NSPoint(x: a.0, y: a.1), to: end, in: screen), in: screen),
+                          size: AskBox.logoSize).insetBy(dx: AskBox.logoInset, dy: AskBox.logoInset)
+        }
+        check("ask logo: 8 points right of the pointer and 8 under it", logo((300, 400), (500, 400)) == NSRect(x: 508, y: 366, width: 26, height: 26))
+        check("ask logo: on the screen in every corner", [(998, 2), (2, 2), (998, 798), (2, 798)].allSatisfy { screen.contains(logo(($0.0, $0.1), ($0.0, $0.1))) })
+        let lines = HighlightBoxes(first: NSRect(x: 300, y: 500, width: 8, height: 18), last: NSRect(x: 500, y: 400, width: 8, height: 18),
+                                   whole: NSRect(x: 100, y: 400, width: 600, height: 118))
+        let up = logo((508, 409), (300, 509), lines), upPlace = HighlightSpot(lines, from: NSPoint(x: 508, y: 409), to: NSPoint(x: 300, y: 509), in: screen)
+        let word = HighlightBoxes(first: NSRect(x: 300, y: 391, width: 8, height: 18), last: NSRect(x: 500, y: 391, width: 8, height: 18), whole: NSRect(x: 300, y: 391, width: 208, height: 18))
+        check("ask logo: a drag to the left on one line puts it under the line", { let r = logo((508, 400), (300, 400), word); return r.minX == 308 && r.maxY <= 391 && r.maxY > 385 }())
+        check("ask logo: a drag upwards over several lines doesn't put it on the words", !upPlace.covers(up) && screen.contains(up))
+
         let box = AskBox()
         let selection = Selection(text: "a highlighted line", appName: "Safari", context: ContextBox(resolved: nil),
                                   pid: 0, mouse: .zero)

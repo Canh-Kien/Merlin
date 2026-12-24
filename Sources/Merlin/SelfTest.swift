@@ -214,7 +214,7 @@ enum SelfTest {
             check("…and is remembered as placed", agent.debugIsPlaced)
             agent.debugSetSize(.full)
             after(1.0) {
-                check("full screen fills the screen's visible area", agent.debugPanelFrame.equalTo(agent.debugVisibleArea))
+                check("the big window stands in the middle of the screen", agent.debugPanelFrame.equalTo(ChatFrame.big(in: agent.debugVisibleArea)))
                 agent.debugSetSize(.regular)
                 after(0.8) {
                 check("the default size puts it back where you put it", sameCorner(agent.debugPanelFrame, moved) && abs(agent.debugPanelFrame.width - moved.width) < 1.5)

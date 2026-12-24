@@ -71,7 +71,7 @@ enum UIShots {
             // A picture Claude drew: finished (drawn before the photo is taken), and still being written.
             drawNow(DrawingTests.cat)
             for (name, state, width, height) in [("chat-11a-picture", ChatState.picture, AskPanelController.width, CGFloat(560)),
-                                                 ("chat-11b-drawing", .drawing, AskPanelController.width, 480), ("chat-11c-picture-wide", .picture, 1440, 860)] {
+                                                 ("chat-11b-drawing", .drawing, AskPanelController.width, 480), ("chat-11c-picture-wide", .picture, 1200, 860)] {
                 let model = chatModel(state)
                 if width > 1000 { fill(model) }
                 shot(name, hostedSize: CGSize(width: width, height: height),
@@ -179,8 +179,8 @@ enum UIShots {
                      panel(mode, radius: AskPanelController.cornerRadius, AskView(model: ToolShots.practised()).frame(width: ChatSize.large.width, height: 860)))
                 let filled = ToolShots.practised()
                 fill(filled)
-                shot("tools-6-full", hostedSize: CGSize(width: 1440, height: 860),
-                     panel(mode, radius: AskPanelController.cornerRadius, AskView(model: filled).frame(width: 1440, height: 860)))
+                shot("tools-6-full", hostedSize: CGSize(width: 1200, height: 860),
+                     panel(mode, radius: AskPanelController.cornerRadius, AskView(model: filled).frame(width: 1200, height: 860)))
                 // A question about a part of the answer before it.
                 let about = chatModel(.empty)
                 let part = "Drag grows with speed until it balances the weight, so $F = 0$."
@@ -211,7 +211,7 @@ enum UIShots {
                 let small = longChatModel()
                 shot("chat-8-long", hostedSize: CGSize(width: AskPanelController.width, height: 620),
                      panel(mode, radius: AskPanelController.cornerRadius, AskView(model: small).frame(width: AskPanelController.width, height: 620)))
-                let screen = CGSize(width: 1440, height: 860)
+                let screen = CGSize(width: 1200, height: 860)
                 let filled = longChatModel()
                 fill(filled)
                 shot("chat-9-filled", hostedSize: screen,
@@ -224,7 +224,7 @@ enum UIShots {
                          panel(mode, radius: AskPanelController.cornerRadius, AskView(model: model).frame(width: width, height: 860)))
                 }
                 // The panels beside it: a passage as the source, something from the Library waiting; and a small laptop's screen.
-                for (name, width, state) in [("chat-9e-passage", CGFloat(1440), ChatState.answer), ("chat-9f-small-laptop", 1280, .code)] {
+                for (name, width, state) in [("chat-9e-passage", CGFloat(1200), ChatState.answer), ("chat-9f-small-laptop", 1100, .code)] {
                     let model = chatModel(state)
                     fill(model)
                     if let shot = Library.shared.screenshots.first, let read = try? ShelfItem.loader(for: ItemRef(kind: .screenshot, id: shot.id), in: .shared)?.read() {
@@ -252,9 +252,14 @@ enum UIShots {
                 let box = AskBoxModel()
                 box.draft = draft
                 shot(name, hostedSize: AskBox.size,
-                     panel(mode, radius: AskBox.size.height / 2, AskBoxView(model: box, submit: {})))
+                     panel(mode, radius: AskBox.size.height / 2, AskBoxView(model: box, dictate: {}, submit: {})))
             }
-            shot("askbox-3-logo", hostedSize: AskBox.logoSize, panel(mode, radius: AskLogoView.corner, AskLogoView {}))
+            do { // while you speak: the newest words show
+                let box = AskBoxModel()
+                (box.draft, box.dictating) = ("Why does the pressure rise when a gas gets hotter", true)
+                shot("askbox-2b-dictating", hostedSize: AskBox.size, panel(mode, radius: AskBox.size.height / 2, AskBoxView(model: box, dictate: {}, submit: {})))
+            }
+            shot("askbox-3-logo", hostedSize: AskBox.logoSize, AskLogoView {})
             shot("askbox-4-places", HStack(alignment: .top, spacing: 16) {
                 ForEach(FeatureTests.highlightPictures(), id: \.name) { p in
                     VStack(alignment: .leading) { Text(p.name).font(.geist(13)); Image(nsImage: p.image) }
@@ -486,7 +491,7 @@ enum UIShots {
         .allowsHitTesting(false)
     }
 
-    /// The chat on the full screen.
+    /// The chat in the big window.
     private static func fill(_ model: AskModel) {
         model.size = .full
         model.takesWindowSize = true

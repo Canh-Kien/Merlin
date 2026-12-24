@@ -10,7 +10,7 @@ enum ChatSize: String, CaseIterable {
         case .small: return "Small"
         case .regular: return "Default"
         case .large: return "Large"
-        case .full: return "Full Screen"
+        case .full: return "Big Window"
         }
     }
 
@@ -23,7 +23,7 @@ enum ChatSize: String, CaseIterable {
         }
     }
 
-    /// Full screen takes the window's width; this is only what it starts from.
+    /// The big window has its own width (`ChatFrame.big`); this is only what it starts from.
     var width: CGFloat {
         switch self {
         case .small: return 350
@@ -43,10 +43,10 @@ enum ChatSize: String, CaseIterable {
         return max(160, min(most, screen - 240))
     }
 
-    /// What a double-click on the header does. Leaving full screen always goes back to the default size.
+    /// What a double-click on the header does. Leaving the big window always goes back to the default size.
     var toggled: ChatSize { self == .full ? .regular : .full }
 
-    /// What new chats start at: the last size you picked, but never the full screen.
+    /// What new chats start at: the last size you picked, but never the big window.
     static func start(saved: String?) -> ChatSize {
         guard let size = saved.flatMap(ChatSize.init(rawValue:)), size != .full else { return .regular }
         return size
@@ -57,6 +57,14 @@ enum ChatSize: String, CaseIterable {
 enum ChatFrame {
     /// The strip along the top of the chat that moves the window.
     static let header: CGFloat = 56
+
+    /// The big window: as wide as the messages and the panel beside them need, so no side stays empty, and nearly as tall as
+    /// the screen. In the middle of it.
+    static func big(in screen: CGRect) -> CGRect {
+        let w = min(bigWidth, screen.width - 2 * bigMargin), h = min(bigHeight, screen.height - 2 * bigMargin)
+        return CGRect(x: (screen.midX - w / 2).rounded(), y: (screen.midY - h / 2).rounded(), width: w, height: h)
+    }
+    static let bigWidth: CGFloat = 1200, bigHeight: CGFloat = 1100, bigMargin: CGFloat = 20
 
     /// `frame` made to fit `screen`: no larger than it, and moved inside it, `margin` points from its edges when there is
     /// room (flush with the edge when there isn't).

@@ -1,6 +1,6 @@
 import SwiftUI
 
-final class AskModel: ObservableObject {
+final class AskModel: ObservableObject, DictationOwner {
     struct Turn: Identifiable {
         let id = UUID()
         var question: String
@@ -518,7 +518,7 @@ struct AskView: View {
     /// Filling the screen: a column narrow enough to read, and what the chat is about beside it.
     private var isWide: Bool { model.isFilled || (model.takesWindowSize && cardWidth >= Self.wideFrom) }
     static let wideFrom: CGFloat = 820
-    static let columnWidth: CGFloat = 760
+    static let columnWidth: CGFloat = 840 // all the room that the big window leaves beside its panel
     private var space: HeaderSpace { HeaderSpace(width: cardWidth) }
     /// The panel on the right: the tools, then what the chat is about. Nil: no room for it.
     private var side: SideSpace? {
@@ -527,6 +527,8 @@ struct AskView: View {
     private var hasSource: Bool { model.snipImage != nil || !model.selection.isBlank || model.turns.contains { !$0.added.isEmpty } }
     private var column: ReadingColumn { ReadingColumn(on: isWide, width: side?.column ?? Self.columnWidth) }
 
+    /// In the big window the left edge is as wide as the right one.
+    private var wideEdge: CGFloat { isWide ? space.edge - 14 : 0 }
     /// What the panel on the right takes from the messages.
     private var besideWidth: CGFloat { side.map { space.edge - 14 + $0.panel + SideSpace.gap } ?? 0 }
 
@@ -555,7 +557,7 @@ struct AskView: View {
                 }
             }
             // The panel lies beside the messages, so they stay the same views (and keep the cursor) when it comes and goes.
-            .padding(.trailing, besideWidth)
+            .padding(.leading, wideEdge).padding(.trailing, besideWidth)
         }
         .overlay { if isWide { beside.transition(.opacity) } }
         .padding(.horizontal, 14)
@@ -676,7 +678,7 @@ struct AskView: View {
         // The buttons stay at the window's edge. In a narrower chat both are in one row.
         ZStack(alignment: .trailing) {
             if isWide {
-                namePlate.modifier(column).padding(.trailing, besideWidth)
+                namePlate.modifier(column).padding(.leading, wideEdge).padding(.trailing, besideWidth)
                 headerPills.padding(.trailing, space.edge - 14)
             } else {
                 HStack(alignment: .center, spacing: space.gap) {
@@ -928,7 +930,7 @@ struct AskView: View {
                 ToolControls(model: model, listInMenu: side == nil).layoutPriority(1) // its names show wherever they fit
                 if model.learnMode, model.toolMode == nil { learnPill.transition(.opacity.combined(with: .scale(scale: 0.95, anchor: .leading))) }
                 Spacer(minLength: 0)
-                DictateControl(model: model)
+                DictateControl(model: model) { model.onDictate?() }
                 Button { model.submit() } label: { SendGlyph(busy: model.isStreaming, canSubmit: model.canSubmit && hasQuestion) }
                     .buttonStyle(PressStyle(scale: 0.92))
                     .disabled(!model.canSubmit)
@@ -1027,20 +1029,21 @@ struct QuoteMark: View {
     }
 }
 
-/// The send button's face: an outlined circle, which fills when there is something to send. While an answer streams the
-/// arrow turns into a square. There is no stop action yet, so the square only shows state and the button stays disabled.
+/// The send button's face: a quiet disc, which turns white when there is something to send. No ring: it stands in a box that
+/// has one. While an answer streams the arrow turns into a square. There is no stop action yet, so the square only shows
+/// state and the button stays disabled.
 struct SendGlyph: View {
     let busy: Bool
     let canSubmit: Bool
+    var size: CGFloat = 30
 
     var body: some View {
         Image(systemName: busy ? "stop.fill" : "arrow.up")
-            .font(.system(size: busy ? 10 : 13, weight: .bold))
+            .font(.system(size: busy ? size / 3 : size * 0.44, weight: .semibold))
             .contentTransition(.symbolEffect(.replace))
             .foregroundStyle(canSubmit ? Theme.cardSolid.color : inkSecondary)
-            .frame(width: 30, height: 30)
-            .background(Circle().fill(canSubmit ? inkColor : Color.clear))
-            .overlay(Circle().strokeBorder(canSubmit ? Color.clear : Theme.sendOutline.color, lineWidth: 1))
+            .frame(width: size, height: size)
+            .background(Circle().fill(canSubmit ? inkColor : Theme.sendRest.color))
             .contentShape(Circle())
             .animation(Motion.animation(Motion.small), value: busy)
             .animation(Motion.animation(Motion.small), value: canSubmit)

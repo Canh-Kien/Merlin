@@ -9,14 +9,21 @@ extension FeatureTests {
         let screen = CGRect(x: 0, y: 0, width: 1440, height: 875)
         check("size: four of them, and each is wider than the one before", ChatSize.allCases.count == 4
               && ChatSize.small.width < ChatSize.regular.width && ChatSize.regular.width < ChatSize.large.width)
+        for screen in [CGRect(x: 0, y: 0, width: 1440, height: 875), CGRect(x: 0, y: 40, width: 1280, height: 720), CGRect(x: 1440, y: -200, width: 2560, height: 1400)] {
+            let big = ChatFrame.big(in: screen), side = SideSpace(width: big.width)
+            check("size: on a \(Int(screen.width)) pt screen the big window is on it, in the middle", screen.contains(big)
+                  && abs(big.midX - screen.midX) < 1 && abs(big.midY - screen.midY) < 1 && big.width >= 1200 && big.height >= 680)
+            // Edge, messages, gap, panel, edge: that is all of it.
+            check("size: …with no empty side", side.map { abs($0.column + $0.panel + SideSpace.gap + 2 * HeaderSpace(width: big.width).edge - big.width) < 1 } == true)
+        }
         check("size: a larger chat shows more of the answer before it scrolls",
               ChatSize.small.threadHeight(screen: 875) < ChatSize.regular.threadHeight(screen: 875)
               && ChatSize.regular.threadHeight(screen: 875) < ChatSize.large.threadHeight(screen: 875))
         check("size: a large chat leaves room for its header and question on a small screen", ChatSize.large.threadHeight(screen: 640) == 400
               && ChatSize.large.threadHeight(screen: 200) == 160)
-        check("size: a double-click fills the screen, and leaving it is always the default size",
+        check("size: a double-click opens the big window, and leaving it is always the default size",
               ChatSize.small.toggled == .full && ChatSize.large.toggled == .full && ChatSize.full.toggled == .regular)
-        check("size: a new chat starts at the size picked last, but never at the full screen",
+        check("size: a new chat starts at the size picked last, but never at the big window",
               ChatSize.start(saved: "large") == .large && ChatSize.start(saved: "small") == .small
               && ChatSize.start(saved: "full") == .regular && ChatSize.start(saved: nil) == .regular && ChatSize.start(saved: "huge") == .regular)
 
@@ -122,10 +129,6 @@ extension FeatureTests {
         check("size (real events): the header moves the window, at the same size",
               abs(panel.frame.minX - f.minX - 10) < 0.5 && abs(panel.frame.minY - f.minY + 10) < 0.5 && panel.frame.size == f.size)
         f = panel.frame
-        panel.staysPut = true
-        drag(from: NSPoint(x: f.midX, y: f.maxY - 26), by: NSPoint(x: 30, y: -30))
-        check("size (real events): the full screen can't be dragged away", panel.frame == f)
-        panel.staysPut = false
 
         // A double-click on empty header space fills (once); a single click does nothing.
         let mid = NSPoint(x: f.minX + 80, y: f.maxY - 26) // the title side takes no clicks itself

@@ -5,6 +5,12 @@ import IOKit
 import Speech
 import SwiftUI
 
+/// What Dictate writes into: a chat's question box, or the small one over a highlight.
+protocol DictationOwner: AnyObject {
+    var draft: String { get set }
+    var dictating: Bool { get set }
+}
+
 /// The Dictate button's engine: your voice becomes words in the question box. Everything stays on this Mac: Apple's own
 /// speech engine does the work, and no sound is kept or sent.
 ///
@@ -18,7 +24,7 @@ final class Dictation: ObservableObject {
     @Published private(set) var phase = Phase.off
     /// How loud you are, 0...1, for the bars in the button.
     @Published private(set) var level: CGFloat = 0
-    private(set) weak var owner: AskModel?
+    private(set) weak var owner: (any DictationOwner)?
 
     /// The Mac's microphone and its permission. Tests put a sound file here, so they never touch the real one.
     struct Source {
@@ -59,8 +65,14 @@ final class Dictation: ObservableObject {
     private var written = ""
     private var heardAt = Date(), startedAt = Date()
 
+    /// The second click of a double-click would turn it off again at once.
+    static var isSecondClick: Bool {
+        guard let click = NSApp?.currentEvent, click.type == .leftMouseUp || click.type == .leftMouseDown else { return false }
+        return click.clickCount > 1
+    }
+
     /// A click on the button: start, or stop and keep the words. `problem` is told what went wrong, in the chat's own way.
-    func toggle(for model: AskModel, problem: @escaping (Problem) -> Void) {
+    func toggle(for model: any DictationOwner, problem: @escaping (Problem) -> Void) {
         // While the last words settle the button shows "off" already, so a click then means "on again".
         if owner === model, phase == .starting || phase == .listening { return finish() }
         cancel()
@@ -154,7 +166,7 @@ final class Dictation: ObservableObject {
     }
 
     /// The box changed. If it wasn't by the voice, you are typing: stop listening.
-    func boxChanged(_ model: AskModel) {
+    func boxChanged(_ model: any DictationOwner) {
         if owner === model, phase != .off, phase != .starting, !Self.same(model.draft, written) { cancel() }
     }
 
@@ -165,7 +177,7 @@ final class Dictation: ObservableObject {
 
     /// Return: the last words settle (a moment), and then the question goes. A key typed meanwhile, or Esc, calls it off.
     /// False: nothing is being said yet, so the question can go now.
-    func finish(for model: AskModel, then send: @escaping () -> Void) -> Bool {
+    func finish(for model: any DictationOwner, then send: @escaping () -> Void) -> Bool {
         guard owner === model, phase == .listening || phase == .finishing else {
             cancel(for: model)
             return false
@@ -210,7 +222,7 @@ final class Dictation: ObservableObject {
     }
 
     /// The chat is sent, closed or put away.
-    func cancel(for model: AskModel) { if owner === model { cancel() } }
+    func cancel(for model: any DictationOwner) { if owner === model { cancel() } }
 
     private func silence() {
         watch?.invalidate()
@@ -497,13 +509,14 @@ struct DictateButton: View {
 }
 
 /// The button, wired to the one engine. (On its own, so that only it redraws with your voice, not the whole chat.)
-struct DictateControl: View {
-    @ObservedObject var model: AskModel
+struct DictateControl<Owner: DictationOwner & ObservableObject>: View {
+    @ObservedObject var model: Owner
     @ObservedObject var dictation = Dictation.shared
+    let action: () -> Void
 
     var body: some View {
         // While the last words settle the microphone is off already, and the button shows that.
         let on = model.dictating && (dictation.phase != .finishing || Motion.still)
-        DictateButton(on: on, level: on ? (Motion.still ? 0.8 : dictation.level) : 0) { model.onDictate?() }
+        DictateButton(on: on, level: on ? (Motion.still ? 0.8 : dictation.level) : 0, action: action)
     }
 }

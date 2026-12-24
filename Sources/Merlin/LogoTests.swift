@@ -177,7 +177,13 @@ extension FeatureTests {
         // The question box that opens from it.
         func opened(_ r: (at: NSRect, rule: HighlightSpot)) -> NSRect? { r.rule.box(AskBox.size, over: r.at).map { NSRect(origin: $0, size: AskBox.size) } }
         check("spot: a click opens the box from the logo on, to the right", opened(ahead)?.minX == ahead.at.minX && opened(ahead)?.midY == 409)
-        check("spot: …and to the left when it stands on the left", opened(back)?.maxX == back.at.maxX)
+        let further = spot(boxes(500, 400, 700, 400), (698, 408), (503, 405))
+        check("spot: …and to the left when it stands on the left", opened(further)?.maxX == further.at.maxX)
+        // Where the logo usually is: under the pointer.
+        let under = HighlightSpot(one, from: NSPoint(x: 302, y: 408), to: NSPoint(x: 470, y: 409), in: screen)
+        let tile = NSRect(origin: AskBox.logoOrigin(at: NSPoint(x: 470, y: 409), under, in: screen), size: size)
+        let opens = under.box(AskBox.size, over: tile).map { NSRect(origin: $0, size: AskBox.size) }
+        check("spot: …from under the pointer, just under the words", opens.map { !under.covers($0) && $0.minX == tile.minX && $0.intersects(tile) && $0.maxY <= 400 && $0.maxY > 390 } == true)
         check("spot: …never over the words or off the screen", [ahead, back, down, up, packed, edge, start, startMore, mouse].allSatisfy { r in
             opened(r).map { screen.contains($0) && !r.rule.covers($0) } ?? true
         })
@@ -228,14 +234,15 @@ extension FeatureTests {
             var screen = window.frame
             if right < 0 { screen.size.width = b.maxX + 12 - screen.minX } // the screen ends just after the word
             let from = NSPoint(x: a.minX, y: a.midY), to = NSPoint(x: b.maxX, y: b.midY)
-            let at = HighlightSpot.place(boxes, from: back ? to : from, to: back ? from : to, size: AskBox.logoSize, in: screen)
+            let end = back ? from : to
+            let at = AskBox.logoOrigin(at: end, HighlightSpot(boxes, from: back ? to : from, to: end, in: screen), in: screen)
             text.cacheDisplay(in: text.bounds, to: rep)
             let image = NSImage(size: text.bounds.size, flipped: false) { all in
                 rep.draw(in: all)
                 guard let ctx = NSGraphicsContext.current?.cgContext else { return false }
                 NSColor.black.withAlphaComponent(0.6).setFill()
                 if right < 0 { NSRect(x: screen.width, y: 0, width: all.width - screen.width, height: all.height).fill() }
-                LogoA.drawTile(in: ctx, rect: NSRect(origin: NSPoint(x: at.x - window.frame.minX, y: at.y - window.frame.minY), size: AskBox.logoSize), yUp: true)
+                LogoA.drawTile(in: ctx, rect: NSRect(origin: NSPoint(x: at.x - window.frame.minX, y: at.y - window.frame.minY), size: AskBox.logoSize).insetBy(dx: AskBox.logoInset, dy: AskBox.logoInset), yUp: true)
                 return true
             }
             return (name, image)

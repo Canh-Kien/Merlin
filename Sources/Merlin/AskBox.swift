@@ -43,10 +43,11 @@ final class AskBox {
     /// The chat whose words the box is about now.
     private(set) weak var chat: AskPanelController?
 
-    static let size = NSSize(width: 264, height: 36)
+    static let size = NSSize(width: 312, height: 40)
     /// The small logo in its place ("When I highlight text" in the settings). A click turns it into the box.
-    /// About as tall as a line of text, so it fits beside one.
-    static let logoSize = NSSize(width: 24, height: 24)
+    /// The window is a little larger than the logo, for the small bounce when it comes and the growth under the pointer.
+    static let logoSize = NSSize(width: 32, height: 32)
+    static let logoInset: CGFloat = 3
     /// How long an untouched box stays.
     static let idleSeconds: TimeInterval = 5
 
@@ -73,10 +74,10 @@ final class AskBox {
         prepare(selection, at: end, in: visible)
         (self.chat, self.onPart) = (chat, onPart)
         let small = Settings.shared.askStyle == .logo
-        // The box stands over the words; the logo right beside the word where you stopped.
+        // The box stands over the words; the logo by the pointer, where you stopped.
         let place = HighlightSpot(selection.boxes, from: start, to: end, in: visible)
         (spot, usualOrigin) = (place, Self.origin(from: start, to: end, in: visible))
-        let origin = small ? place.logo(Self.logoSize) : usualOrigin
+        let origin = small ? Self.logoOrigin(at: end, place, in: visible) : usualOrigin
         panel.contentView = small ? logo() : content()
         panel.setFrame(NSRect(origin: origin, size: small ? Self.logoSize : Self.size), display: true)
         watchOwnClicks()
@@ -89,7 +90,11 @@ final class AskBox {
         }
         if let view = panel.contentView {
             Motion.reset(view)
-            Motion.popIn(view, from: 0.97, response: 0.25, damping: 1) // small and without overshoot: it shows often
+            if small { // springs in with a little bounce, as Merlin's button did
+                Motion.popIn(view, from: 0.8, response: 0.32, damping: 0.7)
+            } else { // without a bounce: it is large
+                Motion.popIn(view, from: 0.97, response: 0.25, damping: 1)
+            }
         }
         scheduleHide(after: Self.idleSeconds)
     }
@@ -98,6 +103,7 @@ final class AskBox {
     func prepare(_ selection: Selection, at end: NSPoint, in visible: NSRect) {
         hideTimer?.invalidate()
         showGeneration += 1
+        stopDictating()
         self.selection = selection
         (chat, onPart) = (nil, nil)
         model = AskBoxModel()
@@ -114,6 +120,20 @@ final class AskBox {
         return NSRect(x: min(max(end.x + 8, visible.minX + margin), visible.maxX - side - margin),
                       y: min(max(end.y - 38, visible.minY + margin), visible.maxY - side - margin),
                       width: side, height: side)
+    }
+
+    /// The logo: just under the pointer, to its right, clear of the line you stopped on. Where that would lie on highlighted
+    /// words (a drag upwards), beside them.
+    static func logoOrigin(at end: NSPoint, _ place: HighlightSpot, in visible: NSRect) -> NSPoint {
+        let away = 8 - logoInset, margin: CGFloat = 4
+        let origin = NSPoint(x: min(max(end.x + away, visible.minX + margin), visible.maxX - logoSize.width - margin),
+                             y: min(max(end.y - away - logoSize.height, visible.minY + margin), visible.maxY - logoSize.height - margin))
+        // A little lower when the line is tall, or the mouse stopped high on it.
+        for down in stride(from: CGFloat(0), through: 20, by: 2) where origin.y - down >= visible.minY + margin {
+            let lower = NSPoint(x: origin.x, y: origin.y - down)
+            if !place.covers(NSRect(origin: lower, size: logoSize).insetBy(dx: logoInset, dy: logoInset)) { return lower }
+        }
+        return place.logo(logoSize)
     }
 
     /// Above the highlighted words, a line's room over the higher end of the drag; below them when the screen's top is in
@@ -133,12 +153,14 @@ final class AskBox {
     }
 
     func dismiss(_ signal: SelectionWatcher.Dismiss) {
-        guard isHolding, Self.closes(on: signal, draft: model.draft, hasKeyboard: panel.isKeyWindow) else { return }
+        guard isHolding, Self.closes(on: signal, draft: model.draft, hasKeyboard: panel.isKeyWindow || model.dictating) else { return }
         hide()
     }
 
     func submit() {
         guard let selection else { return }
+        // The last words settle first (a moment), and then it goes.
+        if model.dictating, MainActor.assumeIsolated({ Dictation.shared.finish(for: model) { [weak self] in self?.submit() } }) { return }
         let question = model.draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard (onPart.map { $0(question) } ?? onAsk?(selection, question, chatAnchor)) == true else { return }
         putAway()
@@ -149,10 +171,12 @@ final class AskBox {
         guard panel.isVisible, !panel.isKeyWindow else { return putAway() } // a box with the keyboard gives it back at once
         selection = nil
         (chat, onPart) = (nil, nil)
+        stopDictating()
         stopWatchingOwnClicks()
         let gen = showGeneration
+        if let view = panel.contentView, panel.frame.size == Self.logoSize { Motion.shrinkOut(view, to: 0.6, duration: 0.15) }
         NSAnimationContext.runAnimationGroup({ ctx in
-            ctx.duration = 0.12
+            ctx.duration = 0.15
             ctx.timingFunction = Motion.easeIn
             panel.animator().alphaValue = 0
         }, completionHandler: { [weak self] in
@@ -166,8 +190,23 @@ final class AskBox {
         showGeneration += 1
         selection = nil
         (chat, onPart) = (nil, nil)
+        stopDictating()
         stopWatchingOwnClicks()
         panel.orderOut(nil)
+    }
+
+    /// The microphone goes on, or off again. The words go into the box.
+    func dictate() {
+        guard isHolding else { return }
+        MainActor.assumeIsolated {
+            if Dictation.isSecondClick { return }
+            if !model.dictating { FilmPlayer.pauseAny() } // a video's voice would end up in your question
+            Dictation.shared.toggle(for: model) { [weak self] in Toast.show($0.message, near: self?.panel.frame ?? .zero) }
+        }
+    }
+
+    private func stopDictating() {
+        if model.dictating { MainActor.assumeIsolated { Dictation.shared.cancel(for: model) } }
     }
 
     private func watchOwnClicks() {
@@ -187,7 +226,7 @@ final class AskBox {
         hideTimer?.invalidate()
         hideTimer = Timer.scheduledTimer(withTimeInterval: seconds, repeats: false) { [weak self] _ in
             guard let self else { return }
-            if self.panel.isKeyWindow || !self.model.draft.isEmpty || NSMouseInRect(NSEvent.mouseLocation, self.panel.frame, false) {
+            if self.panel.isKeyWindow || self.model.dictating || !self.model.draft.isEmpty || NSMouseInRect(NSEvent.mouseLocation, self.panel.frame, false) {
                 self.scheduleHide(after: 1) // in use: keep it
             } else {
                 self.hide()
@@ -212,10 +251,15 @@ final class AskBox {
 
     private func content() -> NSView {
         let model = model
-        return host(AskBoxView(model: model) { [weak self] in self?.submit() }, Self.size, radius: Self.size.height / 2)
+        return host(AskBoxView(model: model, dictate: { [weak self] in self?.dictate() }, submit: { [weak self] in self?.submit() }), Self.size, radius: Self.size.height / 2)
     }
 
-    private func logo() -> NSView { host(AskLogoView { [weak self] in self?.openUp() }, Self.logoSize, radius: AskLogoView.corner) }
+    private func logo() -> NSView {
+        let view = FirstMouseHostingView(rootView: ThemedRoot { AskLogoView { [weak self] in self?.openUp() } })
+        view.sizingOptions = []
+        view.frame = NSRect(origin: .zero, size: Self.logoSize)
+        return view
+    }
 
     private func host(_ view: some View, _ size: NSSize, radius: CGFloat) -> NSView {
         let frame = NSRect(origin: .zero, size: size)
@@ -229,15 +273,17 @@ final class AskBox {
     }
 }
 
-final class AskBoxModel: ObservableObject {
+final class AskBoxModel: ObservableObject, DictationOwner {
     @Published var draft = ""
+    @Published var dictating = false
     /// It opened from the logo, with a click: you want to type.
     var startsFocused = false
 }
 
 /// Logo A as a small button.
 struct AskLogoView: View {
-    static let corner = AskBox.logoSize.width * LogoA.corner / LogoA.grid
+    static let side = AskBox.logoSize.width - 2 * AskBox.logoInset
+    static let corner = side * LogoA.corner / LogoA.grid
     let open: () -> Void
     @State private var over = false
 
@@ -245,11 +291,14 @@ struct AskLogoView: View {
 
     var body: some View {
         Button(action: open) {
-            LogoATile(size: AskBox.logoSize.width)
-                .overlay(shape.strokeBorder(Theme.cardOutline.color, lineWidth: over ? 2 : 1)) // seen on a dark page too
+            LogoATile(size: Self.side)
+                .overlay(shape.strokeBorder(Theme.cardOutline.color, lineWidth: 1)) // seen on a dark page too
                 .contentShape(shape)
         }
-        .buttonStyle(PressStyle(scale: 0.92))
+        .buttonStyle(PressStyle(scale: 0.94))
+        .scaleEffect(over && !Motion.reduceMotion ? 1.06 : 1)
+        .animation(Motion.animation(.spring(response: 0.22, dampingFraction: 0.86)), value: over)
+        .frame(width: AskBox.logoSize.width, height: AskBox.logoSize.height)
         .onHover { over = $0 }
         .help("Ask about the highlighted text")
         .accessibilityLabel("Ask about the highlighted text")
@@ -258,16 +307,18 @@ struct AskLogoView: View {
     }
 }
 
-/// One line: the field and the round send button, in the chat card's colours.
+/// One line: the field, Dictate and the round send button, in the chat card's colours.
 struct AskBoxView: View {
     @ObservedObject var model: AskBoxModel
+    let dictate: () -> Void
     let submit: () -> Void
     @FocusState private var focused: Bool
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 4) {
             TextField("", text: $model.draft)
                 .textFieldStyle(.plain)
+                .opacity(model.dictating && !model.draft.isEmpty ? 0 : 1)
                 .focused($focused)
                 .font(.geist(13))
                 .foregroundStyle(Theme.ink.color)
@@ -275,17 +326,25 @@ struct AskBoxView: View {
                 .accessibilityLabel("Ask about the highlighted text")
                 .background(alignment: .leading) { // drawn here: the field's own placeholder comes out as bright as typed text
                     if model.draft.isEmpty {
-                        Text("Ask").font(.geist(13)).foregroundStyle(Theme.inkTertiary.color)
+                        Text(model.dictating ? "Listening…" : "Ask").font(.geist(13)).foregroundStyle(Theme.inkTertiary.color)
                             .allowsHitTesting(false).accessibilityHidden(true)
                     }
                 }
-            Button(action: submit) { SendGlyph(busy: false, canSubmit: !model.draft.isEmpty) }
+                .overlay(alignment: .leading) { // while you speak the newest words show; the field itself would show the first ones
+                    if model.dictating {
+                        Text(model.draft).font(.geist(13)).foregroundStyle(Theme.ink.color).lineLimit(1).truncationMode(.head)
+                            .allowsHitTesting(false).accessibilityHidden(true)
+                    }
+                }
+                .padding(.trailing, 4)
+            DictateControl(model: model, action: dictate)
+            Button(action: submit) { SendGlyph(busy: false, canSubmit: !model.draft.isEmpty, size: 28) }
                 .buttonStyle(PressStyle(scale: 0.92))
                 .help("Ask (empty = open the chat)")
                 .accessibilityLabel("Ask")
         }
         .padding(.leading, 16)
-        .padding(.trailing, 4)
+        .padding(.trailing, 6) // the same room above, below and beside the button
         .frame(width: AskBox.size.width, height: AskBox.size.height)
         .background(Capsule(style: .circular).fill(Theme.cardFill.color))
         .background(Capsule(style: .circular).fill(Theme.card.color))
@@ -297,6 +356,7 @@ struct AskBoxView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { note in
             if note.object is AskBoxPanel { DispatchQueue.main.async { focused = true } }
         }
+        .onChange(of: model.draft) { if model.dictating { Dictation.shared.boxChanged(model) } } // you typed: it stops
         .onAppear { if model.startsFocused { DispatchQueue.main.async { focused = true } } }
     }
 }

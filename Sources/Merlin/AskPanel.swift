@@ -40,8 +40,6 @@ struct HeaderPress {
 /// button). Done here, not in SwiftUI, because SwiftUI keeps the mouse for itself.
 final class ChatPanel: FloatingPanel {
     var onMoved: (() -> Void)?
-    /// The full screen stays where it is.
-    var staysPut = false
     private var press = HeaderPress()
     /// The mouse-down being held back until we know whether it's a drag or a click.
     private var heldDown: NSEvent?
@@ -53,7 +51,7 @@ final class ChatPanel: FloatingPanel {
         frame.height - p.y < ChatFrame.header
     }
 
-    /// What the full screen fills: the visible frame of the screen the chat is on.
+    /// The visible frame of the screen the chat is on.
     var visibleArea: NSRect {
         (screen ?? NSScreen.screens.first { $0.frame.intersects(frame) } ?? NSScreen.main)?.visibleFrame
             ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
@@ -70,7 +68,6 @@ final class ChatPanel: FloatingPanel {
         case .leftMouseDragged where press.isHeld:
             if let delta = press.moved(to: convertPoint(toScreen: event.locationInWindow)) {
                 heldDown = nil // it's a drag now: the control under the press never hears of it
-                guard !staysPut else { return }
                 setFrameOrigin(NSPoint(x: originStart.x + delta.x, y: originStart.y + delta.y))
                 onMoved?()
             }
@@ -164,6 +161,8 @@ final class AskPanelController {
     /// Where you dragged the chat to (its top-left corner). Once set, the chat stays there: it opens
     /// there, grows from there, and doesn't fade away by itself.
     private var placedTopLeft: NSPoint?
+    /// Where you dragged the big window. The smaller sizes go back to their own place.
+    private var bigTopLeft: NSPoint?
     /// Fills the screen: the chat keeps this frame, through minimize and restore, and its answer area scrolls.
     private var isFull: Bool { model.size == .full }
     private var contentHeight: CGFloat = 140
@@ -366,7 +365,8 @@ final class AskPanelController {
     /// The chat was dragged: remember the spot.
     private func userMoved() {
         guard !closed, !isMinimized else { return }
-        placedTopLeft = NSPoint(x: panel.frame.minX, y: panel.frame.maxY)
+        let corner = NSPoint(x: panel.frame.minX, y: panel.frame.maxY)
+        if isFull { bigTopLeft = corner } else { placedTopLeft = corner }
         touch()
     }
 
@@ -703,9 +703,8 @@ final class AskPanelController {
     private var usesMicOrCamera: Bool { model.dictating || model.camera != nil }
 
     func dictate() {
-        // The second click of a double-click would turn it off again at once.
-        if let click = NSApp.currentEvent, click.type == .leftMouseUp || click.type == .leftMouseDown, click.clickCount > 1 { return }
         MainActor.assumeIsolated {
+            if Dictation.isSecondClick { return }
             if !model.dictating { FilmPlayer.pauseAny() } // a video's voice would end up in your question
             touch()
             Dictation.shared.toggle(for: model) { [weak self] problem in self?.say(problem.message) }
@@ -1296,14 +1295,13 @@ final class AskPanelController {
         guard !closed, !isMinimized, !inFlight, !awaitingFirstLayout, size != model.size else { return }
         let wasFull = isFull
         model.size = size
-        panel.staysPut = size == .full
-        if size == .full { model.takesWindowSize = true }
-        // The size you pick is where the next chat starts. Going to the full screen and back changes nothing there.
+        if size == .full { (model.takesWindowSize, bigTopLeft) = (true, nil) }
+        // The size you pick is where the next chat starts. Going to the big window and back changes nothing there.
         if size != .full, !wasFull, !Self.demoMode { Settings.shared.chatSizeName = size.rawValue }
         WindowMotion.animate(panel, to: targetFrame(height: contentHeight), duration: Motion.reduceMotion || Motion.still ? 0 : 0.25) { [weak self] in
             guard let self else { return }
             self.panel.invalidateShadow()
-            // Out of the full screen: it is as tall as its content again.
+            // Out of the big window: it is as tall as its content again.
             if self.model.size != .full { self.model.takesWindowSize = false }
         }
         touch()
@@ -1316,7 +1314,7 @@ final class AskPanelController {
             DispatchQueue.main.async { [weak self] in self?.appear() }
             return
         }
-        // On the full screen (and on the way there and back) this height is the window's, not the answer's.
+        // In the big window (and on the way there and back) this height is the window's, not the answer's.
         guard !isFull, !model.takesWindowSize else { return }
         let changed = abs(h - contentHeight) > 0.5
         contentHeight = h
@@ -1344,8 +1342,12 @@ final class AskPanelController {
         switch anchor {
         case .selection(let r), .dock(let r): anchorRect = r
         }
-        let vf = visibleFrame(around: placedTopLeft.map { NSRect(origin: $0, size: .zero) } ?? anchorRect)
-        if isFull { return vf }
+        let vf = visibleFrame(around: ((isFull ? bigTopLeft : nil) ?? placedTopLeft).map { NSRect(x: $0.x, y: $0.y - 1, width: 0, height: 0) } ?? anchorRect)
+        if isFull {
+            let big = ChatFrame.big(in: vf)
+            guard let corner = bigTopLeft else { return big }
+            return ChatFrame.fit(NSRect(x: corner.x, y: corner.y - big.height, width: big.width, height: big.height), into: vf)
+        }
         model.screenHeight = vf.height
         let width = model.width
         let height = min(h, vf.height - 16)
