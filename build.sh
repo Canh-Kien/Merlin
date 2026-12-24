@@ -1,6 +1,6 @@
 #!/bin/zsh
-# Builds Merlin.app (no Xcode needed).
-#   ./build.sh            build into ./build/Merlin.app
+# Builds Askling.app (no Xcode needed).
+#   ./build.sh            build into ./build/Askling.app
 #   ./build.sh --install  build, copy to ~/Applications, and launch
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -13,10 +13,11 @@ rm -rf build/AppIcon.iconset
 .build/release/Merlin --render-icon build/AppIcon.iconset
 iconutil -c icns build/AppIcon.iconset -o build/AppIcon.icns
 
-APP=build/Merlin.app
+# The source, the data folder and the app's identifier keep the old name "Merlin": macOS ties permissions and settings to it.
+APP=build/Askling.app
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp .build/release/Merlin "$APP/Contents/MacOS/Merlin"
+cp .build/release/Merlin "$APP/Contents/MacOS/Askling"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 cp build/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 # Geist + Geist Mono (registered at launch by MerlinFonts.register()).
@@ -43,14 +44,23 @@ if [[ $signed == false ]]; then
 fi
 
 if [[ "${1:-}" == "--install" ]]; then
-  pkill -x Merlin 2>/dev/null || true
+  running() { pgrep -x Askling >/dev/null || pgrep -x Merlin >/dev/null || pgrep -x Margin >/dev/null; }
+  pkill -x Askling 2>/dev/null || true
+  pkill -x Merlin 2>/dev/null || true # its name until 24 December 2026
   pkill -x Margin 2>/dev/null || true
-  # Wait for both to really exit; opening too soon fails with LaunchServices error -600.
-  for _ in {1..20}; do pgrep -x Merlin >/dev/null || pgrep -x Margin >/dev/null || break; sleep 0.2; done
+  # Wait for them to really exit; opening too soon fails with LaunchServices error -600.
+  for _ in {1..20}; do running || break; sleep 0.2; done
   mkdir -p ~/Applications
-  rm -rf ~/Applications/Merlin.app
-  cp -R "$APP" ~/Applications/Merlin.app
-  open ~/Applications/Merlin.app || { sleep 1; open ~/Applications/Merlin.app; }
-  echo "Installed and launched ~/Applications/Merlin.app"
-  if [[ -d ~/Applications/Margin.app ]]; then echo "Note: the old ~/Applications/Margin.app is still there; delete it yourself once Merlin works for you."; fi
+  rm -rf ~/Applications/Askling.app
+  cp -R "$APP" ~/Applications/Askling.app
+  # Under its old name it is the same app: two copies would both open with the Mac. It goes only when the new one is in place.
+  OLD=~/Applications/Merlin.app
+  if [[ -d "$OLD" && -x ~/Applications/Askling.app/Contents/MacOS/Askling \
+        && "$(plutil -extract CFBundleIdentifier raw "$OLD/Contents/Info.plist" 2>/dev/null)" == com.kien.merlin ]]; then
+    rm -rf "$OLD"
+    echo "Removed the same app under its old name, $OLD"
+  fi
+  open ~/Applications/Askling.app || { sleep 1; open ~/Applications/Askling.app; }
+  echo "Installed and launched ~/Applications/Askling.app"
+  if [[ -d ~/Applications/Margin.app ]]; then echo "Note: the old ~/Applications/Margin.app is still there; delete it yourself once Askling works for you."; fi
 fi

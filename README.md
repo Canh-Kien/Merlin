@@ -1,6 +1,6 @@
 # Askling
 
-*Askling was called Merlin. The app file, the source folder and the data folder still have that name.*
+*Askling was called Merlin. The source folder and the data folder still have that name.*
 
 A macOS menu-bar helper for side questions about text on your screen. It asks Claude through the `claude` command line tool, so it needs no API key.
 
@@ -56,7 +56,7 @@ You need macOS 26, the Swift toolchain and the `claude` CLI, signed in.
 
 ```sh
 ./scripts/setup-signing.sh   # once, so macOS keeps the permissions between builds
-./build.sh --install         # builds, replaces ~/Applications/Merlin.app and starts it
+./build.sh --install         # builds, replaces ~/Applications/Askling.app and starts it
 ```
 
 Allow **Accessibility** (to read the highlight) and **Screen Recording** (for snips and screen context).
