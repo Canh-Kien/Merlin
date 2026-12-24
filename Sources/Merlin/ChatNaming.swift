@@ -69,7 +69,7 @@ enum ChatNaming {
     }
 
     /// Names the saved chat `id` in the background, with Haiku. `done` (main queue) says what it cost in Claude tokens.
-    static func rename(_ id: UUID, in library: Library = .shared, model: ModelChoice = .haiku, done: ((Int) -> Void)? = nil) {
+    static func rename(_ id: UUID, in library: Library = .shared, model: ModelChoice = .smallJob, done: ((Int) -> Void)? = nil) {
         guard let record = library.chat(id) else { return }
         let prompt = digest(record)
         let system = system(sectors: library.allSectors, hints: library.sectorHintsForPrompt)

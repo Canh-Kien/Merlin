@@ -107,7 +107,7 @@ struct LibrarySettingsView: View {
     /// A new accent redraws the page's contents (not the page itself, so the open section and its data stay).
     @ObservedObject private var themeStore = ThemeStore.shared
 
-    @AppStorage("model") private var model = ModelChoice.sonnet.rawValue
+    @AppStorage("model") private var model = ModelChoice.chat.rawValue
     @AppStorage("chatEffort") private var effort = ChatEffort.usual.rawValue
     @AppStorage("askStyle") private var askStyle = AskStyle.box.rawValue
     @AppStorage("webSearch") private var webSearch = true
@@ -486,7 +486,7 @@ struct LibrarySettingsView: View {
                 }
             }
             LSGroup("Your data") {
-                LSRow("leaves", "\(AppName.shown) has no server. Claude gets what you highlight and the text around it, what you type or attach, your Answers text, chats that get a name, and your screen unless you turn that off. The rest stays on this Mac. Kept notes are also in \(notes).") { EmptyView() }
+                LSRow("leaves", "\(AppName.shown) has no server. Claude gets what you highlight and the text around it, what you type or attach, your Answers text, chats that get a name, and your screen unless you turn that off. The rest stays on this Mac, also your voice when you dictate. Kept notes are also in \(notes).") { EmptyView() }
                 LSRow("export", "Every chat and note, to a file you choose.") {
                     HStack(spacing: 8) {
                         LSButton("JSON…") { exportLibrary(zip: false) }

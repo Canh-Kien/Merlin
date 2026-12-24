@@ -12,6 +12,17 @@ enum OCR {
         return lines.isEmpty ? nil : lines.joined(separator: "\n")
     }
 
+    /// After an update, macOS needs most of a minute to get its reader ready. Done once at the start, in the background, or
+    /// the first screenshot would wait for it.
+    static func getReady() {
+        DispatchQueue.global(qos: .utility).async {
+            let size = 64
+            guard let context = CGContext(data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0),
+                  let blank = context.makeImage() else { return }
+            _ = text(in: blank)
+        }
+    }
+
     /// What the picture shows, in a few words ("chart", "map", "cat"), also by Apple's Vision on this Mac. For search only.
     static func things(in image: CGImage) -> [String] {
         let request = VNClassifyImageRequest()

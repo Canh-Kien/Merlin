@@ -259,6 +259,7 @@ final class ScreenshotInbox {
         watch(Self.screenshotFolder())
         rescan(context: nil)
         lookAtOldOnes()
+        OCR.getReady()
         let t = Timer(timeInterval: 15, repeats: true) { [weak self] _ in self?.tick() }
         RunLoop.main.add(t, forMode: .common)
         timer = t
@@ -452,7 +453,7 @@ final class ScreenshotInbox {
         guard let record = library.screenshot(id) else { return done(0) }
         let system = ScreenshotLabel.system(sectors: library.allSectors)
         let prompt = ScreenshotLabel.prompt(app: record.app, windowTitle: record.windowTitle, text: record.text)
-        ChatNaming.claudeRun(prompt, system, .haiku) { [library] result in
+        ChatNaming.claudeRun(prompt, system, .smallJob) { [library] result in
             guard case .success(let reply) = result else { return done(0) }
             if let named = ChatNaming.parse(reply.text) { library.applyScreenshotLabel(id, title: named.title, sector: named.sector) }
             done(reply.tokens)

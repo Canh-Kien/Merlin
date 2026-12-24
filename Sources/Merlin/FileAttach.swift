@@ -159,6 +159,11 @@ enum FileAttach {
         ] as CFDictionary)
     }
 
+    /// A photo from the camera: the right way up, and no larger than Claude looks at.
+    static func photo(_ data: Data) -> Data? {
+        CGImageSourceCreateWithData(data as CFData, nil).flatMap(downsampled).flatMap(jpeg)
+    }
+
     /// JPEG on white (see-through parts would come out black).
     static func jpeg(_ image: CGImage) -> Data? {
         guard let context = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0,

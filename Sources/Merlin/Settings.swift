@@ -2,41 +2,6 @@ import AppKit
 import Foundation
 import ServiceManagement
 
-enum ModelChoice: String, CaseIterable {
-    case sonnet, haiku, opus
-
-    var title: String {
-        switch self {
-        case .haiku: return "Haiku 5.5"
-        case .sonnet: return "Sonnet 5.6"
-        case .opus: return "Opus 5.6"
-        }
-    }
-
-    /// The model every answer comes from, unless you pick another.
-    static let answerID = "claude-sonnet-5-6"
-    /// What the CLI is started with (`--model`): always the full id, never an alias such as "opus", which can move.
-    var cliID: String {
-        switch self {
-        case .haiku: return "claude-haiku-5-5"
-        case .sonnet: return Self.answerID
-        case .opus: return "claude-opus-5-6"
-        }
-    }
-
-    /// The order in menus and settings: from the lightest to the strongest.
-    static let inOrder: [ModelChoice] = [.haiku, .sonnet, .opus]
-}
-
-/// How long a normal chat thinks before it answers. The study tools choose for themselves.
-enum ChatEffort: String, CaseIterable {
-    case usual, low, medium, high
-
-    var title: String { self == .usual ? "Automatic" : rawValue.capitalized }
-    /// What the CLI gets with `--effort`. Automatic: nothing, so the model's own default counts.
-    var cliValue: String? { self == .usual ? nil : rawValue }
-}
-
 /// What appears beside words you highlight.
 enum AskStyle: String, CaseIterable {
     case box, logo
@@ -122,7 +87,7 @@ final class Settings {
 
     /// The model that answers chats: Sonnet 5.6 unless you pick another one in the menu bar.
     var model: ModelChoice {
-        get { ModelChoice(rawValue: defaults.string(forKey: "model") ?? "") ?? .sonnet }
+        get { ModelChoice(rawValue: defaults.string(forKey: "model") ?? "") ?? .chat }
         set { defaults.set(newValue.rawValue, forKey: "model") }
     }
 

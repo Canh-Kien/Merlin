@@ -129,6 +129,14 @@ final class AskModel: ObservableObject {
     static let maxAttachments = 3
     var onAttachScreenshot: (() -> Void)?
     var onAttachFile: (() -> Void)?
+    /// The Dictate button. `dictating`: this chat listens (set by `Dictation`).
+    var onDictate: (() -> Void)?
+    @Published var dictating = false
+    /// "Take a photo". `camera`: its picture stands above the question.
+    var onTakePhoto: (() -> Void)?
+    var onUsePhoto: (() -> Void)?
+    var onCloseCamera: (() -> Void)?
+    @Published var camera: Camera?
     /// A click on an item in the shelf: add it to the question, or take it off again.
     var onPickItem: ((ItemRef) -> Void)?
     /// Library items that went with a question: Claude has them, so they are not sent twice.
@@ -142,6 +150,7 @@ final class AskModel: ObservableObject {
     /// Files or Library items still being read for the next question. Return waits for them, so a question never leaves without them.
     @Published private(set) var loading = 0
     private(set) var submitWhenLoaded = false
+    private var waitingDraft = ""
     /// For tests and pictures: the shelf shows this library, not yours.
     var shelfLibrary: Library?
     var onToggleStar: (() -> Void)?
@@ -194,7 +203,11 @@ final class AskModel: ObservableObject {
     }
 
     var width: CGFloat { size.width }
-    var maxThreadHeight: CGFloat { size.threadHeight(screen: screenHeight) }
+    var maxThreadHeight: CGFloat {
+        let most = size.threadHeight(screen: screenHeight)
+        // The camera needs room too, or its button would be below the end of a small screen.
+        return camera == nil ? most : max(80, min(most, screenHeight - 240 - CameraView.height(width: width, screen: screenHeight) - 12))
+    }
 
     var canGoDeeper: Bool {
         guard let last = turns.last else { return false }
@@ -254,12 +267,29 @@ final class AskModel: ObservableObject {
     }
 
     /// The question changed while it waited: it goes when you press Return again.
-    func draftChanged() { submitWhenLoaded = false }
+    func draftChanged() {
+        if draft != waitingDraft { submitWhenLoaded = false }
+        if dictating { MainActor.assumeIsolated { Dictation.shared.boxChanged(self) } }
+    }
 
     func submit() {
-        guard canSubmit else { return }
+        guard canSubmit else { // an answer is still coming: the microphone goes off, the words wait in the box
+            if dictating { MainActor.assumeIsolated { _ = Dictation.shared.finish(for: self) {} } }
+            return
+        }
+        if dictating, MainActor.assumeIsolated({ Dictation.shared.finish(for: self) { [weak self] in self?.submit() } }) { return }
+        if let camera { // a photo you took goes along; a camera that only looks goes off
+            if MainActor.assumeIsolated({ camera.sendWhenTaken { [weak self] in self?.submit() } }) { return }
+            if MainActor.assumeIsolated({ camera.attachment }) == nil {
+                onCloseCamera?()
+            } else {
+                onUsePhoto?()
+                if self.camera != nil { return } // no room for it: the question waits, and so does the photo
+            }
+        }
         guard loading == 0 else {
             submitWhenLoaded = true
+            waitingDraft = draft // (the voice's last word may be reported a moment later: that is no change)
             return
         }
         let q = draft.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -454,6 +484,7 @@ struct AskView: View {
     @ObservedObject var model: AskModel
     @FocusState private var fieldFocused: Bool
     @FocusState private var shelfFocused: Bool
+    @FocusState private var cameraFocused: Bool
     /// You opened or closed a covered answer just now: the chat does not run to its end then.
     @State private var answerToggledAt = Date.distantPast
     @State private var threadHeight: CGFloat = 0
@@ -527,13 +558,15 @@ struct AskView: View {
             model.onActivity?()
         }
         .onChange(of: model.focusToken) {
+            cameraFocused = false
             shelfFocused = false // said outright: a stopped chat has no question field to take the cursor
             fieldFocused = true
         }
         .onChange(of: model.isStreaming) {
-            if !model.isStreaming, !shelfFocused { fieldFocused = true } // an answer that ends doesn't take the cursor out of a search
+            if !model.isStreaming, !shelfFocused, !cameraFocused { fieldFocused = true } // an answer that ends doesn't take the cursor out of a search
         }
         .onChange(of: model.showsShelf) { if model.showsShelf { shelfFocused = true } }
+        .onChange(of: model.camera == nil) { if model.camera != nil { cameraFocused = true } }
         .onChange(of: isWide) { if !isWide { model.zoomed = nil } }
         .environment(\.colorScheme, .dark) // the card is dark in light mode too (maths and tables follow this)
         .environment(\.onCard, true)
@@ -778,6 +811,7 @@ struct AskView: View {
     }
 
     private var placeholder: String {
+        if model.dictating { return Dictation.shared.phase == .starting ? "Getting ready…" : "Listening…" } // (set again with each phase)
         if let tool = model.toolMode?.tool { return tool.placeholder }
         switch model.turns.count {
         case 0:
@@ -795,6 +829,11 @@ struct AskView: View {
                              focus: $shelfFocused, onClose: { model.showsShelf = false; model.focusToken += 1 }) { model.onPickItem?($0) }
                     .equatable()
                     .frame(height: isWide ? 340 : 250)
+                    .transition(.opacity.combined(with: .offset(y: 6)))
+            }
+            if let camera = model.camera {
+                CameraView(camera: camera, pictureHeight: CameraView.pictureHeight(width: model.width, screen: model.screenHeight), focus: $cameraFocused, onClose: { model.onCloseCamera?() }, onUse: { model.onUsePhoto?() })
+                    .frame(maxWidth: CameraView.widest, alignment: .leading)
                     .transition(.opacity.combined(with: .offset(y: 6)))
             }
             if !model.attachments.isEmpty { attachmentStrip }
@@ -849,9 +888,10 @@ struct AskView: View {
                 .padding(.horizontal, 6).padding(.top, 4)
             HStack(spacing: 8) {
                 plusMenu
-                ToolControls(model: model, listInMenu: side == nil)
+                ToolControls(model: model, listInMenu: side == nil).layoutPriority(1) // its names show wherever they fit
                 if model.learnMode, model.toolMode == nil { learnPill.transition(.opacity.combined(with: .scale(scale: 0.95, anchor: .leading))) }
                 Spacer(minLength: 0)
+                DictateControl(model: model)
                 Button { model.submit() } label: { SendGlyph(busy: model.isStreaming, canSubmit: model.canSubmit && hasQuestion) }
                     .buttonStyle(PressStyle(scale: 0.92))
                     .disabled(!model.canSubmit)
@@ -875,8 +915,10 @@ struct AskView: View {
     private var plusMenu: some View {
         Menu {
             Button {
+                model.onCloseCamera?()
                 withAnimation(Motion.animation(Motion.functional)) { model.showsShelf = true }
             } label: { Label("From your Library…", systemImage: "books.vertical") }
+            Button { model.onTakePhoto?() } label: { Label("Take a photo", systemImage: "camera") }
             Button { model.onAttachFile?() } label: { Label("Photo or file…", systemImage: "paperclip") }
             Button { model.onAttachScreenshot?() } label: { Label("Screenshot of my screen", systemImage: "camera.viewfinder") }
             Divider()
@@ -888,7 +930,7 @@ struct AskView: View {
                 .frame(width: 28, height: 28).contentShape(Circle())
         }
         .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
-        .help("Add something from your Library, a photo, a file or a screenshot (tap Shift twice for a screenshot)")
+        .help("Add something from your Library, a new photo, a file or a screenshot (tap Shift twice for a screenshot)")
         .accessibilityLabel("Add to your question")
     }
 }

@@ -26,6 +26,14 @@
     <string>Askling keeps the screenshots that macOS saves in your Downloads folder.</string>
     <key>NSDocumentsFolderUsageDescription</key>
     <string>Askling saves your notes in Documents/Merlin Notes.</string>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Askling listens when you click Dictate, and turns your voice into words on this Mac.</string>
+    <key>NSSpeechRecognitionUsageDescription</key>
+    <string>Askling turns your voice into words on this Mac when you click Dictate.</string>
+    <key>NSCameraUsageDescription</key>
+    <string>Askling uses the camera when you choose "Take a photo", to add a photo of your page to a question.</string>
+    <key>NSCameraUseContinuityCameraDeviceType</key>
+    <true/>
     <key>LSUIElement</key>
     <true/>
     <key>NSHighResolutionCapable</key>

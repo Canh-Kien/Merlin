@@ -78,6 +78,9 @@ final class FilmPlayer: NSObject, ObservableObject, AVSpeechSynthesizerDelegate 
         if let current, current.home == nil || current.home === window { current.pause() }
     }
 
+    /// Whatever film plays, in any window.
+    static func pauseAny() { current?.pause() }
+
     /// Someone watches a film that was started in this window (there, or on the full screen).
     static func isWatched(in window: NSWindow) -> Bool {
         guard let current, current.home === window else { return false }

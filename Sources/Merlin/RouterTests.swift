@@ -102,6 +102,23 @@ extension FeatureTests {
         check("model: one-shot Sonnet calls pass the full id too; chat naming stays on Haiku",
               value("--model", ClaudeOneShot.launchArguments(system: "x", model: .sonnet)) == "claude-sonnet-5-6"
               && value("--model", ClaudeOneShot.launchArguments(system: "x", model: .haiku)) == "claude-haiku-5-5")
+        // The exact words both doors to Claude start with, for every model and effort.
+        let known: [ModelChoice: String] = [.haiku: "claude-haiku-5-5", .sonnet: "claude-sonnet-5-6", .opus: "claude-opus-5-6"]
+        for choice in ModelChoice.allCases {
+            for effort in [nil, "low", "medium", "high"] as [String?] {
+                let tail = effort.map { ["--effort", $0] } ?? []
+                let once = ["-p", "--output-format", "json", "--model", known[choice]!, "--tools", "", "--strict-mcp-config",
+                            "--setting-sources", "", "--no-session-persistence", "--system-prompt", "x"] + tail
+                let chat = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--include-partial-messages", "--verbose",
+                            "--model", known[choice]!, "--tools", "WebSearch,WebFetch", "--allowedTools", "WebSearch", "WebFetch"] + tail
+                    + ["--strict-mcp-config", "--setting-sources", "", "--no-session-persistence", "--system-prompt", "x"] + ClaudeSession.debugExtraArguments
+                check("model: \(choice.rawValue) with \(effort ?? "no") effort starts Claude with the known words",
+                      ClaudeOneShot.launchArguments(system: "x", model: choice, effort: effort) == once
+                        && ClaudeSession(model: choice, effort: effort, webSearch: true, features: []).launchArguments(systemPrompt: "x") == chat)
+            }
+        }
+        check("model: which model does which job", StudyTool.allCases.map(\.model) == [.sonnet, .opus, .sonnet, .sonnet, .opus]
+              && StudyTool.allCases == [.research, .practice, .simplify, .mark, .video])
         check("effort: nothing saved, or an unknown word, is automatic", Settings(defaults: defaults).chatEffort == .usual && Settings(defaults: defaults).askStyle == .box)
         for effort in ChatEffort.allCases {
             Settings(defaults: defaults).chatEffort = effort

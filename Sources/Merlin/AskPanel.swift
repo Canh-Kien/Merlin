@@ -143,7 +143,7 @@ final class AskPanelController {
     /// The soft shadow around the chat (its own window, which follows this one).
     private let glow: PanelGlow
     private let hosting: NSHostingView<ThemedRoot<AskView>>
-    private let model: AskModel
+    let model: AskModel
     /// Whatever is answering this chat. It's created at the first question, so a chat that is never asked anything
     /// starts nothing.
     private var session: AnswerSession?
@@ -251,6 +251,10 @@ final class AskPanelController {
         model.onToggleStar = { [weak self] in self?.toggleStar() }
         model.onAttachScreenshot = { [weak self] in self?.attachScreenshot() }
         model.onAttachFile = { [weak self] in self?.attachFiles() }
+        model.onDictate = { [weak self] in self?.dictate() }
+        model.onTakePhoto = { [weak self] in self?.openCamera() }
+        model.onUsePhoto = { [weak self] in self?.usePhoto() }
+        model.onCloseCamera = { [weak self] in self?.closeCamera() }
         model.onSavePicture = { [weak self] image, name in self?.savePicture(image, name: name) }
         model.onPickItem = { [weak self] ref in self?.pick(ref) }
         panel.onMoved = { [weak self] in self?.userMoved() }
@@ -363,6 +367,7 @@ final class AskPanelController {
     func minimize(into disc: NSRect, landed: @escaping () -> Void) {
         guard !closed, !isMinimized else { return }
         MainActor.assumeIsolated { FilmPlayer.pause(in: self.panel) }
+        releaseMicAndCamera()
         onPutAway?()
         isMinimized = true
         awaitingFirstLayout = false
@@ -468,6 +473,7 @@ final class AskPanelController {
     func close() {
         guard !closed else { return }
         MainActor.assumeIsolated { FilmPlayer.pause(in: self.panel) }
+        releaseMicAndCamera()
         onPutAway?()
         closed = true
         if !movedToBinOnClose { nameOnClose() }
@@ -636,6 +642,60 @@ final class AskPanelController {
         chooser.begin { [weak self] response in
             guard let self, self.chooserClosed() else { return }
             if response == .OK { self.add(files: chooser.urls) }
+        }
+    }
+
+    // MARK: - Your voice and the camera
+
+    /// The microphone or the camera is on for this chat (or macOS is asking if it may be).
+    private var usesMicOrCamera: Bool { model.dictating || model.camera != nil }
+
+    func dictate() {
+        MainActor.assumeIsolated {
+            if !model.dictating { FilmPlayer.pauseAny() } // a video's voice would end up in your question
+            touch()
+            Dictation.shared.toggle(for: model) { [weak self] problem in self?.say(problem.message) }
+            model.focusToken += 1
+        }
+    }
+
+    func openCamera() {
+        guard model.camera == nil else { return }
+        guard model.attachments.count < AskModel.maxAttachments else { return say(Self.tooMany) }
+        MainActor.assumeIsolated {
+            let camera = Camera { [weak self] problem in self?.say(problem.message) }
+            camera.onGone = { [weak self] in self?.closeCamera() }
+            withAnimation(Motion.animation(Motion.functional)) {
+                model.showsShelf = false
+                model.camera = camera
+            }
+            camera.start()
+        }
+    }
+
+    func usePhoto() {
+        MainActor.assumeIsolated {
+            guard let photo = model.camera?.attachment else { return }
+            guard model.attachments.count < AskModel.maxAttachments else { return say(Self.tooMany) } // a screenshot came in meanwhile
+            closeCamera()
+            withAnimation(Motion.animation(Motion.functional)) { model.attachments.append(photo) }
+        }
+    }
+
+    func closeCamera() {
+        guard let camera = model.camera else { return }
+        MainActor.assumeIsolated { camera.stop() }
+        withAnimation(Motion.animation(Motion.small)) { model.camera = nil }
+        model.focusToken += 1
+        touch()
+    }
+
+    /// The chat goes away or into the dock: nothing listens or looks on.
+    private func releaseMicAndCamera() {
+        MainActor.assumeIsolated {
+            Dictation.shared.cancel(for: model)
+            model.camera?.stop()
+            model.camera = nil
         }
     }
 
@@ -982,7 +1042,7 @@ final class AskPanelController {
 
     private func decayTick() {
         guard !inFlight, !awaitingFirstLayout, !closed else { return }
-        if choosingFile || isAskedAbout?() == true || MainActor.assumeIsolated({ FilmPlayer.isWatched(in: panel) }) { return touch() }
+        if choosingFile || usesMicOrCamera || isAskedAbout?() == true || MainActor.assumeIsolated({ FilmPlayer.isWatched(in: panel) }) { return touch() }
         if placedTopLeft != nil { return } // you put it there; it stays until you click away
         let hovering = NSMouseInRect(NSEvent.mouseLocation, panel.frame, false)
         let composing = !model.attachments.isEmpty || readingFiles || (model.turns.isEmpty && !model.draft.isEmpty)
@@ -1013,6 +1073,7 @@ final class AskPanelController {
         if !Settings.shared.chatsStayOpen,
            let m = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown], handler: { [weak self] _ in
             guard let self, !MainActor.assumeIsolated({ FilmWindow.isOpen(from: self.panel) }) else { return } // its video fills the screen
+            guard !self.usesMicOrCamera else { return } // you look something up while you speak, or answer macOS's question
             self.dismissGesture()
         }) { monitors.append(m) }
 
@@ -1024,6 +1085,10 @@ final class AskPanelController {
                 } else if self.model.showsShelf {
                     withAnimation(Motion.animation(Motion.small)) { self.model.showsShelf = false }
                     self.model.focusToken += 1
+                } else if self.model.camera != nil {
+                    self.closeCamera()
+                } else if self.model.dictating {
+                    MainActor.assumeIsolated { Dictation.shared.cancel(for: self.model) }
                 } else {
                     self.dismissGesture()
                 }

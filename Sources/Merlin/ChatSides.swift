@@ -362,7 +362,7 @@ struct ZoomedPicture: View {
     }
 }
 
-private extension View {
+extension View {
     /// A panel beside the chat: one quiet step up from the card.
     func sidePanel(tall: Bool = true) -> some View {
         padding(16)

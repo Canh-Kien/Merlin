@@ -1,13 +1,14 @@
 # Merlin
 
-A macOS menu-bar helper for side questions about text on screen. Swift + SwiftPM, no Xcode. Needs macOS 26. It drives the local `claude` CLI, with no API key. Chats use `claude-sonnet-5-6` (`ModelChoice.answerID`) unless the menu bar's Model item picks Haiku or Opus.
+A macOS menu-bar helper for side questions about text on screen. Swift + SwiftPM, no Xcode. Needs macOS 26. It drives the local `claude` CLI, with no API key. Chats use `claude-sonnet-5-6` (`ModelChoice.answerID`) unless you pick Haiku or Opus in the menu bar or in Settings. `Models.swift` says which model does which job.
 
 ## Layout
 - `Sources/Merlin/`: the app and its tests (`*Tests.swift`). Large folder: search for symbols, read only the lines you need.
 - `Sources/SwiftMath/`: vendored LaTeX typesetter. Do not edit.
 - `README.md`: short feature and test overview. If the docs and the code disagree, the code wins.
 - `Drawing.swift`: pictures in answers. Claude writes SVG, which is cleaned and drawn in a web view that is never shown (scripts off, nothing loads).
-- Voice, agents, local mode, MCP, video, lesson drawings and quizzes were removed. Old chats and stored settings keys must keep working (`OldBlocks.swift`); never delete the user's data on disk, except when the user deletes it in the app (a chat deleted for good also loses its old `Visuals/<chat id>` folder).
+- `Dictation.swift` and `Camera.swift`: the only users of the microphone and the camera. Tests must keep the fakes in `VoiceTests.swift`.
+- Voice clips, agents, local mode, MCP, video summaries, lesson drawings and quizzes were removed. Old chats and stored settings keys must keep working (`OldBlocks.swift`); never delete the user's data on disk, except when the user deletes it in the app (a chat deleted for good also loses its old `Visuals/<chat id>` folder).
 
 ## Build and test
 ```

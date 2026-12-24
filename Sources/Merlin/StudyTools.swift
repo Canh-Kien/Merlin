@@ -49,8 +49,7 @@ enum StudyTool: String, CaseIterable, Identifiable {
     /// The level before you pick one.
     var firstLevel: Int { self == .practice ? 1 : 0 }
 
-    /// Practice questions and videos need the strongest model. The others use Sonnet, whatever the menu bar says.
-    var model: ModelChoice { self == .practice || self == .video ? .opus : .sonnet }
+    var model: ModelChoice { .forTool(self) }
 
     /// Research can't work without the web, so it has it even when web search is off for normal chats.
     func web(setting: Bool) -> Bool { self == .research || setting }

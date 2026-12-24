@@ -4,6 +4,7 @@ import SwiftUI
 /// Unit checks for the library, notebook, quiz and (later) the other newer features. Run by `Merlin --unittest`.
 enum FeatureTests {
     static func run(_ check: (String, Bool) -> Void) {
+        MainActor.assumeIsolated { noRealMicOrCamera() }
         library(check)
         answers(check)
         voiceUnitChecks(check)
@@ -31,6 +32,7 @@ enum FeatureTests {
         MainActor.assumeIsolated { chatSizeChecks(check) }
         MainActor.assumeIsolated { toolChecks(check) }
         MainActor.assumeIsolated { filmChecks(check) }
+        MainActor.assumeIsolated { voiceChecks(check); cameraChecks(check) }
         themeChecks(check)
         sectorChecks(check)
         librarySettings(check)

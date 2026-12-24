@@ -395,7 +395,7 @@ enum SectorDescriber {
     }
 
     /// Asks Claude. `done` runs on the main queue. The call is logged in `UsageLog` as Library housekeeping.
-    static func describe(sector: String, in library: Library = .shared, model: ModelChoice = .haiku,
+    static func describe(sector: String, in library: Library = .shared, model: ModelChoice = .smallJob,
                          done: @escaping (Result<Suggestion, ClaudeOneShot.Failure>) -> Void) {
         let text = prompt(sector: sector, titles: titles(for: sector, in: library))
         claudeRun(text, system, model) { result in

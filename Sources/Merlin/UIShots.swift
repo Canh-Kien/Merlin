@@ -143,6 +143,26 @@ enum UIShots {
                     shot(name, hostedSize: CGSize(width: size.width, height: 240),
                          panel(mode, radius: AskPanelController.cornerRadius, AskView(model: model).frame(width: size.width, height: 240)))
                 }
+                // Your voice, and the camera above the question: looking, and the photo it took.
+                FeatureTests.noRealMicOrCamera()
+                Camera.source.access = { .authorized }
+                let listening = chatModel(.empty)
+                listening.dictating = true
+                listening.draft = "Why does the integral need a"
+                shot("dictate-1", hostedSize: CGSize(width: AskPanelController.width, height: 240),
+                     panel(mode, radius: AskPanelController.cornerRadius, AskView(model: listening).frame(width: AskPanelController.width, height: 240)))
+                for (name, taken) in [("camera-1-live", false), ("camera-2-taken", true)] {
+                    let model = chatModel(.empty)
+                    model.pick(.mark)
+                    let camera = Camera { _ in }
+                    camera.start()
+                    FeatureTests.pump { camera.phase == .live }
+                    if taken { camera.take(); FeatureTests.pump { camera.phase == .taken } }
+                    model.camera = camera
+                    shot(name, hostedSize: CGSize(width: AskPanelController.width, height: 640),
+                         panel(mode, radius: AskPanelController.cornerRadius, AskView(model: model).frame(width: AskPanelController.width, height: 640)))
+                    camera.stop()
+                }
                 shot("tools-5-questions", hostedSize: CGSize(width: ChatSize.large.width, height: 860),
                      panel(mode, radius: AskPanelController.cornerRadius, AskView(model: ToolShots.practised()).frame(width: ChatSize.large.width, height: 860)))
                 let filled = ToolShots.practised()

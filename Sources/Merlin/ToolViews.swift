@@ -15,6 +15,14 @@ struct ToolControls: View {
                 HStack(spacing: 8) { active(mode, named: true); levelMenu(mode) }
             }
             .transition(.opacity)
+            if mode.tool == .mark, model.camera == nil {
+                Button { model.onTakePhoto?() } label: {
+                    Image(systemName: "camera").font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.inkSecondary.color)
+                        .frame(width: 28, height: 28).contentShape(Rectangle())
+                }
+                .buttonStyle(PressStyle(scale: 0.92)).help("Take a photo of your work").accessibilityLabel("Take a photo of your work")
+                .transition(.opacity)
+            }
         } else if listInMenu {
             toolMenu {
                 Image(systemName: "square.grid.2x2").font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.inkSecondary.color)
