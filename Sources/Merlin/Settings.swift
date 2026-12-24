@@ -75,7 +75,7 @@ enum LibraryRowDensity: String, CaseIterable {
 final class Settings {
     static let shared = Settings()
 
-    private let defaults: UserDefaults
+    let defaults: UserDefaults
 
     /// Tests pass a throwaway suite, so a crash mid-test can never leave a deleting setting in your real preferences.
     init(defaults: UserDefaults = .standard) { self.defaults = defaults }

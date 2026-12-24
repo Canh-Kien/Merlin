@@ -182,9 +182,14 @@ extension FeatureTests {
               quiet.contains(ScreenLook.tag) && !marked.contains(ScreenLook.tag) && quiet.contains("How can I help you today?") && !quiet.contains("the highlighted text and your earlier"))
         check("prompt: the main point comes first, however short", quiet.contains(Prompts.mainPointRule) && marked.contains(Prompts.mainPointRule))
 
-        check("rules: a language that they name goes with every question, other rules don't",
-              !Prompts.languageNote(rules: "Always answer in English").isEmpty && !Prompts.languageNote(rules: "Отвечай на русском языке").isEmpty
-                && Prompts.languageNote(rules: "Keep answers short. Use metric units.").isEmpty && Prompts.languageNote(rules: "").isEmpty)
+        let asks = ["Always answer in English": "English", "Keep it short. Reply only in Russian, please.": "Russian", "Отвечай всегда на русском языке.": "Russian", "Объясняй по-английски": "English",
+                    "Trả lời bằng tiếng Việt": "Vietnamese", "Use English.": "English", "English only": "English", "Short answers.\nIn French": "French"]
+        let mentions = ["", "Keep answers short. Use metric units.", "Use simple language.", "Explain in plain English.", "Write in simple English", "When I ask about a Russian word, show the stress.", "Объясняй по-простому.",
+                        "I study English and Russian.", "Use English names for chemicals", "No French quotes"]
+        check("rules: a rule for the answer's language goes with every question (\(asks.filter { !Prompts.languageNote(rules: $0.key).contains("in \($0.value).") }.keys))",
+              asks.allSatisfy { Prompts.languageNote(rules: $0.key).contains("in \($0.value).") })
+        check("rules: one that only mentions a language doesn't (\(mentions.filter { !Prompts.languageNote(rules: $0).isEmpty }))", mentions.allSatisfy { Prompts.languageNote(rules: $0).isEmpty })
+        check("rules: with two languages, the rules decide", Prompts.languageNote(rules: "Answer in English, but in Russian when I write Russian.").contains("that my rules ask for"))
 
         lookChecks(check, page: page, next: screen("Question 4. Find the area under the curve\nbetween x = 0 and x = 2.", "10:42"))
 

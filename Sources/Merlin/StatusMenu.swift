@@ -256,7 +256,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         them without the mouse, \(press(.edgePanel)) (or use this menu).
 
         The button with two arrows at the top of a chat has its four sizes. The plus button adds a file, a \
-        screenshot or something from your Library, and turns Learn mode on.
+        screenshot or something from your Library, and has the teaching styles.
 
         The grid button beside it has the study tools: Research, Practice, Simplify, Mark my work and \
         Explainer video. Pick one, \

@@ -28,6 +28,7 @@ enum SettingsIndex {
         .init(id: "launchAtLogin", title: "Open at login", section: .general, keywords: "launch start startup automatically mac"),
         .init(id: "context", title: "Context", section: .rules, keywords: "about me memory remember personal answers"),
         .init(id: "rules", title: "Chat rules", section: .rules, keywords: "instructions style how reply never answers"),
+        .init(id: "styles", title: "Teaching styles", section: .rules, keywords: "learn mode teach explain hints tutor own make"),
         .init(id: "sectors", title: "Edit sectors", section: .sectors, keywords: "subjects folders categories icon rename merge delete"),
         .init(id: "refile", title: "Re-file all chats", section: .sectors, keywords: "sort move organise organize"),
         .init(id: "screenshotDays", title: "Keep screenshots for", section: .storage, keywords: "delete pictures images retention days"),

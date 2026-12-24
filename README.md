@@ -19,14 +19,14 @@ A macOS menu-bar helper for side questions about text on your screen. It asks Cl
 - **Dictate and take a photo.** The microphone button writes what you say into the question box. Your voice stays on your Mac. The plus button also takes a photo of your page. The microphone and the camera are on only while you use them.
 - **Maths and tables.** Equations, signs, units and chemical formulas are typeset. Comparisons and definitions show as tables.
 - **Study tools.** Pick one with the grid button in the question box, or on the right of the full screen. *Research* searches online and links every fact. *Practice* writes exam questions, with diagrams, at Easy, Medium or Hard, and keeps each worked answer covered until you open it. *Simplify* says it again at Basic, Standard or Technical. *Mark my work* finds the line where you lose marks. *Explainer video* makes a short animated lesson that plays in the chat or on the full screen, with your Mac's voice and captions. Practice and videos use Opus, the others use Sonnet.
-- **Learn mode.** Turn it on in the plus menu. Answers follow the size of the question and highlight the key terms.
+- **Teaching styles.** Pick how answers teach, in the plus menu: Why first, Your turn, Picture it, Hints only or Key points. In Settings, Answers, one typed line makes your own.
 - **Your rules.** Settings > Rules holds your Context and Rules. They go into every chat.
 
 ## Chats
 
 - Chats stay on screen until you close them or put them away. There is no limit.
 - The two beings beside the newest answer show what happens: they take turns while Claude thinks, lines pass between them while it searches, and one turns red when it fails.
-- Rest the mouse on the handle at the right edge of the screen. Your chats slide in, newest first, with the saved ones below. Click a row to open its chat. Hold Tab and press `]` does the same without the mouse.
+- Rest the mouse on the handle at the right edge of the screen. Your chats slide in as boxes with one word each, newest first, with the saved ones below. Point at a box to see the full title, and click it to open the chat. Click the logo beside them to open the Library. Hold Tab and press `]` does the same without the mouse.
 - The handle turns yellow when a chat you put away has a new answer.
 - Drag the top of a chat to move it.
 

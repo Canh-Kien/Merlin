@@ -66,6 +66,12 @@ final class AskModel: ObservableObject {
     @Published var choosingSummary = false
     /// Learn mode, for this chat: Merlin's answers mark the few words that carry the key ideas. Off unless the panel turns it on.
     @Published var learnMode = false
+    /// The teaching style that Learn uses in this chat, and the ones there are.
+    @Published var styleID = TeachingStyle.points.id
+    var styles: () -> [TeachingStyle] = { TeachingStyle.starters }
+    var style: TeachingStyle { styles().first { $0.id == styleID } ?? .points }
+    /// The one that says how the next answer teaches, or nil.
+    var styleNow: TeachingStyle? { learnApplies ? style : nil }
     /// The study tool that is on, for this chat. It stays on until you turn it off or pick another one.
     @Published private(set) var toolMode: ToolMode?
     /// The level each tool was last set to, and where a new one is remembered.
@@ -157,6 +163,8 @@ final class AskModel: ObservableObject {
     var onAsk: ((_ prompt: String) -> Void)?
     /// The Learn toggle was used: remember it for the next chat.
     var onLearnChange: ((Bool) -> Void)?
+    var onStyleChange: ((String) -> Void)?
+    var onMakeStyle: (() -> Void)?
     var onClose: (() -> Void)?
     var onMinimize: (() -> Void)?
     /// The size button: shows the four sizes.
@@ -226,6 +234,16 @@ final class AskModel: ObservableObject {
         guard canToggleLearn else { return }
         withAnimation(Motion.animation(Motion.functional)) { learnMode.toggle() }
         onLearnChange?(learnMode)
+    }
+
+    /// Picks a teaching style, or none. It counts from the next question on.
+    func pickStyle(_ id: String?) {
+        withAnimation(Motion.animation(Motion.functional)) {
+            learnMode = id != nil
+            if let id { styleID = id }
+        }
+        onLearnChange?(learnMode)
+        if let id { onStyleChange?(id) }
     }
 
     static let deeperLabel = "Go deeper"
@@ -325,7 +343,11 @@ final class AskModel: ObservableObject {
         turns.append(Turn(question: question, answer: answer, done: true))
     }
 
-    func goDeeper() { ask(display: Self.deeperLabel, prompt: Prompts.deeper) }
+    /// With "Hints only" the button gives the next hint, not the long answer.
+    var givesHints: Bool { styleNow?.id == TeachingStyle.hintsID }
+    func goDeeper() {
+        givesHints ? ask(display: TeachingStyle.biggerHintLabel, prompt: TeachingStyle.biggerHint) : ask(display: Self.deeperLabel, prompt: Prompts.deeper)
+    }
 
     func summarize(_ kind: Prompts.Summary) {
         choosingSummary = false
@@ -713,9 +735,9 @@ struct AskView: View {
                                                     removal: .opacity))
                     }
                     if model.canGoDeeper {
-                        Button { model.goDeeper() } label: { Label("Go deeper", systemImage: "plus.magnifyingglass") }
+                        Button { model.goDeeper() } label: { Label(model.givesHints ? TeachingStyle.biggerHintLabel : "Go deeper", systemImage: model.givesHints ? "stairs" : "plus.magnifyingglass") }
                             .buttonStyle(GhostStyle())
-                            .help("A longer answer, with more detail")
+                            .help(model.givesHints ? "The next hint tells you a little more" : "A longer answer, with more detail")
                             .padding(.leading, TurnView.indent(roomy: isWide)) // under the first word of the answer, at every size
                             .padding(.top, isWide ? -14 : -8) // it belongs to the answer above it
                             .transition(.opacity.combined(with: .offset(y: 6)))
@@ -789,25 +811,23 @@ struct AskView: View {
         }
     }
 
-    /// Learn mode is on: a small pill beside the plus button says so, and turns it off. (The plus menu turns it on.)
+    /// A teaching style is on: a small pill beside the plus button names it, and opens the list. (With none on, the plus menu has the list.)
     private var learnPill: some View {
-        Button { model.toggleLearn() } label: {
+        Menu { StyleMenu(model: model) } label: {
             HStack(spacing: 5) {
-                Image(systemName: "lightbulb").font(.system(size: 11, weight: .medium))
-                Text("Learn").font(.geist(12, .medium))
+                Image(systemName: model.style.symbol).font(.system(size: 11, weight: .medium))
+                Text(model.style.name).font(.geist(12, .medium)).lineLimit(1)
             }
-            .fixedSize()
             .foregroundStyle(inkColor)
             .padding(.horizontal, 9)
             .frame(height: 26)
             .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.cardFill.color))
             .contentShape(Rectangle())
         }
-        .buttonStyle(PressStyle())
-        .help("Learn mode is on: answers explain more, in simpler steps, and highlight the key words to remember. Click to turn it off.")
-        .accessibilityLabel("Learn mode")
-        .accessibilityValue("On")
-        .accessibilityAddTraits(.isToggle)
+        .menuStyle(.button).buttonStyle(PressStyle()).menuIndicator(.hidden)
+        .help("Teaching style: \(model.style.name). \(model.style.detail).")
+        .accessibilityLabel("Teaching style")
+        .accessibilityValue(model.style.name)
     }
 
     private var placeholder: String {
@@ -922,9 +942,7 @@ struct AskView: View {
             Button { model.onAttachFile?() } label: { Label("Photo or file…", systemImage: "paperclip") }
             Button { model.onAttachScreenshot?() } label: { Label("Screenshot of my screen", systemImage: "camera.viewfinder") }
             Divider()
-            Toggle(isOn: Binding(get: { model.learnMode }, set: { _ in model.toggleLearn() })) {
-                Label("Learn mode", systemImage: "lightbulb")
-            }
+            Menu { StyleMenu(model: model) } label: { Label("Teaching style", systemImage: "lightbulb") }
         } label: {
             Image(systemName: "plus").font(.system(size: 14, weight: .medium)).foregroundStyle(inkSecondary)
                 .frame(width: 28, height: 28).contentShape(Circle())

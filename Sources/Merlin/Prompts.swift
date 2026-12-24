@@ -52,7 +52,7 @@ enum Prompts {
     static let mainPointRule = "However short the answer must be, its first sentence gives the main point: the one idea that answers the question (for a why or how question, the actual cause, not only the result). To make it shorter, cut examples, background and side facts. Never cut the main point, or a condition without which it is wrong."
 
     /// `blank`: nothing is highlighted. `look`: Claude may ask for a new picture of the screen (`ScreenLook`).
-    static func system(webSearch: Bool, sectors: [String] = Sector.defaults, sectorHints: [String: String] = [:], features: Features = .all, blank: Bool = false, look: Bool = false) -> String {
+    static func system(webSearch: Bool, sectors: [String] = Sector.defaults, sectorHints: [String: String] = [:], features: Features = .all, blank: Bool = false, look: Bool = false, teach: String = learnRule) -> String {
         var rules = [
             "Answer only what they asked, in 2-4 short plain-language sentences (aim for under ~80 words) unless they ask for more.",
             "Use the screenshot and surrounding text to figure out what \"this\", \"it\", or a term refers to. Ignore unrelated things on screen and never describe the screenshot back to them.",
@@ -72,7 +72,7 @@ enum Prompts {
         }
         if features.contains(.table) { rules.append(tableRule) }
         if features.contains(.maths) { rules.append(mathsRule) }
-        if features.contains(.learn) { rules.append(learnRule) }
+        if features.contains(.learn) { rules.append(teach) }
         rules += [
             calculateRule,
             lengthRule,
@@ -125,14 +125,29 @@ enum Prompts {
         return parts.joined(separator: "\n\n")
     }
 
-    /// Goes with every question when the rules name a language: in the system prompt alone it was forgotten now and then.
+    /// Goes with every question when the rules ask for answers in a language: in the system prompt alone it was forgotten now and
+    /// then. Only for a rule that says so ("answer in English"), not for one that just mentions a language ("plain English").
     static func languageNote(rules: String) -> String {
-        let named = Set(languages.matches(in: rules, range: NSRange(location: 0, length: (rules as NSString).length)).map { (rules as NSString).substring(with: $0.range).lowercased() })
-        guard let one = named.first else { return "" }
-        let plain = named.count == 1 && one != "language" && one.allSatisfy(\.isASCII) && !one.contains(where: { $0 == "-" || $0 == " " })
-        return plain ? "\n\n(My rule: write the whole answer in \(one.capitalized).)" : "\n\n(My rule: write the whole answer in the language that my rules name.)"
+        let all = NSRange(location: 0, length: (rules as NSString).length)
+        guard let asked = answerIn.lazy.compactMap({ $0.firstMatch(in: rules, range: all) }).first else { return "" }
+        let word = (rules as NSString).substring(with: asked.range(at: 1)).lowercased()
+        // "English, but Russian for my homework": the rules decide, not this note.
+        let others = Set(anyLanguage.matches(in: rules, range: all).map { languageName((rules as NSString).substring(with: $0.range).lowercased()) })
+        let which = others.count > 1 ? "the language that my rules ask for" : languageName(word)
+        return "\n\n(My rule: write the answer in \(which). Only words that I ask about or quote stay in their own language.)"
     }
-    private static let languages = regex(#"\b(?:language|english|russian|vietnamese|spanish|french|german|italian|portuguese|chinese|mandarin|cantonese|japanese|korean|arabic|hindi|turkish|polish|ukrainian|dutch)\b|язык|русск|английск|по-|tiếng |español|français|deutsch"#)
+    private static let tongues = "english|russian|vietnamese|spanish|french|german|italian|portuguese|chinese|mandarin|cantonese|japanese|korean|arabic|hindi|turkish|polish|ukrainian|dutch"
+    private static let anyLanguage = regex(#"\b(?:\#(tongues))\b|русск|английск|вьетнамск|tiếng (?:anh|việt|nga)"#)
+    private static let answerIn = [
+        regex(#"\b(?:answers?|reply|replies|respond|responses?|speak|talk|write|explain)\b[^.;\n]{0,40}?\bin\s+(\#(tongues))\b"#),
+        regex(#"\b(?:use|speak)\s+(?:only\s+)?(\#(tongues))\b(?=\s*(?:[.,;!\n]|$|only|always))"#),
+        regex(#"(?:^|[.;\n])\s*(?:only\s+|always\s+)?(?:in\s+)?(\#(tongues))(?:\s+only|\s+always)?\s*(?=[.;!\n]|$)"#),
+        regex(#"(?:отвеча|ответ|пиши|говори|объясня)[^.;\n]{0,40}?(?:на|по-)\s?(русск|английск|вьетнамск)"#),
+        regex(#"(?:trả lời|viết|giải thích)[^.;\n]{0,40}?bằng\s+(tiếng (?:anh|việt|nga))"#),
+    ]
+    private static func languageName(_ word: String) -> String {
+        ["русск": "Russian", "английск": "English", "вьетнамск": "Vietnamese", "tiếng anh": "English", "tiếng việt": "Vietnamese", "tiếng nga": "Russian"][word] ?? word.capitalized
+    }
 
     /// A chat's system prompt with the user's Context and Rules added. This is set once when a chat starts, so follow-ups
     /// don't resend it. With both boxes empty, `base` comes back exactly as it went in.
@@ -174,14 +189,14 @@ enum Prompts {
 
     /// A section the chat's prompt left out but a later question needs: sent with that question instead.
     /// `learn`: Learn mode is on now, so a chat that started without its rule gets it here (once).
-    static func extraInstructions(for question: String, selection: String = "", have: Features, learn: Bool = false) -> (text: String, added: Features)? {
+    static func extraInstructions(for question: String, selection: String = "", have: Features, learn: Bool = false, teach: String = learnRule) -> (text: String, added: Features)? {
         var needed = features(question: question, selection: selection).subtracting(have)
         if learn && !have.contains(.learn) { needed.insert(.learn) }
         guard !needed.isEmpty else { return nil }
         var parts: [String] = []
         if needed.contains(.table) { parts.append(tableRule) }
         if needed.contains(.maths) { parts.append(mathsRule) }
-        if needed.contains(.learn) { parts.append(learnRule) }
+        if needed.contains(.learn) { parts.append(teach) }
         return ("Extra instructions for this answer:\n" + parts.joined(separator: "\n\n"), needed)
     }
 

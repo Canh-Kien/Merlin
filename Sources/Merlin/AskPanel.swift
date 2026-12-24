@@ -215,6 +215,10 @@ final class AskPanelController {
         askModel.seesScreen = screenMode != .off
         askModel.learnMode = settings.learnMode
         askModel.onLearnChange = { Settings.shared.learnMode = $0 }
+        askModel.styles = { Settings.shared.styles }
+        askModel.styleID = settings.styleID
+        askModel.onStyleChange = { Settings.shared.styleID = $0 }
+        askModel.onMakeStyle = { LibraryWindow.shared.showSettings(section: .rules) }
         askModel.toolLevel = { settings.toolLevel($0) }
         askModel.onToolLevel = { settings.setToolLevel($0, for: $1) }
         // A new chat starts at the size you picked last (test windows never read it).
@@ -913,11 +917,16 @@ final class AskPanelController {
         }
         var text = prompt
         // The first prompt left out the maths instructions; add them now if this question needs them.
-        if let claude = session as? ClaudeSession, let extra = Prompts.extraInstructions(for: prompt, selection: FileAttach.hint(pendingItems), have: claude.features, learn: model.learnApplies) {
+        if let claude = session as? ClaudeSession, let extra = Prompts.extraInstructions(for: prompt, selection: FileAttach.hint(pendingItems), have: claude.features) {
             text = extra.text + "\n\n" + text
             claude.didSendExtra(extra.added)
         }
-        if mode.map({ $0.tool == .practice }) ?? true, let note = DiagramKind.note(for: prompt) { text = note + "\n\n" + text }
+        // The teaching style was changed since the last question.
+        if let claude = session as? ClaudeSession, mode == nil, claude.style?.sent != model.styleNow?.sent {
+            text = TeachingStyle.change(to: model.styleNow) + "\n\n" + text
+            claude.didChange(to: model.styleNow)
+        }
+        if mode.map({ $0.tool == .practice }) ?? true, model.styleNow?.id != TeachingStyle.hintsID, let note = DiagramKind.note(for: prompt) { text = note + "\n\n" + text }
         let items = pendingItems
         pendingItems = []
         sentItems += items
@@ -987,7 +996,7 @@ final class AskPanelController {
     /// Starts a Claude session for this chat. `web`: it gets the web tools (the plan decides; lean only affects the screenshot).
     /// nil (and the error shown) if it can't start.
     private func startClaudeSession(web: Bool, features: Prompts.Features) -> ClaudeSession? {
-        let claude = ClaudeSession(model: mode?.tool.model ?? choice, effort: mode == nil ? effort.cliValue : nil, webSearch: web, features: features, mode: mode, blank: selection.isBlank, look: mode == nil && screenMode != .off)
+        let claude = ClaudeSession(model: mode?.tool.model ?? choice, effort: mode == nil ? effort.cliValue : nil, webSearch: web, features: features, mode: mode, blank: selection.isBlank, look: mode == nil && screenMode != .off, style: model.styleNow)
         attach(claude)
         do {
             try claude.start()
@@ -1020,7 +1029,7 @@ final class AskPanelController {
                                  question: prompt, hasScreenshot: shot != nil,
                                  hasSnip: selection.regionImage != nil,
                                  selectionLimit: Prompts.isSummary(prompt) ? Prompts.maxSummarySelection : Prompts.maxSelection,
-                                 earlier: earlier, diagrams: mode.map { [.practice, .video].contains($0.tool) } ?? true) // (the other tools have their own way to answer)
+                                 earlier: earlier, diagrams: mode.map { [.practice, .video].contains($0.tool) } ?? (model.styleNow?.id != TeachingStyle.hintsID)) // (the other tools have their own way to answer)
         text += FileAttach.note(pendingItems, firstImage: firstAdded, carried: carriedItems)
         newestItems = pendingItems.count - carriedItems
         carriedItems = 0

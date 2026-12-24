@@ -846,12 +846,86 @@ private struct LSButton: View {
     }
 }
 
+/// Your own teaching styles: one line in, a full style out, which you can change.
+private struct LSStyles: View {
+    let settings: Settings
+    @State private var styles: [TeachingStyle] = []
+    @State private var line = ""
+    @State private var writing = false
+    @State private var problem: String?
+
+    private var full: Bool { styles.count >= TeachingStyle.mostOwn }
+
+    var body: some View {
+        LSBlock(SettingsIndex.title("styles"), note: "\(TeachingStyle.starters.map(\.name).joined(separator: ", ")) come with \(AppName.shown). Pick one in a chat: plus button, Teaching style.") {
+            VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Make your own: say in one line how you like to be taught.").font(.geist(12)).foregroundStyle(Theme.inkSecondary.color)
+                    HStack(spacing: 8) {
+                        TextField("Teach me like a tutor who explains why first", text: $line)
+                            .textFieldStyle(.plain).font(.geist(13)).foregroundStyle(Theme.ink.color)
+                            .padding(.horizontal, 12).frame(height: 32).lsInputBox()
+                            .onSubmit(write)
+                            .accessibilityLabel("How you like to be taught")
+                        LSButton(writing ? "Writing…" : "Write it", enabled: !writing && !full && !line.trimmingCharacters(in: .whitespaces).isEmpty, action: write)
+                    }
+                    if let said = full ? "You have \(TeachingStyle.mostOwn) styles. Delete one to make another." : problem {
+                        Text(said).font(.geist(12)).foregroundStyle(full ? Theme.inkSecondary.color : Theme.alert.color)
+                    }
+                }
+                ForEach($styles) { $style in
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 8) {
+                            TextField("Name", text: Binding(get: { style.name }, set: { style.name = String($0.prefix(TeachingStyle.longestName)); save() }))
+                                .textFieldStyle(.plain).font(.geist(13, .medium)).foregroundStyle(Theme.ink.color)
+                                .accessibilityLabel("Name of the style")
+                            Spacer(minLength: 0)
+                            LSSmallButton("Delete") {
+                                styles.removeAll { $0.id == style.id }
+                                save()
+                            }
+                        }
+                        TextEditor(text: Binding(get: { style.rule }, set: { style.rule = String($0.prefix(TeachingStyle.longestRule)); save() }))
+                            .font(.geist(12.5)).foregroundStyle(Theme.ink.color).scrollContentBackground(.hidden)
+                            .padding(.horizontal, 7).padding(.vertical, 8)
+                            .frame(height: 104).lsInputBox()
+                            .accessibilityLabel("What \(style.name) tells \(AppName.shown)")
+                    }
+                }
+            }
+            .padding(16)
+            .lsCard()
+        }
+        .modifier(LSMark("styles"))
+        .onAppear { styles = settings.ownStyles }
+    }
+
+    private func save() { settings.ownStyles = styles }
+
+    private func write() {
+        guard !writing, !full, !line.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+        (writing, problem) = (true, nil)
+        TeachingStyle.write(from: line) { result in
+            writing = false
+            switch result {
+            case .success(let style):
+                styles = settings.ownStyles + [style] // (as saved: this page may have been away meanwhile)
+                save()
+                line = ""
+            case .failure(let failure): problem = failure.localizedDescription
+            }
+        }
+    }
+}
+
 /// The Answers section: Context and Rules. Each change is saved as you type.
 private struct LSRules: View {
     @AppStorage private var context: String
     @AppStorage private var rules: String
+    private let store: UserDefaults
 
     init(store: UserDefaults) {
+        self.store = store
         _context = AppStorage(wrappedValue: "", Settings.contextKey, store: store)
         _rules = AppStorage(wrappedValue: "", Settings.rulesKey, store: store)
     }
@@ -862,7 +936,8 @@ private struct LSRules: View {
                       placeholder: "I'm a first-year student learning Python and economics. I prefer examples over theory.", text: $context)
             LSTextBox(key: "rules", detail: "How \(AppName.shown) must answer in a chat, every time.",
                       placeholder: "Straight forward answer: no beating around the bush, deliver the idea directly.", text: $rules)
-            Text("Changes count for new chats.").font(.geist(12)).foregroundStyle(Theme.inkSecondary.color).padding(.leading, 4)
+            Text("Changes count for new chats.").font(.geist(12)).foregroundStyle(Theme.inkSecondary.color).padding(.leading, 4).padding(.top, -12)
+            LSStyles(settings: Settings(defaults: store))
         }
     }
 }
@@ -1113,6 +1188,7 @@ extension LibrarySettingsView {
         let filledStore = UserDefaults(suiteName: filledName)!
         filledStore.set("Second-year economics student. I know calculus but not statistics yet.", forKey: Settings.contextKey)
         filledStore.set("Straight forward answer: no beating around the bush.\nUse metric units.", forKey: Settings.rulesKey)
+        Settings(defaults: filledStore).ownStyles = [TeachingStyle(id: "own", name: "Story first", rule: "Start with a two-sentence story in which the idea solves a problem for someone. Then name the idea and explain it in plain words, about 100 words in all. End with one question that checks if the student got it. If they send an attempt, say what is right first.", line: "Teach me with a short story")]
         // Both sets draw dark, as the window does in both modes.
         let modes: [(String, Bool, ColorScheme, NSAppearance)] = [("light", false, .dark, NSAppearance(named: .darkAqua)!),
                                                                  ("dark", true, .dark, NSAppearance(named: .darkAqua)!)]

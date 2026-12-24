@@ -68,17 +68,17 @@ extension FeatureTests {
 
         // The motion: turning back half-way keeps the place and the speed, and nothing bounces.
         var s = DockSpring(value: 0)
-        for _ in 0..<12 { s.step(1.0 / 120, to: 1, duration: 0.25) }
+        for _ in 0..<12 { s.step(1.0 / 120, to: 1, duration: ChatDock.enter) }
         let half = s
-        s.step(1.0 / 120, to: 0, duration: 0.17)
+        s.step(1.0 / 120, to: 0, duration: ChatDock.exit)
         check("dock: turning back half-way does not jump",
               half.value > 0.3 && half.value < 0.95 && half.velocity > 0 && abs(s.value - half.value) < 0.05)
         var least: CGFloat = 1
-        for _ in 0..<60 { s.step(1.0 / 120, to: 0, duration: 0.17); least = min(least, s.value) }
+        for _ in 0..<60 { s.step(1.0 / 120, to: 0, duration: ChatDock.exit); least = min(least, s.value) }
         check("dock: it comes to rest without a bounce", s.isSettled(at: 0, within: 0.004) && least > -0.01)
         var enter = DockSpring(value: 0), most: CGFloat = 0
-        for _ in 0..<36 { enter.step(1.0 / 120, to: 1, duration: 0.25); most = max(most, enter.value) }
-        check("dock: it is in place in about 0.3 s", enter.value > 0.99 && most <= 1.0001)
+        for _ in 0..<26 { enter.step(1.0 / 120, to: 1, duration: ChatDock.enter); most = max(most, enter.value) }
+        check("dock: it is in place in about 0.2 s", enter.value > 0.99 && most <= 1.0001)
     }
 
     private static func rowChecks(_ check: (String, Bool) -> Void) {
@@ -140,29 +140,24 @@ extension FeatureTests {
 
     private static func placeChecks(_ check: (String, Bool) -> Void) {
         typealias L = DockLayout
-        check("dock: its height fits its rows", L.height(live: 2, saved: 0, room: 900) == L.pad + 2 * L.rowHeight + L.footerHeight
-              && L.height(live: 2, saved: 3, room: 900) == L.pad + 5 * L.rowHeight + L.dividerHeight + L.footerHeight)
-        check("dock: an empty one has one line", L.height(live: 0, saved: 0, room: 900) == L.pad + L.rowHeight + L.footerHeight)
-        check("dock: it stops at 60% of the screen, with any number of chats", L.height(live: 40, saved: 5000, room: 900) == 540)
         for (name, screen) in [("laptop", NSRect(x: 0, y: 0, width: 1440, height: 900)), ("second screen", NSRect(x: 1440, y: -200, width: 1920, height: 1080))] {
             let edge = L.Edge(frame: screen, visible: NSRect(x: screen.minX, y: screen.minY, width: screen.width, height: screen.height - 25))
             let panel = L.panel(height: 400, on: edge), zone = L.zone(on: edge), handle = L.handle(on: edge)
-            check("dock (\(name)): in the middle of the right edge, 8 pt from it",
-                  screen.contains(panel) && screen.maxX - panel.maxX == 8 && panel.midY == screen.midY)
+            check("dock (\(name)): in the middle of the right edge, and part of it",
+                  screen.contains(panel) && panel.maxX == screen.maxX && panel.midY == screen.midY)
             check("dock (\(name)): the strip that notices the mouse is 6 × 160 on the edge, with the handle in it",
                   zone.size == CGSize(width: 6, height: 160) && zone.maxX == screen.maxX && zone.midY == screen.midY && zone.contains(handle))
-            let hover = L.hover(panel: panel, on: edge)
-            check("dock (\(name)): the gap to the edge belongs to it", hover.contains(NSPoint(x: screen.maxX - 0.5, y: panel.midY)) && hover.contains(panel))
+            check("dock (\(name)): the last point of the edge belongs to it", L.isOver(NSPoint(x: screen.maxX - 0.5, y: panel.midY), panel: panel, on: edge))
         }
         let full = NSRect(x: 0, y: 0, width: 1440, height: 900)
         check("dock: beside a macOS Dock on the right, on the edge when that one is hidden",
               L.Edge(frame: full, visible: NSRect(x: 0, y: 0, width: 1370, height: 875)).x == 1370
               && L.Edge(frame: full, visible: NSRect(x: 0, y: 0, width: 1436, height: 875)).x == 1440)
-        let panel = NSRect(x: 1196, y: 200, width: L.width, height: 300)
-        check("dock: a chat flies to its row's mark", L.markFrame(row: 0, offset: 0, panel: panel).map { $0.midY == 500 - L.pad - 22 && $0.width == L.mark } == true)
-        check("dock: …which moves with the list, and is nowhere when scrolled away",
-              L.markFrame(row: 1, offset: 44, panel: panel) == L.markFrame(row: 0, offset: 0, panel: panel)
-              && L.markFrame(row: 0, offset: 44, panel: panel) == nil && L.markFrame(row: 6, offset: 0, panel: panel) == nil)
+        let panel = NSRect(x: 1374, y: 200, width: L.width, height: 300)
+        check("dock: a chat flies to the middle of its box", L.markFrame(row: 0, offset: 0, panel: panel).map { $0.midY == 500 - L.middle(0) && $0.width == L.mark && panel.contains($0) } == true)
+        check("dock: …which moves with the boxes, and is nowhere when scrolled away",
+              L.markFrame(row: 1, offset: L.pitch, panel: panel) == L.markFrame(row: 0, offset: 0, panel: panel)
+              && L.markFrame(row: 0, offset: 60, panel: panel) == nil && L.markFrame(row: 6, offset: 0, panel: panel) == nil)
     }
 
     private static func wiringChecks(_ check: (String, Bool) -> Void) {

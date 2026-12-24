@@ -18,7 +18,7 @@ enum ScreenLook {
 
     /// You wrote it yourself, and it is no greeting: a button's fixed text never leads to a picture.
     static func typed(_ prompt: String) -> Bool {
-        !(Router.isSmallTalk(prompt) || Router.isFixedTask(prompt) || prompt == Prompts.deeper || prompt == Prompts.emptySubmit || Prompts.chips.contains { $0.prompt == prompt })
+        !(Router.isSmallTalk(prompt) || Router.isFixedTask(prompt) || prompt == Prompts.deeper || prompt == Prompts.emptySubmit || prompt == TeachingStyle.biggerHint || Prompts.chips.contains { $0.prompt == prompt })
     }
 
     /// Can this message be about the screen? `blank`: nothing is highlighted, so "this" can only be what is on the screen or in the chat.

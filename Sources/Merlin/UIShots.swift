@@ -146,6 +146,15 @@ enum UIShots {
                     shot(name, hostedSize: CGSize(width: size.width, height: 240),
                          panel(mode, radius: AskPanelController.cornerRadius, AskView(model: model).frame(width: size.width, height: 240)))
                 }
+                for (name, id) in [("style-1-why", "why"), ("style-2-hints", "hints")] {
+                    let model = chatModel(.empty)
+                    model.pickStyle(id)
+                    if id == "hints" {
+                        model.debugInject(question: "Solve 2x² - 7x + 3 = 0", answer: "**Hint 0:** Look at the left side: can you split it into two brackets multiplied together?")
+                    }
+                    shot(name, hostedSize: CGSize(width: AskPanelController.width, height: id == "hints" ? 380 : 240),
+                         panel(mode, radius: AskPanelController.cornerRadius, AskView(model: model).frame(width: AskPanelController.width, height: id == "hints" ? 380 : 240)))
+                }
                 // Your voice, and the camera above the question: looking, and the photo it took.
                 FeatureTests.noRealMicOrCamera()
                 Camera.source.access = { .authorized }
@@ -252,34 +261,50 @@ enum UIShots {
                 }
             })
 
-            // The chat dock: a chat in each state with the mouse on one, the same with saved chats, a long list (at the top and
-            // scrolled), and nothing at all; and its handle, plain and with a new answer.
-            let tokens = (0..<18).map { _ in NSObject() }
-            func live(_ i: Int, _ title: String, _ phase: AgentPhase, _ activity: String? = nil, isOpen: Bool = false, isNew: Bool = false) -> DockChat {
+            // The chat dock as it stands on the right screen edge, with the logo and, over a chat, its card: seven chats as in the
+            // drawing, one beside the logo, one chat, none, twenty (at the top and scrolled), a long title, saved chats; and its
+            // handle, plain and with a new answer.
+            let tokens = (0..<20).map { _ in NSObject() }
+            func live(_ i: Int, _ title: String, _ phase: AgentPhase = .done, _ activity: String? = nil, isOpen: Bool = false, isNew: Bool = false) -> DockChat {
                 DockChat(id: ObjectIdentifier(tokens[i]), title: title, phase: phase, activity: activity, isOpen: isOpen, isNew: isNew)
             }
-            let states = [live(0, "Why does the integral need a constant?", .working, "Searching “constant of integration”"),
-                          live(1, "Closures capture by reference", .done, isOpen: true),
-                          live(2, "Supply shift effects", .done, isNew: true),
-                          live(3, "Stress in замок", .failed),
-                          live(4, "Write a poem about rain", .working),
-                          live(5, "Chat from Safari", .idle)]
+            let seven = [live(0, "Why the integral needs + C", isNew: true), live(1, "Closures capture by reference", isOpen: true),
+                         live(2, "Supply shift effects"), live(3, "Stress in замок", .working, "Searching the web"),
+                         live(4, "Write a poem about rain", .failed), live(5, "Vectors in three dimensions"), live(6, "Enzymes and temperature")]
             let saved = DockSaved.rows(Library.shared.chats, live: [])
-            func dock(_ name: String, _ live: [DockChat], _ saved: [DockSaved], hovered: Int? = nil, scrolled: CGFloat = 0) {
+            func dock(_ name: String, _ live: [DockChat], _ saved: [DockSaved] = [], hovered: Int? = nil, scrolled: CGFloat = 0) {
                 let model = ChatDockModel()
                 (model.live, model.saved) = (live, saved)
-                let height = DockLayout.height(live: live.count, saved: saved.count, room: 875)
-                shot(name, hostedSize: CGSize(width: DockLayout.width, height: height), scrolled: scrolled,
-                     panel(mode, radius: Theme.Radius.card,
-                           ChatDockView(model: model, hovered: hovered.map { live[$0].id }).frame(width: DockLayout.width, height: height)))
+                let item = hovered.flatMap(model.item)
+                model.hovered = item?.id
+                let height = DockLayout.height(model.count, room: 875), size = CGSize(width: 420, height: height + 60)
+                let screen = NSRect(origin: .zero, size: size), edge = DockLayout.Edge(frame: screen, visible: screen)
+                let panel = DockLayout.panel(height: height, on: edge)
+                func put(_ r: NSRect, _ view: some View) -> some View {
+                    view.frame(width: r.width, height: r.height).offset(x: r.minX, y: size.height - r.maxY)
+                }
+                shot(name, margin: 0, hostedSize: size, scrolled: scrolled, ZStack(alignment: .topLeading) {
+                    Color.clear
+                    put(panel, ChatDockView(model: model))
+                    put(DockLayout.logoFrame(stripWidth: DockLayout.stripWidth(model.count), on: edge), DockLogoButton {})
+                    if let hovered, let item {
+                        put(DockLayout.card(DockCard.size(item), atY: panel.maxY - DockLayout.middle(hovered, offset: scrolled), panel: panel, on: edge),
+                            DockCard(item: item))
+                    }
+                })
             }
-            dock("dock-1-states", states, [], hovered: 0)
-            dock("dock-2-saved", Array(states.prefix(3)), Array(saved.prefix(5)))
-            let long = states + (6..<18).map { live($0, "Question number \($0) about supply and demand", .done) }
-            dock("dock-3-long", long, saved)
-            dock("dock-4-long-scrolled", long, saved, scrolled: 590)
-            dock("dock-5-only-saved", [], Array(saved.prefix(4)))
-            dock("dock-6-empty", [], [])
+            dock("dock-1-seven", seven, hovered: 0)
+            dock("dock-2-beside-logo", seven, hovered: 3)
+            dock("dock-3-one", [seven[0]], hovered: 0)
+            dock("dock-4-none", [])
+            let more = ["What is the difference between mitosis and meiosis?", "Photosynthesis in the leaves of plants", "Newton's second law",
+                        "How does Bayes' theorem work?", "Thermodynamics", "Derivatives of sin and cos", "Explain recursion in Python",
+                        "The causes of the First World War", "Snip from Safari", "Electronegativity", "Price elasticity of demand", "Что такое падеж?", "C++ or Rust?"]
+            let twenty = seven + more.enumerated().map { live($0 + 7, $1) }
+            dock("dock-5-twenty", twenty, hovered: 8)
+            dock("dock-6-twenty-scrolled", twenty, hovered: 14, scrolled: 260)
+            dock("dock-8-long-title", [seven[1], live(8, "Why does the price of electricity go up in the evening even when the wind blows and nobody in the whole street has switched anything on yet, and who decides it?", isNew: true)] + seven.dropFirst(2), hovered: 1)
+            dock("dock-9-saved", Array(seven.prefix(3)), Array(saved.prefix(5)), hovered: 4)
             shot("dock-7-handle", margin: 20, HStack(spacing: 40) {
                 ForEach([DockEdgeView.Handle.plain, .newAnswer], id: \.self) { handle in
                     let view = DockEdgeView(frame: NSRect(origin: .zero, size: DockLayout.zone))

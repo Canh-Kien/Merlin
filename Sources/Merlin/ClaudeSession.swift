@@ -67,9 +67,12 @@ final class ClaudeSession: AnswerSession {
     private let mode: ToolMode?
     /// Nothing is highlighted, and: it may ask for a picture of the screen.
     private let blank: Bool, look: Bool
+    /// The teaching style it was told last. Nil: none (or a chat without styles).
+    private(set) var style: TeachingStyle?
+    func didChange(to style: TeachingStyle?) { self.style = style }
 
-    init(model: ModelChoice, effort: String? = nil, webSearch: Bool, features: Prompts.Features = .all, system: String? = nil, mode: ToolMode? = nil, blank: Bool = false, look: Bool = false) {
-        (self.blank, self.look) = (blank, look)
+    init(model: ModelChoice, effort: String? = nil, webSearch: Bool, features: Prompts.Features = .all, system: String? = nil, mode: ToolMode? = nil, blank: Bool = false, look: Bool = false, style: TeachingStyle? = nil) {
+        (self.blank, self.look, self.style) = (blank, look, style)
         self.model = model
         self.effort = effort
         self.mode = mode
@@ -89,7 +92,7 @@ final class ClaudeSession: AnswerSession {
     private var fixedSystemPrompt: String?
     private var languageNote = ""
     private var currentSystemPrompt: String {
-        let base = systemPrompt ?? Prompts.personalized(Prompts.system(webSearch: webSearch, sectors: Library.shared.sectorsForPrompt, sectorHints: Library.shared.sectorHintsForPrompt, features: features, blank: blank, look: look))
+        let base = systemPrompt ?? Prompts.personalized(Prompts.system(webSearch: webSearch, sectors: Library.shared.sectorsForPrompt, sectorHints: Library.shared.sectorHintsForPrompt, features: features, blank: blank, look: look, teach: style?.sent ?? Prompts.learnRule))
         return mode.map { base + "\n\n" + $0.rule } ?? base
     }
 

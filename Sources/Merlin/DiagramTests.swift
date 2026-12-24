@@ -37,18 +37,19 @@ enum DiagramTests {
     }
 
     /// `--diagramlist <file.json> [cases.json]`: the exact prompt and first message for every example question, or for your own cases
-    /// (name, question, and if you like selection, context, rules, learn, tool, shot), to try with a real model.
+    /// (name, question, and if you like selection, context, rules, learn, style, tool, shot), to try with a real model.
     @MainActor static func list(to file: String, cases: String?) {
         let own = cases.flatMap { FileManager.default.contents(atPath: $0) }.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [[String: String]] }
         let sent = (own ?? DiagramKind.all.map { ["name": $0.name, "question": $0.example] }).map { c -> [String: String] in
             let question = c["question"] ?? "", selection = c["selection"] ?? "", tool = c["tool"].flatMap(StudyTool.init(rawValue:))
             var features = Prompts.features(question: question, selection: selection)
-            if c["learn"] != nil { features.insert(.learn) }
+            let style = c["style"].map { id in TeachingStyle.starters.first { $0.id == id } ?? TeachingStyle(id: "own", name: "Own", rule: id, line: "") }
+            if c["learn"] != nil || style != nil { features.insert(.learn) }
             if let tool { features.formUnion(tool.features) }
             let block = Prompts.personalBlock(context: c["context"] ?? "", rules: c["rules"] ?? "")
-            let system = [Prompts.system(webSearch: true, features: features, blank: selection.isEmpty && c["snip"] == nil, look: c["look"] != nil), block, tool?.rule(level: 1) ?? ""].filter { !$0.isEmpty }.joined(separator: "\n\n")
+            let system = [Prompts.system(webSearch: true, features: features, blank: selection.isEmpty && c["snip"] == nil, look: c["look"] != nil, teach: style?.sent ?? Prompts.learnRule), block, tool?.rule(level: 1) ?? ""].filter { !$0.isEmpty }.joined(separator: "\n\n")
             let message = Prompts.first(app: "Safari", selection: selection, context: nil, question: question, hasScreenshot: c["shot"] != nil, hasSnip: c["snip"] != nil,
-                                        diagrams: tool == nil || tool == .practice || tool == .video) + Prompts.languageNote(rules: c["rules"] ?? "")
+                                        diagrams: style?.id != TeachingStyle.hintsID && (tool == nil || tool == .practice || tool == .video)) + Prompts.languageNote(rules: c["rules"] ?? "")
             return ["name": c["name"] ?? question, "message": message, "system": system,
                     "kinds": DiagramKind.matching(question, selection: selection).map(\.name).joined(separator: ", ")]
         }

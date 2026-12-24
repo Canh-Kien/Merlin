@@ -14,6 +14,7 @@ enum FeatureTests {
         keptChecks(check)
         DrawingTests.run(check)
         DiagramTests.run(check)
+        MainActor.assumeIsolated { StyleTests.run(check) }
         binChecks(check)
         MainActor.assumeIsolated { headerPressChecks(check) }
         closeDeleteChecks(check)
@@ -43,12 +44,14 @@ enum FeatureTests {
         quickMathsAndLists(check)
         cleanSpawnsAndMaths(check)
         logoChecks(check)
+        slimDockChecks(check)
     }
 
     /// `--unittest-part <name>`: one part alone, for a quick look while you work on it. A publish runs everything.
     static func runPart(_ name: String) -> Never {
         let parts: [String: ((String, Bool) -> Void) -> Void] = [
-            "chat": { routerChecks($0); personalAndLearn($0); MainActor.assumeIsolated { noRealMicOrCamera() } },
+            "chat": { check in routerChecks(check); personalAndLearn(check); MainActor.assumeIsolated { noRealMicOrCamera(); StyleTests.run(check) } },
+            "dock": { check in slimDockChecks(check); logoChecks(check) },
             "screenshots": { uiFixChecks($0); keptChecks($0) },
             "voice": { check in MainActor.assumeIsolated { noRealMicOrCamera(); voiceChecks(check); cameraChecks(check) } },
             "films": { check in MainActor.assumeIsolated { filmChecks(check); toolChecks(check) }; DiagramTests.run(check) },
