@@ -203,6 +203,17 @@ enum UIShots {
                     shot(name, hostedSize: CGSize(width: ChatSize.regular.width, height: 520),
                          panel(mode, radius: AskPanelController.cornerRadius, AskView(model: model).frame(width: ChatSize.regular.width, height: 520)))
                 }
+                // The lively voice: its menu, and the moment while it is made (a stand-in that never gets ready).
+                let voice = FileManager.default.temporaryDirectory.appendingPathComponent("merlin-shot-voice", isDirectory: true)
+                try? FileManager.default.createDirectory(at: voice.appendingPathComponent("env/bin"), withIntermediateDirectories: true)
+                try? FileManager.default.createDirectory(at: voice.appendingPathComponent("model"), withIntermediateDirectories: true)
+                FileManager.default.createFile(atPath: voice.appendingPathComponent("model/config.json").path, contents: Data("{}".utf8))
+                FileManager.default.createFile(atPath: voice.appendingPathComponent("env/bin/python").path, contents: Data("#!/bin/sh\nexec sleep 3\n".utf8), attributes: [.posixPermissions: 0o755])
+                let talker = FilmPlayer(Film(FeatureTests.sampleFilm), store: MemoryDefaults(), narrator: Narrator(home: voice, sounds: voice.appendingPathComponent("sounds")))
+                talker.play()
+                shot("film-4-voice", hostedSize: CGSize(width: 560, height: 370), FilmView(player: talker).frame(width: 520).padding(20).background(Theme.card.color))
+                talker.pause()
+                try? FileManager.default.removeItem(at: voice)
                 shot("tools-7-open", hostedSize: CGSize(width: 520, height: 260),
                      CoveredAnswer(text: ToolShots.worked, done: true, open: true).frame(width: 480).padding(20).background(Theme.card.color))
             }

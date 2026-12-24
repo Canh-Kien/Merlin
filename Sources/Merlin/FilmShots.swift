@@ -77,10 +77,26 @@ enum FilmShots {
         let path = out.appendingPathComponent("frames.rgba").path // (or a pipe that is there already: the frames are large)
         guard FileManager.default.fileExists(atPath: path) || FileManager.default.createFile(atPath: path, contents: nil),
               let file = try? FileHandle(forWritingTo: out.appendingPathComponent("frames.rgba")) else { exit(1) }
+        let lines = film.beats.map { Narrator.Line($0, voice: FilmPlayer.speaker()) }
+        let narrator = CommandLine.arguments.contains("macvoice") || !Narrator.speaks(film.spoken) ? nil : Narrator.shared
+        if let narrator { // the lively voice: `voice.txt` says which file begins when, and how fast it goes
+            narrator.prepare(lines)
+            while !narrator.failed, lines.contains(where: { !$0.text.isEmpty && narrator.sound($0) == nil }) { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+        }
+        var files = ""
         for (i, b) in film.beats.enumerated() {
             let voice = FilmPlayer.best(for: b.say)
             var at = Film.lead(b.actions), captions: [(String, Double)] = []
-            for part in b.sentences {
+            let clip = narrator?.sound(lines[i]).flatMap { url in (try? AVAudioPlayer(contentsOf: url)).map { (url, $0.duration / Double(FilmPlayer.rate(b, seconds: $0.duration)), FilmPlayer.rate(b, seconds: $0.duration)) } }
+            if let clip {
+                files += "\(now + at) \(clip.2) \(clip.0.path)\n"
+                for part in b.sentences {
+                    captions.append((part.text, at))
+                    at += clip.1 * Double(part.text.count) / Double(b.sentences.reduce(0) { $0 + $1.text.count })
+                }
+                at += Film.breath
+            }
+            for part in b.sentences where clip == nil {
                 let u = FilmPlayer.utterance(part.text, voice, slow: b.slow)
                 var said: [Float] = [], done = false, news = Date()
                 speaker.write(u) { buffer in
@@ -98,11 +114,12 @@ enum FilmShots {
                 sound += said
                 at += Double(said.count) / hertz + Film.breath
             }
-            let length = max(b.motion + 0.4, b.sentences.isEmpty ? 0 : at - Film.breath + b.rest, 1)
+            let words = b.sentences.isEmpty ? 0 : at - Film.breath, hurry = clip == nil ? 1 : b.hurry(words)
+            let length = max((b.motion + Film.still) / hurry, b.sentences.isEmpty ? 0 : words + b.rest, 1)
             while Double(frames) / rate < now + length {
                 let t = Double(frames) / rate - now
                 let line = captions.last { $0.1 <= t }?.0 ?? captions.first?.0 ?? ""
-                let view = FilmStage(things: film.stage(beat: i, at: t)).overlay(alignment: .bottom) { if !line.isEmpty { FilmCaption(text: line) } }.frame(width: 1280, height: 720)
+                let view = FilmStage(things: film.stage(beat: i, at: t * hurry)).overlay(alignment: .bottom) { if !line.isEmpty { FilmCaption(text: line) } }.frame(width: 1280, height: 720)
                 let renderer = ImageRenderer(content: view)
                 renderer.scale = 1
                 guard let image = renderer.cgImage, let c = CGContext(data: nil, width: 1280, height: 720, bitsPerComponent: 8, bytesPerRow: 5120, space: CGColorSpace(name: CGColorSpace.sRGB)!,
@@ -114,6 +131,7 @@ enum FilmShots {
             now += length
             print(String(format: "scene %d: %.1f s (planned %.1f)", i + 1, length, b.length))
         }
+        try? files.write(to: out.appendingPathComponent("voice.txt"), atomically: true, encoding: .utf8)
         try? sound.withUnsafeBufferPointer { Data(buffer: $0) }.write(to: out.appendingPathComponent("voice.f32"))
         print("sound \(Int(hertz)) Hz")
         exit(0)

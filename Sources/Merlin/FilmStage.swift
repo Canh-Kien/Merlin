@@ -261,7 +261,12 @@ struct FilmStage: View {
             let y = min(max(p.y - box.height / 2, margin), size.height - margin - box.height)
             let rect = CGRect(x: x, y: y, width: box.width, height: box.height)
             if !insideAShape(rect) { // lines behind it make way
-                layer.fill(Path(roundedRect: rect.insetBy(dx: -0.08 * unit, dy: -0.04 * unit), cornerRadius: 0.08 * unit), with: .color(FilmStage.ground.opacity(0.78 * min(1, t.drawn * 2))))
+                var plate = layer
+                for dot in things where dot.kind == .dot && dot.opacity > 0.05 { // …but the point that a letter names stays whole
+                    let c = spot(dot.at), r = 0.17 * unit
+                    plate.clip(to: Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r)), options: .inverse)
+                }
+                plate.fill(Path(roundedRect: rect.insetBy(dx: -0.08 * unit, dy: -0.04 * unit), cornerRadius: 0.08 * unit), with: .color(FilmStage.ground.opacity(0.78 * min(1, t.drawn * 2))))
             }
             if t.drawn < 1 { // written from left to right
                 let edge = rect.minX + (rect.width + 0.8 * unit) * t.drawn

@@ -155,6 +155,8 @@ enum MathRender {
         let result: Rendered
         if let latex = MathFix.read(source.latex).latex {
             var img = MathImage(latex: latex, fontSize: size, textColor: colour, labelMode: display ? .display : .text, textAlignment: .left)
+            // A slanted capital (P, F, V) leans over its own width, and was cut there. In a line of text only then: a comma stands close.
+            if display || latex.last?.isUppercase == true { img.contentInsets.right = size * 0.16 }
             var (error, image, info) = img.asImage()
             // It centres something lower than half a line (a dot, a minus) in a picture that has no room for that: the sign fell out at the bottom.
             if let low = info, case let gap = size / 2 - low.ascent - low.descent, gap > 0 {

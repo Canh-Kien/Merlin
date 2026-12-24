@@ -342,8 +342,10 @@ struct Film: Equatable {
         /// About how long it takes: the longer of the movement and the words, and the rest after them.
         var length: Double = 1
 
-        /// The stillness before the next scene: time to take in what was said.
-        var rest: Double { (say.hasSuffix("?") ? 1 : 0.6) + pause }
+        /// The next scene goes on with the same thought ("So…", "And…"): hardly a breath before it.
+        var flows = false { didSet { length = Self.length(self) } }
+        /// The stillness before the next scene. Never the same for all: a person takes a longer breath after a longer thought.
+        var rest: Double { (say.hasSuffix("?") ? 0.42 : flows ? 0.22 : 0.16 + 0.24 * min(Double(say.count) / 160, 1)) + pause * 0.55 }
 
         static func == (a: Beat, b: Beat) -> Bool { a.say == b.say && a.actions == b.actions && a.motion == b.motion && a.slow == b.slow && a.pause == b.pause }
 
@@ -354,14 +356,31 @@ struct Film: Equatable {
                 sentences.append((text, at))
                 at += Film.speech(text) * (slow ? 1.13 : 1) + Film.breath
             }
-            length = max(motion + 0.4, (sentences.isEmpty ? 0 : at - Film.breath) + rest, 1)
+            length = Self.length(self)
         }
+
+        private static func length(_ b: Beat) -> Double {
+            let words = b.sentences.last.map { $0.start + Film.speech($0.text) * (b.slow ? 1.13 : 1) } ?? 0
+            return max(b.motion + Film.still, words + b.rest, 1)
+        }
+
+        /// How much faster the pictures go when they need longer than the words (`words`: when the voice is done), so that nobody waits in silence.
+        func hurry(_ words: Double) -> Double { min(max((motion + Film.still) / max(words + rest, 0.1), 1), 1.5) }
     }
 
     /// Between two sentences.
-    static let breath = 0.35
+    static let breath = 0.17
+    /// After the last movement of a scene, at least.
+    static let still = 0.25
+    /// How much faster everything goes than the script says: movements, and the time to think.
+    static let pace = 1.2
     /// The picture begins to move first, then the voice says what it means.
-    static func lead(_ actions: [Action]) -> Double { actions.isEmpty ? 0.1 : 0.45 }
+    static func lead(_ actions: [Action]) -> Double { actions.isEmpty ? 0.05 : 0.16 }
+
+    /// A scene that begins like this goes on with the thought of the one before.
+    private static func goesOn(_ say: String) -> Bool {
+        ["so", "and", "but", "then", "that", "that's", "which", "because", "it", "it's", "they", "this"].contains(say.prefix { !$0.isWhitespace && $0 != "," }.lowercased().replacingOccurrences(of: "’", with: "'"))
+    }
 
     static func sentences(_ say: String) -> [String] {
         var out: [String] = []
@@ -403,7 +422,7 @@ struct Film: Equatable {
                 case .follow: 2.5
                 default: 1
                 }
-                let length = min(max(Self.number(step["for"]) ?? usual, 0.1), 12)
+                let length = min(max(Self.number(step["for"]) ?? usual, 0.1), 12) / Self.pace
                 let start = step["with"] as? Bool == true && !actions.isEmpty ? last : end // side by side with the one before, or after it
                 actions.append(Action(work: work, start: start, length: length))
                 last = start
@@ -411,8 +430,9 @@ struct Film: Equatable {
             }
             let say = String(((d["say"] as? String) ?? "").prefix(600)).trimmingCharacters(in: .whitespacesAndNewlines)
             guard !say.isEmpty || !actions.isEmpty else { continue }
-            beats.append(Beat(say: say, actions: actions, motion: end, slow: d["slow"] as? Bool ?? false, pause: min(max(Self.number(d["pause"]) ?? 0, 0), 4)))
+            beats.append(Beat(say: say, actions: actions, motion: end, slow: d["slow"] as? Bool ?? false, pause: min(max(Self.number(d["pause"]) ?? 0, 0), 4) / Self.pace))
         }
+        for i in beats.indices.dropLast() where Self.goesOn(beats[i + 1].say) { beats[i].flows = true }
         var stage: [FilmThing] = []
         for beat in beats {
             starts.append(stage)
@@ -420,14 +440,21 @@ struct Film: Equatable {
         }
     }
 
+    /// The scenes of a script that may still be written, without its pictures: what is said, and how. Only whole lines.
+    static func lines(_ script: String, done: Bool) -> [Beat] {
+        var all = script.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+        if !done, !all.isEmpty { all.removeLast() }
+        return Film(all.filter { $0.contains("\"say\"") }.joined(separator: "\n")).beats
+    }
+
     /// About how many seconds it takes to say this. Chinese, Japanese, Thai and a few others write no spaces between words.
     static func speech(_ say: String) -> Double {
         let scripts: [ClosedRange<UInt32>] = [0x0E00...0x0EFF, 0x1000...0x109F, 0x1780...0x17FF, 0x3040...0x30FF, 0x3400...0x9FFF]
         let unspaced = say.unicodeScalars.contains { letter in scripts.contains { $0.contains(letter.value) } }
-        guard unspaced else { return Double(say.split { $0.isWhitespace }.count) / 3.1 }
+        guard unspaced else { return Double(say.split { $0.isWhitespace }.count) / 3.6 }
         var words = 0
         say.enumerateSubstrings(in: say.startIndex..., options: [.byWords, .substringNotRequired]) { _, _, _, _ in words += 1 }
-        return Double(words) / 2.6
+        return Double(words) / 3
     }
 
     private static func work(_ d: [String: Any], number: Int, art: [String: FilmArt]) -> Action.Work? {

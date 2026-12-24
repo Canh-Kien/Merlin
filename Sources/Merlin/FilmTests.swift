@@ -38,9 +38,9 @@ extension FeatureTests {
         let first = film.stage(beat: 0, at: 99)
         check("film: LaTeX with single backslashes is read", first.last?.words == #"\frac{x^2}{1} \times 1"#)
         check("film: …and with double ones", (Film.object(#"{"tex":"\\frac{1}{2} \\times x"}"#)?["tex"] as? String) == #"\frac{1}{2} \times x"#)
-        check("film: steps follow each other, `with` runs beside", film.beats[0].actions[1].start == film.beats[0].actions[0].length && film.beats[1].actions[1].start == 0 && film.beats[1].actions[2].start == 2)
+        check("film: steps follow each other, `with` runs beside", film.beats[0].actions[1].start == film.beats[0].actions[0].length && film.beats[1].actions[1].start == 0 && near(film.beats[1].actions[2].start, 2 / Film.pace))
         check("film: a scene lasts at least as long as its movement", film.beats.allSatisfy { $0.length > $0.motion })
-        let half = film.stage(beat: 1, at: 1).first { $0.id == "sq" }
+        let half = film.stage(beat: 1, at: 1 / Film.pace).first { $0.id == "sq" }
         check("film: half-way through a change it is half-way", half.map { near($0.width, 3.5) } == true)
         check("film: what is hidden is gone", film.stage(beat: 1, at: 99).map(\.id) == ["sq"] && film.starts[2].map(\.id) == ["sq"])
         let last = film.stage(beat: 2, at: 99)
@@ -60,7 +60,7 @@ extension FeatureTests {
         check("film: 100 units are 1 on the stage, and nothing is larger than the stage", cupFilm.art["cup"]?.size == CGSize(width: 8, height: 6) && cupFilm.art["drop"]?.size == CGSize(width: 1, height: 1)
               && FilmArt("<svg viewBox='0 0 9000 700'></svg>").size.width == 14.8 && FilmArt("<svg viewBox='0 0 nan 0'></svg>").size.height == 7)
         let cup = { (beat: Int, t: Double) in cupFilm.stage(beat: beat, at: t).first { $0.id == "c" } }
-        check("film: only the parts it names, then more, then one in the light", cup(0, 99)?.seen["body"] == 1 && cup(0, 99)?.seen["tea"] == 0 && cup(1, 0.5)?.seen["tea"] == 0.5
+        check("film: only the parts it names, then more, then one in the light", cup(0, 99)?.seen["body"] == 1 && cup(0, 99)?.seen["tea"] == 0 && near(cup(1, 0.5 / Film.pace)?.seen["tea"] ?? 0, 0.5)
               && cup(1, 99)?.light["tea"] == 1 && cup(1, 99)?.light["body"] == FilmThing.dim && cup(2, 99)?.light["body"] == 1 && cup(2, 99)?.zoom == 2)
         check("film: a thing runs along a path, half-way at half its length", cupFilm.stage(beat: 2, at: 99).first { $0.id == "d" }.map { near($0.at.x, 2) && near($0.at.y, 1) } == true
               && FilmThing(["show": "path", "points": [[0, 0], [2, 0], [2, 2]]], id: "p")?.point(along: 0.5) == CGPoint(x: 2, y: 0))
@@ -102,8 +102,12 @@ extension FeatureTests {
         // The pace.
         let calm = Film(#"{"say":"It costs 3.5 pounds. Why is that?","pause":1.5,"slow":true,"do":[{"show":"dot"}]}"#).beats[0]
         let brisk = Film(#"{"say":"It costs 3.5 pounds. This is why.","do":[{"show":"dot"}]}"#).beats[0]
-        check("pace: one sentence after the other, and 3.5 stays whole", calm.sentences.map(\.text) == ["It costs 3.5 pounds.", "Why is that?"] && calm.sentences[0].start == Film.lead(calm.actions) && calm.sentences[1].start > 1.5)
-        check("pace: a question gets time to think", calm.rest == 2.5 && brisk.rest == 0.6 && calm.length > brisk.length + 1.9)
+        check("pace: one sentence after the other, and 3.5 stays whole", calm.sentences.map(\.text) == ["It costs 3.5 pounds.", "Why is that?"] && calm.sentences[0].start == Film.lead(calm.actions) && calm.sentences[1].start > 1.1)
+        check("pace: a question gets time to think, but nobody waits long", calm.rest > brisk.rest + 0.6 && calm.rest < 1.2 && calm.length > brisk.length + 0.8)
+        let chain = Film("{\"say\":\"The angle at the edge is half of it.\"}\n{\"say\":\"So the middle is double.\"}\n{\"say\":\"Look at the other side of the circle now, where the same thing happens again.\"}\n{\"say\":\"Done.\"}").beats
+        check("pace: a scene that goes on with the thought comes sooner, and the breaths differ", chain[0].flows && !chain[1].flows && !chain[2].flows && chain[0].rest == 0.22 && chain[2].rest > chain[1].rest && chain[2].rest < 0.42)
+        let busy = Film(#"{"say":"Look.","do":[{"show":"dot","for":6}]}"#).beats[0]
+        check("pace: pictures that need longer than the words go faster, never more than half as fast again", busy.hurry(1) == 1.5 && busy.hurry(4) > 1 && busy.hurry(4) < 1.5 && busy.hurry(9) == 1)
 
         // In an answer.
         let answer = "<film>\n\(sampleFilm)\n</film>\nLook again at the square."
@@ -155,7 +159,7 @@ extension FeatureTests {
         {"say":"a","do":[{"show":"axes","id":"ax","x":[0,10,1],"y":[0,10,1]},{"show":"plot","id":"p","on":"ax","y":"x"}]}
         {"say":"b","do":[{"change":"ax","x":[0,20,2]},{"change":"p","x":[0,5]},{"change":"p","dashed":true}]}
         """#)
-        check("film: a change of the axes, the span or the dashes is seen", (0..<3).allSatisfy { i in zoom.stage(beat: 1, at: Double(i) + 0.01) != zoom.stage(beat: 1, at: Double(i) + 1) })
+        check("film: a change of the axes, the span or the dashes is seen", (0..<3).allSatisfy { i in zoom.stage(beat: 1, at: (Double(i) + 0.01) / Film.pace) != zoom.stage(beat: 1, at: (Double(i) + 1) / Film.pace) })
         let tan = FilmStage.runs(from: 0, to: 10, steps: 240, bottom: -5, top: 5) { Foundation.tan($0) }
         check("film: tan x is not joined across its poles", tan.count == 4 && tan.allSatisfy { r in zip(r, r.dropFirst()).allSatisfy { $1.y > $0.y - 0.001 } })
         let steep = FilmStage.runs(from: 0, to: 10, steps: 240, bottom: -1, top: 1) { 1000 * ($0 - 5.01) }
@@ -174,5 +178,81 @@ extension FeatureTests {
         let heavy = Film(#"{"say":"x","do":[{"show":"axes","id":"a"},"# + many + "]}")
         let begin = Date(), drawn = FilmShots.frame(heavy, beat: 0, at: 99) != nil, took = Date().timeIntervalSince(begin)
         check("film: a script that asks for far too much is still drawn quickly (\(Int(took * 1000)) ms)", drawn && took < 1)
+        narratorChecks(check)
+    }
+
+    /// The lively voice, with a stand-in for the program that makes it: a small shell script, no model and no sound.
+    @MainActor
+    private static func narratorChecks(_ check: (String, Bool) -> Void) {
+        let files = FileManager.default, home = files.temporaryDirectory.appendingPathComponent("merlin-voice-\(UUID().uuidString)", isDirectory: true)
+        defer { try? files.removeItem(at: home) }
+        func voice(_ name: String, _ program: String) -> Narrator? {
+            let at = home.appendingPathComponent(name, isDirectory: true), bin = at.appendingPathComponent("env/bin", isDirectory: true)
+            try? files.createDirectory(at: bin, withIntermediateDirectories: true)
+            try? files.createDirectory(at: at.appendingPathComponent("model"), withIntermediateDirectories: true)
+            try? Data("{}".utf8).write(to: at.appendingPathComponent("model/config.json"))
+            files.createFile(atPath: bin.appendingPathComponent("python").path, contents: Data(("#!/bin/sh\n" + program).utf8), attributes: [.posixPermissions: 0o755])
+            return Narrator(home: at, sounds: at.appendingPathComponent("sounds", isDirectory: true))
+        }
+        func wait(_ seconds: Double = 10, _ done: () -> Bool) -> Bool {
+            let end = Date().addingTimeInterval(seconds)
+            while !done(), Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+            return done()
+        }
+        // One second of silence, 24000 a second.
+        try? files.createDirectory(at: home, withIntermediateDirectories: true)
+        var wav = Data("RIFF".utf8)
+        func add(_ n: Int, _ bytes: Int) { for i in 0..<bytes { wav.append(UInt8(n >> (8 * i) & 255)) } }
+        add(36 + 48000, 4); wav += Data("WAVEfmt ".utf8); add(16, 4); add(1, 2); add(1, 2); add(24000, 4); add(48000, 4); add(2, 2); add(16, 2)
+        wav += Data("data".utf8); add(48000, 4); wav += Data(count: 48000)
+        let second = home.appendingPathComponent("second.wav")
+        try? wav.write(to: second)
+        let copies = #"while read -r job; do out=$(printf '%s' "$job" | sed 's/.*"out":"\([^"]*\)".*/\1/; s/\\//g'); cp "\#(second.path)" "$out"; basename "$out"; done"#
+
+        let film = Film(#"""
+        {"say":"This is the first scene of the film. It has two sentences!"}
+        {"say":"And this is the second scene.","slow":true}
+        """#)
+        check("voice: while the script is written, only whole lines count", Film.lines("{\"title\":\"T\"}\n{\"say\":\"One.\"}\n{\"say\":\"Tw", done: false).map(\.say) == ["One."] && Film.lines("{\"say\":\"One.\"}\n{\"say\":\"Two.\"}", done: true).count == 2)
+        let quick = film.beats[0], length = Double(quick.say.count) / 16
+        check("voice: a scene that was said slowly goes a little faster, never much", FilmPlayer.rate(quick, seconds: length) == 1.05 && FilmPlayer.rate(quick, seconds: length * 1.1) > 1.05 && FilmPlayer.rate(quick, seconds: length * 9) < 1.13 && FilmPlayer.rate(quick, seconds: length / 9) > 0.98)
+        check("voice: letters said one by one are read together", FilmCaption.shown("Angle A O B, not O A or a P. A and B?") == "Angle AOB, not OA or a P. A and B?")
+        check("voice: English only, for now", Narrator.speaks(film.spoken) && !Narrator.speaks("Das Herz hat zwei Seiten und schlägt jeden Tag sehr oft."))
+        check("voice: a Mac without it has none", Narrator(home: home.appendingPathComponent("nothing"), sounds: home.appendingPathComponent("x")) == nil && Narrator.shared == nil)
+
+        guard let good = voice("good", copies) else { return check("voice: the stand-in is there", false) }
+        let store = MemoryDefaults(), player = FilmPlayer(film, store: store, narrator: good)
+        player.volume = 0
+        player.play()
+        check("voice: the clock waits until the sounds are made", player.waiting?.made == 0 && player.waiting?.of == 2 && player.time == 0)
+        check("voice: then the scene plays", wait { player.waiting == nil } && good.made.count == 2)
+        player.pause() // from here on the test moves the clock
+        let one = 1 / Double(FilmPlayer.rate(film.beats[0], seconds: 1))
+        player.play()
+        player.advance(0.1 + one * 0.3)
+        let early = player.line
+        player.advance(one * 0.5)
+        check("voice: each sentence has its caption", early == film.beats[0].sentences[0].text && player.line == film.beats[0].sentences[1].text)
+        check("voice: a scene is as long as its sound and a short rest", player.beat == 0)
+        player.advance(one * 0.3 + film.beats[0].rest + 0.1)
+        check("voice: …and then comes the next, without a wait", player.beat == 1 && player.waiting == nil)
+        player.advance(1 / Double(FilmPlayer.rate(film.beats[1], seconds: 1)) + film.beats[1].rest + 0.4)
+        let over = player.ended
+        player.play()
+        check("voice: played again, it begins with the first scene's sound", over && player.beat == 0 && player.line == film.beats[0].sentences[0].text && player.playing)
+        player.pause()
+        player.setSpeaker("ryan")
+        check("voice: another voice is remembered, and is another sound", store.string(forKey: "filmVoice") == "ryan" && good.sound(Narrator.Line(film.beats[0], voice: "ryan")) == nil && good.sound(Narrator.Line(film.beats[0], voice: "aiden")) != nil)
+        player.setMuted(true)
+        player.play()
+        check("voice: without sound nothing waits", player.waiting == nil && player.playing)
+        player.pause()
+
+        guard let bad = voice("bad", "exit 1") else { return }
+        let other = FilmPlayer(film, store: MemoryDefaults(), narrator: bad)
+        other.volume = 0
+        other.play()
+        check("voice: when it fails the Mac's own voice speaks", wait { other.waiting == nil } && bad.failed && other.playing)
+        other.pause()
     }
 }

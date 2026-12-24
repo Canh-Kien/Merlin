@@ -578,8 +578,9 @@ enum LiveCheck {
                 write("\(name).film.txt", script)
                 let film = Film(script), lines = script.split(whereSeparator: \.isNewline).count
                 note("[\(name)] “\(film.title)”: \(film.beats.count) scenes, \(FilmControls.clock(film.length)), \(lines) lines")
-                check("\(name): every line of the script was read", film.beats.count + 1 == lines)
-                check("\(name): 6-13 scenes, 45-140 seconds", (6...13).contains(film.beats.count) && (45...140).contains(film.length))
+                check("\(name): every line of the script was read", film.beats.count + film.art.count + 1 == lines)
+                check("\(name): 6-13 scenes, 40-110 seconds", (6...13).contains(film.beats.count) && (40...110).contains(film.length))
+                for art in film.art.values { await art.load() }
                 check("\(name): frames drawn", FilmShots.sheet(film, to: out.appendingPathComponent(named(name + "-frames.png"))))
             }
             job.chat.debugSession?.stop()

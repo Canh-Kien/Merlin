@@ -24,6 +24,20 @@ final class FilmPlayer: NSObject, ObservableObject, AVSpeechSynthesizerDelegate 
     private var said = false
     /// When it was said to its end.
     private var spoken = 0.0
+    /// The lively voice of this scene (`Narrator`), and whether it has begun.
+    private var clip: AVAudioPlayer?
+    private var clipBegan = false
+    /// The pictures of this scene go this much faster, to be done with the words.
+    private var hurry = 1.0
+    /// Its sounds are being made: the clock waits. How many of the film's scenes are there.
+    @Published private(set) var waiting: (made: Int, of: Int)?
+    private var waited = 0.0
+    private var again = false
+    /// Which voice speaks: one of `Narrator.voices`, or the Mac's own.
+    @Published private(set) var speaker: String
+    /// The lively voice did not come in time, or could not be made: the Mac's own voice speaks the rest of this film.
+    private var plain = false
+    private let narrator: Narrator?
     /// The sentences of this scene, as the voice has them, and the one it is at.
     private var queue: [ObjectIdentifier] = []
     @Published private var sentence: Int?
@@ -39,8 +53,10 @@ final class FilmPlayer: NSObject, ObservableObject, AVSpeechSynthesizerDelegate 
     /// Only one plays at a time.
     private static weak var current: FilmPlayer?
 
-    init(_ film: Film, store: UserDefaults = .standard) {
+    init(_ film: Film, store: UserDefaults = .standard, narrator: Narrator? = nil) {
         self.film = film
+        self.narrator = Narrator.speaks(film.spoken) ? narrator ?? .shared : nil
+        speaker = Self.speaker(store)
         ready = film.art.isEmpty
         self.store = store
         muted = store.bool(forKey: "filmMuted")
@@ -49,11 +65,40 @@ final class FilmPlayer: NSObject, ObservableObject, AVSpeechSynthesizerDelegate 
 
     deinit { timer?.invalidate() }
 
+    /// The voice you picked last, or the usual one.
+    static func speaker(_ store: UserDefaults = .standard) -> String {
+        let name = store.string(forKey: "filmVoice")
+        return name == Narrator.mac ? Narrator.mac : Narrator.voices.first { $0.0 == name }?.0 ?? Narrator.voices[0].0
+    }
+    /// There is a choice of voices for this film.
+    var hasVoices: Bool { narrator != nil }
+
+    func setSpeaker(_ name: String) {
+        guard name != speaker else { return }
+        store.set(name, forKey: "filmVoice")
+        (speaker, plain) = (name, false)
+        hush()
+        if started, !ended { go(to: beat) } // this scene again, in the new voice
+    }
+
+    /// The lively voice speaks this film.
+    private var lively: Narrator? { muted || plain || speaker == Narrator.mac || Motion.still || AskPanelController.demoMode ? nil : narrator }
+    private func lines(from i: Int) -> [Narrator.Line] { film.beats[i...].filter { !$0.say.isEmpty }.map { Narrator.Line($0, voice: speaker) } }
+
     var ended: Bool { started && !playing && beat == film.beats.count - 1 && time >= (film.beats.last?.length ?? 0) }
     /// The sentence for the captions: the one being said, or without a voice the one it would be at.
     var line: String {
         guard film.beats.indices.contains(beat) else { return "" }
         let all = film.beats[beat].sentences
+        if let clip { // one sound for the whole scene: each sentence has its share of it, by its length
+            let letters = Double(max(all.reduce(0) { $0 + $1.text.count }, 1))
+            var gone = 0.0
+            for s in all {
+                gone += Double(s.text.count) / letters * Self.length(of: clip)
+                if time / hurry < Film.lead(film.beats[beat].actions) + gone { return s.text }
+            }
+            return all.last?.text ?? ""
+        }
         let at = sentence ?? all.lastIndex { $0.start <= time } ?? 0
         return all.indices.contains(at) ? all[at].text : ""
     }
@@ -73,11 +118,12 @@ final class FilmPlayer: NSObject, ObservableObject, AVSpeechSynthesizerDelegate 
         Self.current = self
         if let app = NSApp, let w = app.currentEvent?.window ?? app.keyWindow, // (no app in a test without windows)
            !(w is FilmWindow) { home = w }
-        if ended || !started { (beat, time, started) = (0, 0, true) }
+        if ended || !started { (beat, time, started, clip) = (0, 0, true, nil) }
         playing = true
         last = Date()
         if !ready { load() }
-        if let voice, voice.isPaused, saying != nil, !muted { voice.continueSpeaking() } else if time < 0.05, ready { say() }
+        if let clip { if clipBegan { clip.play() } }
+        else if let voice, voice.isPaused, saying != nil, !muted { voice.continueSpeaking() } else if time < 0.05, ready { say() }
         let t = Timer(timeInterval: 1 / 60, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.tick() } }
         RunLoop.main.add(t, forMode: .common)
         timer = t
@@ -93,7 +139,7 @@ final class FilmPlayer: NSObject, ObservableObject, AVSpeechSynthesizerDelegate 
             guard !ready else { return }
             ready = true
             last = Date()
-            if playing, time < 0.05, saying == nil { say() }
+            if playing, time < 0.05, saying == nil, clip == nil { say() }
         }
     }
 
@@ -110,6 +156,7 @@ final class FilmPlayer: NSObject, ObservableObject, AVSpeechSynthesizerDelegate 
         timer?.invalidate()
         timer = nil
         voice?.pauseSpeaking(at: .immediate)
+        clip?.pause()
     }
 
     /// This window goes away: the film that was started in it stops. Films in other windows play on.
@@ -156,15 +203,30 @@ final class FilmPlayer: NSObject, ObservableObject, AVSpeechSynthesizerDelegate 
     /// Moves the clock. A beat ends when its movement is over and its sentence is said.
     func advance(_ seconds: Double) {
         guard playing, ready else { return }
+        if waiting != nil {
+            waited += seconds
+            say()
+            return
+        }
         let b = film.beats[beat]
-        time += seconds
+        time += seconds * hurry
+        if let clip {
+            let lead = Film.lead(b.actions)
+            if !clipBegan, time / hurry >= lead { clipBegan = true; clip.play() }
+            guard time >= max(b.motion + Film.still, (lead + Self.length(of: clip) + b.rest) * hurry) else { return }
+            return next()
+        }
         if saying != nil, time > b.length * 2.5 + 6 { hush() } // the voice never said that it is done: go on without it
-        guard saying == nil, time >= (said ? max(b.motion + 0.4, spoken + b.rest) : b.length) else { return }
+        guard saying == nil, time >= (said ? max(b.motion + Film.still, spoken + b.rest) : b.length) else { return }
+        next()
+    }
+
+    private func next() {
         if beat + 1 < film.beats.count {
             (beat, time) = (beat + 1, 0)
             say()
         } else {
-            time = max(time, b.length)
+            time = max(time, film.beats[beat].length)
             pause()
         }
     }
@@ -174,6 +236,21 @@ final class FilmPlayer: NSObject, ObservableObject, AVSpeechSynthesizerDelegate 
     private func say() {
         let b = film.beats[beat], words = b.say
         (said, sentence, queue) = (false, nil, [])
+        (clip, clipBegan, hurry) = (nil, false, 1)
+        if let lively, !words.isEmpty {
+            if hold(lively) { return }
+            if let url = lively.sound(Narrator.Line(b, voice: speaker)), let sound = try? AVAudioPlayer(contentsOf: url) {
+                sound.enableRate = true
+                sound.rate = Self.rate(b, seconds: sound.duration)
+                sound.volume = volume
+                sound.prepareToPlay()
+                clip = sound
+                hurry = b.hurry(Film.lead(b.actions) + Self.length(of: sound))
+                return
+            }
+            plain = true // no sound for it, or a broken file
+        }
+        waiting = nil
         guard !muted, !words.isEmpty, !Motion.still, !AskPanelController.demoMode else { return }
         let voice = voice ?? {
             let v = AVSpeechSynthesizer()
@@ -192,10 +269,34 @@ final class FilmPlayer: NSObject, ObservableObject, AVSpeechSynthesizerDelegate 
         }
     }
 
+    /// Waits for the lively voice: this scene's sound must be there, and enough of the next ones that it does not stop again. True: not yet.
+    private func hold(_ narrator: Narrator) -> Bool {
+        let lines = lines(from: beat)
+        let there = lines.prefix { narrator.sound($0) != nil }.count
+        if waiting == nil { (waited, again) = (0, false); if there < lines.count { narrator.prepare(lines) } }
+        // Four scenes are made at a time, somewhat faster than they are said.
+        let enough = waiting == nil && beat > 0 && time == 0 && playing && there > 0 ? 1 : min(lines.count, 4)
+        if there >= enough { waiting = nil; return false }
+        if narrator.failed, !again { again = true; narrator.prepare(lines) } // once more
+        if narrator.failed || waited > 90 { (waiting, plain) = (nil, true); return false }
+        let all = self.lines(from: 0)
+        let now = (made: all.filter { narrator.sound($0) != nil }.count, of: all.count)
+        if waiting.map({ $0 != now }) ?? true { waiting = now }
+        return true
+    }
+
+    /// The model speaks clearly but not fast; this makes it quicker, at the same pitch. A scene that it said slowly gets a little more, and
+    /// a quick one a little less, so the speed stays even.
+    static func rate(_ b: Film.Beat, seconds: Double) -> Float {
+        let even = min(max((16 / (Double(b.say.count) / max(seconds, 0.1))).squareRoot(), 0.94), 1.07)
+        return Float((b.slow ? 1 : 1.05) * even)
+    }
+    private static func length(of clip: AVAudioPlayer) -> Double { clip.duration / Double(clip.rate) }
+
     static func utterance(_ text: String, _ voice: AVSpeechSynthesisVoice?, slow: Bool) -> AVSpeechUtterance {
         let u = AVSpeechUtterance(string: text)
         u.voice = voice
-        u.rate = AVSpeechUtteranceDefaultSpeechRate * (slow ? 0.82 : 0.92)
+        u.rate = AVSpeechUtteranceDefaultSpeechRate * (slow ? 0.95 : 1.02)
         return u
     }
 
@@ -203,6 +304,8 @@ final class FilmPlayer: NSObject, ObservableObject, AVSpeechSynthesizerDelegate 
         saying = nil
         said = false
         (sentence, queue) = (nil, [])
+        clip?.stop()
+        (clip, clipBegan, hurry, waiting) = (nil, false, 1, nil)
         voice?.stopSpeaking(at: .immediate)
     }
 
@@ -234,7 +337,21 @@ struct FilmCard: View {
     let script: String
     let done: Bool
 
+    private var scenes: Int { script.components(separatedBy: "\"say\"").count - 1 }
+
     var body: some View {
+        // The voice is made while Claude still writes, so it is there when you press play.
+        card.onChange(of: done ? -1 : scenes) { was, now in if was != -1, was != now { prepare() } }
+    }
+
+    private func prepare() {
+        guard let narrator = Narrator.shared, FilmPlayer.speaker() != Narrator.mac, !UserDefaults.standard.bool(forKey: "filmMuted") else { return }
+        let beats = Film.lines(script, done: done)
+        guard Narrator.speaks(beats.map(\.say).joined(separator: " ")) else { return }
+        narrator.prepare(beats.map { Narrator.Line($0, voice: FilmPlayer.speaker()) })
+    }
+
+    @ViewBuilder private var card: some View {
         if done {
             let film = FilmCache.film(script)
             if film.beats.isEmpty {
@@ -243,7 +360,6 @@ struct FilmCard: View {
                 FilmView(player: FilmCache.player(script))
             }
         } else {
-            let scenes = script.components(separatedBy: "\"say\"").count - 1
             ZStack {
                 FilmStage.ground
                 ShimmerText(text: scenes == 0 ? (script.contains("<svg") ? "Drawing the picture…" : "Planning the video…") : "Making scene \(scenes)…")
@@ -296,7 +412,7 @@ struct FilmPicture: View {
             .overlay(alignment: .bottom) {
                 if player.started, player.captions, !player.line.isEmpty { FilmCaption(text: player.line) }
             }
-            .overlay { if !player.started { cover } }
+            .overlay { if !player.started { cover } else if let w = player.waiting { waiting(w.made, w.of) } }
             .contentShape(Rectangle())
             .onTapGesture { player.toggle() }
             .accessibilityElement(children: .ignore)
@@ -304,6 +420,13 @@ struct FilmPicture: View {
             .accessibilityValue(player.line)
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { player.toggle() }
+    }
+
+    private func waiting(_ made: Int, _ of: Int) -> some View {
+        ZStack {
+            FilmStage.ground.opacity(0.7)
+            ShimmerText(text: "Getting the voice ready… \(made) of \(of)")
+        }
     }
 
     private var cover: some View {
@@ -329,10 +452,15 @@ struct FilmPicture: View {
 struct FilmCaption: View {
     let text: String
 
+    /// The voice says points one letter at a time ("angle A O B"); to read, they stand together: "angle AOB".
+    static func shown(_ text: String) -> String {
+        text.replacingOccurrences(of: #"(?<=\b[A-Z]) (?=[A-Z]\b(?!'))"#, with: "", options: .regularExpression)
+    }
+
     var body: some View {
         GeometryReader { g in
             let u = g.size.width / 16
-            Text(text).font(.geist(max(0.36 * u, 11))).foregroundStyle(.white)
+            Text(Self.shown(text)).font(.geist(max(0.36 * u, 11))).foregroundStyle(.white)
                 .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 0.3 * u).padding(.vertical, 0.14 * u)
                 .background(RoundedRectangle(cornerRadius: 0.18 * u, style: .continuous).fill(.black.opacity(0.72)))
@@ -374,9 +502,25 @@ struct FilmControls: View {
             .frame(height: 24)
             Text(Self.clock(player.film.length)).font(.geist(full ? 13 : 11.5)).monospacedDigit().foregroundStyle(Theme.inkSecondary.color)
             button(player.muted ? "speaker.slash.fill" : "speaker.wave.2.fill", player.muted ? "Turn the voice on" : "Turn the voice off") { player.setMuted(!player.muted) }
+            if player.hasVoices { voices }
             button(player.captions ? "captions.bubble.fill" : "captions.bubble", player.captions ? "Hide the captions" : "Show the captions") { player.setCaptions(!player.captions) }
             button(full ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right", full ? "Leave the full screen (Esc)" : "Fill the screen", action: onFull)
         }
+    }
+
+    private var voices: some View {
+        Menu {
+            Picker("Voice", selection: Binding(get: { player.speaker }, set: { player.setSpeaker($0) })) {
+                ForEach(Narrator.voices, id: \.0) { Text($0.1).tag($0.0) }
+                Divider()
+                Text("Mac voice").tag(Narrator.mac)
+            }
+            .pickerStyle(.inline)
+        } label: {
+            Image(systemName: "person.wave.2.fill").font(.system(size: full ? 15 : 12, weight: .medium)).foregroundStyle(Theme.ink.color)
+        }
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().frame(width: full ? 32 : 24, height: full ? 32 : 24)
+        .help("Pick the voice").accessibilityLabel("Pick the voice")
     }
 
     private func button(_ symbol: String, _ help: String, action: @escaping () -> Void) -> some View {
