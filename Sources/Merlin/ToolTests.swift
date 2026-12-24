@@ -18,9 +18,7 @@ extension FeatureTests {
 
         // The levels you picked are remembered, one for each tool.
         do {
-            let suite = "merlin.tools.test.\(UUID().uuidString)"
-            let d = UserDefaults(suiteName: suite)!
-            defer { d.removePersistentDomain(forName: suite) }
+            let d = MemoryDefaults()
             let s = Settings(defaults: d)
             check("tools saved: Practice starts at Medium, Simplify at Basic", s.toolLevel(.practice) == 1 && s.toolLevel(.simplify) == 0)
             s.setToolLevel(2, for: .practice)

@@ -86,8 +86,7 @@ extension FeatureTests {
         })
         check("film: search, cards and later questions get its words only", [Answer.plainText(whole), Drawing.withoutPictures(whole)].allSatisfy { $0.contains("With tea.") && $0.contains("Look again") && !$0.contains("<") && !$0.contains("{") })
         check("film: kept, it still has its pictures", Film(Answer.pieces(Answer.plainText(whole, keepCovers: true)).compactMap { if case .film(let s, _) = $0 { return s } else { return nil } }.first ?? "").art.count == 2)
-        let quiet = UserDefaults(suiteName: "merlin.film.test.art")!
-        defer { quiet.removePersistentDomain(forName: "merlin.film.test.art") }
+        let quiet = MemoryDefaults()
         let art = FilmPlayer(cupFilm, store: quiet)
         art.setMuted(true)
         func settle(_ p: FilmPlayer) { let end = Date().addingTimeInterval(10); while !p.ready, Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) } }
@@ -115,8 +114,7 @@ extension FeatureTests {
         check("film: a kept note still plays", Answer.isLive(Answer.plainText(answer, keepCovers: true)))
 
         // The player's clock, without a voice.
-        let suite = "merlin.film.test.\(UUID().uuidString)", store = UserDefaults(suiteName: suite)!
-        defer { store.removePersistentDomain(forName: suite) }
+        let store = MemoryDefaults()
         let player = FilmPlayer(film, store: store)
         player.setMuted(true)
         check("player: nothing plays by itself", !player.playing && !player.started && player.share(0) == 0)

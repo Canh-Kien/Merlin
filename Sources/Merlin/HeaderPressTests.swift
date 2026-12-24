@@ -98,9 +98,7 @@ extension FeatureTests {
 
     /// A new chat starts from the saved Learn value (`AskPanelController` reads `Settings.learnMode` when it makes the chat).
     private static func savedLearn(_ check: (String, Bool) -> Void) {
-        let suite = "merlin.headerpress.test.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = MemoryDefaults()
         let settings = Settings(defaults: defaults)
         check("learn saved: off when never set", settings.learnMode == false)
         settings.learnMode = true

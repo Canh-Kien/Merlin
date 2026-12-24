@@ -7,9 +7,7 @@ extension FeatureTests {
         let fm = FileManager.default
         let dir = fm.temporaryDirectory.appendingPathComponent("merlin-closedel-\(UUID().uuidString)", isDirectory: true)
         defer { try? fm.removeItem(at: dir) }
-        let suite = "merlin.closedel.test.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = MemoryDefaults()
         let library = Library(directory: dir)
         let settings = Settings(defaults: defaults)
         func chat(_ title: String, starred: Bool = false) -> ChatRecord {

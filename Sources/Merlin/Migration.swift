@@ -141,11 +141,8 @@ extension FeatureTests {
         try? fm.createDirectory(at: new3.deletingLastPathComponent().appendingPathComponent("Merlin.migrating"), withIntermediateDirectories: true)
         check("migration: a leftover staging folder doesn't block it", Migration.migrateFolder(from: old3, to: new3) && read(new3.appendingPathComponent("y.txt")) == "whole")
 
-        // Settings, in a throwaway suite.
-        let suite = "merlin.migration.test.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        defaults.removePersistentDomain(forName: suite)
-        defer { defaults.removePersistentDomain(forName: suite) }
+        // Settings, in a throwaway store.
+        let suite = "merlin.migration.test", defaults = MemoryDefaults()
         defaults.set("left by a test run", forKey: "alreadyThere")
         defaults.set("only in Merlin", forKey: "onlyNew")
         let old: [String: Any] = ["localModel": "qwen3:8b", "paused": true, "alreadyThere": "old value",
@@ -161,10 +158,8 @@ extension FeatureTests {
         check("migration: the second settings run does nothing", Migration.migrateSettings(old: old, into: defaults, domain: suite) == 0
               && defaults.string(forKey: "localModel") == "changed since")
         check("migration: an empty old domain still sets the marker", {
-            let s2 = "merlin.migration.test2.\(UUID().uuidString)"
-            let d2 = UserDefaults(suiteName: s2)!
-            defer { d2.removePersistentDomain(forName: s2) }
-            return Migration.migrateSettings(old: nil, into: d2, domain: s2) == 0 && d2.bool(forKey: Migration.marker)
+            let d2 = MemoryDefaults()
+            return Migration.migrateSettings(old: nil, into: d2, domain: suite) == 0 && d2.bool(forKey: Migration.marker)
         }())
 
         // Which launches migrate.

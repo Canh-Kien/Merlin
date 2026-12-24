@@ -27,9 +27,7 @@ extension FeatureTests {
 
         // What is saved, and what an older build saved.
         do {
-            let suite = "merlin.size.test.\(UUID().uuidString)"
-            let d = UserDefaults(suiteName: suite)!
-            defer { d.removePersistentDomain(forName: suite) }
+            let d = MemoryDefaults()
             d.set(700.0, forKey: "chatWidth"); d.set(450.0, forKey: "chatHeight"); d.set(true, forKey: "largePopup")
             let s = Settings(defaults: d)
             check("size saved: a dragged size from an older build changes nothing", ChatSize.start(saved: s.chatSizeName) == .regular)

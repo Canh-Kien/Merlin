@@ -82,11 +82,10 @@ extension FeatureTests {
         check("storage: a missing folder is empty", LibraryUsage.size(of: root.appendingPathComponent("nope")).files == 0)
 
         // Retention uses Settings; the Bin days come from the real setting, 0 = never.
-        let suite = "merlin-test-\(UUID().uuidString)"
-        let settings = Settings(defaults: UserDefaults(suiteName: suite)!)
+        let settings = Settings(defaults: MemoryDefaults())
         let realSettings = Library.settings
         Library.settings = settings
-        defer { Library.settings = realSettings; UserDefaults().removePersistentDomain(forName: suite) }
+        defer { Library.settings = realSettings }
         settings.binAutoEmptyDays = 30; settings.screenshotRetentionDays = 0
         check("retention: forever keeps old screenshots", lib.applyRetention().screenshots == 0 && lib.screenshot(old.id) != nil)
         settings.screenshotRetentionDays = 30
@@ -164,9 +163,7 @@ extension FeatureTests {
     /// The settings page inside the Library window: what `LibraryState` does when it opens, switches section and goes back.
     /// (The fade itself is drawn by SwiftUI; this checks the state that drives it.)
     static func settingsPage(_ check: (String, Bool) -> Void) {
-        let suite = "merlin.settingspage.test.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = MemoryDefaults()
         let state = LibraryState()
         state.lastViewStore = Settings(defaults: defaults) // "Last used" goes to a throwaway, not your preferences
         var reads = 0

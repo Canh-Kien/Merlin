@@ -39,9 +39,7 @@ extension FeatureTests {
         let real = Library.shared.directory
         Library.shared.directory = dir
         defer { Library.shared.directory = real; try? fm.removeItem(at: dir) }
-        let suite = "merlin.librarypage.test.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = MemoryDefaults()
         let store = Settings(defaults: defaults)
         func fresh() -> LibraryState { let s = LibraryState(); s.lastViewStore = store; return s }
         let lib = Library.shared

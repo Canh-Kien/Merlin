@@ -221,15 +221,9 @@ enum FeatureTests {
     // MARK: - Context, Rules and Learn mode
 
     private static func personalAndLearn(_ check: (String, Bool) -> Void) {
-        // A fixed name, so repeat runs can't pile up settings files. Cleared first in case a crash left anything in it.
-        let suite = "com.kien.merlin.tests.personal"
-        let defaults = UserDefaults(suiteName: suite)!
-        defaults.removePersistentDomain(forName: suite)
+        let defaults = MemoryDefaults()
         let realSource = Prompts.personalSource
-        defer {
-            Prompts.personalSource = realSource
-            defaults.removePersistentDomain(forName: suite)
-        }
+        defer { Prompts.personalSource = realSource }
         let settings = Settings(defaults: defaults)
         Prompts.personalSource = settings
         func occurrences(_ needle: String, in text: String) -> Int { text.components(separatedBy: needle).count - 1 }

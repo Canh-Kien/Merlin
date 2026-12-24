@@ -219,9 +219,7 @@ extension FeatureTests {
 
     /// Answers come from Sonnet 5.6 unless the menu's Model item picks another; old quick-answer settings are ignored.
     private static func modelChecks(_ check: (String, Bool) -> Void) {
-        let suite = "merlin-modeltest-\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suite) else { return check("model: a throwaway settings suite", false) }
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = MemoryDefaults()
         func value(_ flag: String, _ args: [String]) -> String? { args.firstIndex(of: flag).map { args[$0 + 1] } }
         let ids: [String?: String] = [nil: "claude-sonnet-5-6", "sonnet": "claude-sonnet-5-6", "haiku": "claude-haiku-5-5", "opus": "claude-opus-5-6"]
         for (saved, id) in ids {

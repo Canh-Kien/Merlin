@@ -3,9 +3,7 @@ import Foundation
 /// Teaching styles: what a chat is told, when it is told again, and your own ones.
 enum StyleTests {
     @MainActor static func run(_ check: (String, Bool) -> Void) {
-        let suite = "merlin.styles.test.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suite) else { return check("styles: a store for the test", false) }
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = MemoryDefaults()
         let settings = Settings(defaults: defaults)
 
         let all = TeachingStyle.starters

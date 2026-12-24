@@ -101,17 +101,6 @@ private extension NSColor {
     }
 }
 
-/// Settings for a test: in memory only, so no file is left on the disk.
-final class MemoryDefaults: UserDefaults {
-    private var values: [String: Any] = [:]
-    override func object(forKey key: String) -> Any? { values[key] }
-    override func string(forKey key: String) -> String? { values[key] as? String }
-    override func double(forKey key: String) -> Double { values[key] as? Double ?? 0 }
-    override func set(_ value: Any?, forKey key: String) { values[key] = value }
-    override func set(_ value: Double, forKey key: String) { values[key] = value }
-    override func removeObject(forKey key: String) { values[key] = nil }
-}
-
 /// Where the mode and accent live. The accent is read while views draw (from any thread), so reads are locked.
 final class ThemeStore: ObservableObject {
     static let shared = ThemeStore(defaults: CommandLine.arguments.contains("--unittest")
