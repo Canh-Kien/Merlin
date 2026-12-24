@@ -765,7 +765,7 @@ struct FeedItem: Identifiable, Equatable {
 
     init(note: Note) {
         ref = ItemRef(kind: .note, id: note.id)
-        title = note.question; sector = note.sector; snippet = Drawing.withoutPictures(note.body).replacingOccurrences(of: "\n", with: " "); date = note.created
+        title = note.question; sector = note.sector; snippet = ChatRecord.cardWords(Drawing.withoutPictures(note.body)); date = note.created
         quote = note.quote
     }
 

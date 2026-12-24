@@ -128,7 +128,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         menu.addItem(screenItem)
 
         let login = action("Launch at Login", #selector(toggleLaunchAtLogin))
-        login.state = SMAppService.mainApp.status == .enabled ? .on : .off
+        login.state = LoginItem.isOn ? .on : .off
         menu.addItem(login)
 
         menu.addItem(.separator())
@@ -183,9 +183,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     }
 
     @objc private func toggleSaveScreenshots() {
-        settings.saveScreenshots.toggle()
-        // Turning it back on: pick up from now (screenshots taken while it was off aren't brought in).
-        if settings.saveScreenshots { settings.lastScreenshotScan = Date() }
+        settings.setSaveScreenshots(!settings.saveScreenshots)
     }
 
     @objc private func showSavings() {
@@ -194,8 +192,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
 
     @objc private func pickScreenContext(_ sender: NSMenuItem) {
         guard let raw = sender.representedObject as? String, let mode = ScreenContext(rawValue: raw) else { return }
-        settings.screenContext = mode
-        if mode != .off, !ScreenCapture.hasPermission { ScreenCapture.requestPermission() }
+        settings.pick(mode)
     }
 
     @objc private func openScreenRecordingSettings() {
@@ -216,15 +213,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     }
 
     @objc private func toggleLaunchAtLogin() {
-        do {
-            if SMAppService.mainApp.status == .enabled {
-                try SMAppService.mainApp.unregister()
-            } else {
-                try SMAppService.mainApp.register()
-            }
-        } catch {
-            alert("Couldn't change Launch at Login", error.localizedDescription)
-        }
+        if let problem = LoginItem.set(!LoginItem.isOn) { alert("Couldn't change Launch at Login", problem) }
     }
 
     @objc func openAccessibilitySettings() {

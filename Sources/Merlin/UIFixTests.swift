@@ -128,6 +128,21 @@ extension FeatureTests {
             check("keep: the original is left exactly where it was", fm.fileExists(atPath: original.path) && kept.originalPath == original.path)
             check("keep: it's found by the words in it and by its app",
                   library.search(screenshots: "budget").count == 1 && library.search(screenshots: "preview").count == 1 && library.search(screenshots: "zebra").isEmpty)
+            check("cards: list items are parted by a dot, with no Markdown signs",
+                  ChatRecord.cardWords("## Closures\nThey **keep** `x`.\n\n- Shared\n* -5 is less than 0\n1. First") == "Closures They keep x. · Shared · -5 is less than 0 1. First"
+                    && ChatRecord.cardWords("").isEmpty && ChatRecord.cardWords(String(repeating: "word ", count: 90)).hasSuffix("word…"))
+            // What a picture shows can be searched too, also in one that an older version kept without looking.
+            var old = kept
+            old.shows = nil
+            library.add(old)
+            check("keep: before it was looked at, only its words are found", library.search(screenshots: "graph").isEmpty)
+            library.setShows([kept.id: OCR.words(["screenshot", "chart", "sports_car"])])
+            check("keep: it's found by what it shows", library.search(screenshots: "graph").count == 1 && library.search(screenshots: "budget chart").count == 1 && library.search(screenshots: "sports car").count == 1)
+            old.shows = nil
+            library.add(old)
+            inbox.lookAtOldOnes()
+            pump(60) { library.screenshot(kept.id)?.shows != nil }
+            check("keep: an older one is looked at later", library.screenshot(kept.id)?.shows != nil && library.screenshots.count == 1)
             let reloaded = Library(directory: libDir)
             reloaded.flush()
             check("keep: it's still there after a restart", reloaded.screenshots.map(\.id) == [kept.id] || { library.flush(); return Library(directory: libDir).screenshots.map(\.id) == [kept.id] }())

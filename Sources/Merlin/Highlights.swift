@@ -16,7 +16,7 @@ enum Highlights {
     /// away from the ones MathPretty uses). The answer view turns them into a highlighted run and never shows them.
     static let open: Character = "\u{E010}", close: Character = "\u{E011}"
 
-    /// The tint behind a marked word: the app's accent at low opacity (it follows Settings → Appearance), stronger in dark.
+    /// The tint behind a marked word: the app's accent at low opacity (it follows Settings → General), stronger in dark.
     static func tint(dark: Bool) -> Color { Theme.accent.color.opacity(dark ? 0.30 : 0.38) }
 
     /// `s` without the stand-in characters.

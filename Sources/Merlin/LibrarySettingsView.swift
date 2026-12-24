@@ -60,12 +60,11 @@ struct LibrarySettingsData {
 
 struct LibrarySettingsView: View {
     enum Section: String, CaseIterable, Identifiable {
-        case general, appearance, rules, shortcuts, usage, storage, sectors, privacy
+        case general, rules, shortcuts, usage, storage, sectors, privacy
         var id: String { rawValue }
         var title: String {
             switch self {
             case .general: return "General"
-            case .appearance: return "Appearance"
             case .rules: return "Answers"
             case .shortcuts: return "Shortcuts"
             case .usage: return "Usage"
@@ -79,7 +78,7 @@ struct LibrarySettingsView: View {
 
     /// The sidebar, in order.
     static let sidebarGroups: [(title: String, sections: [Section])] = [
-        (AppName.shown, [.general, .appearance, .rules, .shortcuts]),
+        (AppName.shown, [.general, .rules, .shortcuts]),
         ("Library", [.sectors, .storage, .usage]),
     ]
 
@@ -111,6 +110,11 @@ struct LibrarySettingsView: View {
     @AppStorage("model") private var model = ModelChoice.sonnet.rawValue
     @AppStorage("chatEffort") private var effort = ChatEffort.usual.rawValue
     @AppStorage("askStyle") private var askStyle = AskStyle.box.rawValue
+    @AppStorage("webSearch") private var webSearch = true
+    @AppStorage("screenContext") private var screen = ScreenContext.smart.rawValue
+    @AppStorage("chatsStayOpen") private var stayOpen = true
+    @AppStorage("saveScreenshots") private var saveShots = true
+    @State private var atLogin = LoginItem.isOn
     @AppStorage("saveHistory") private var saveHistory = true
     @AppStorage("nameChatsOnClose") private var nameOnClose = true
     @AppStorage("deleteChatOnClose") private var deleteOnClose = false
@@ -329,7 +333,6 @@ struct LibrarySettingsView: View {
             pageTitle(section.title)
             switch section {
             case .general: general()
-            case .appearance: LSAppearance()
             case .rules: LSRules(store: answersStore)
             case .shortcuts: LSShortcuts()
             case .usage: usage()
@@ -360,7 +363,7 @@ struct LibrarySettingsView: View {
     private func general() -> some View {
         VStack(alignment: .leading, spacing: 24) {
             LSGroup("New chats") {
-                LSRow("model", "Haiku is the fastest, Opus the strongest. Study tools pick their own.") {
+                LSRow("model", "Haiku is fastest, Opus strongest. Study tools pick their own.") {
                     LSChoice(options: ModelChoice.inOrder.map { ($0.rawValue, $0.title) }, selection: $model, width: 290)
                 }
                 LSRow("chatEffort", "More effort thinks longer and uses more of your Claude limit.") {
@@ -369,16 +372,27 @@ struct LibrarySettingsView: View {
                 LSRow("askStyle", "The logo is smaller. Click it to open the question box.") {
                     LSChoice(options: AskStyle.allCases.map { ($0.rawValue, $0.title) }, selection: $askStyle, width: 290)
                 }
+                LSRow("screenContext", "What Claude sees with a question. Smart: only when it is needed.") {
+                    LSChoice(options: ScreenContext.allCases.map { ($0.rawValue, $0.short) },
+                             selection: Binding(get: { screen }, set: { Settings.shared.pick(ScreenContext(rawValue: $0) ?? .smart) }), width: 290)
+                }
+                LSRow("webSearch", "Claude can look things up online.") { LSSwitch("Web search", isOn: $webSearch) }
+                LSRow("chatsStayOpen", "Off: a click elsewhere puts a chat away.") { LSSwitch("Chats stay open", isOn: $stayOpen) }
             }
-            LSGroup("History") {
+            LSGroup("What is kept") {
                 LSRow("saveHistory", "Keep chats in the Library. Off: nothing is kept after a chat closes.") {
                     LSSwitch("Save history", isOn: $saveHistory)
                 }
-                LSRow("nameChatsOnClose", "Claude gives a longer chat a better title and sector. A small call.") {
-                    LSSwitch("Name chats when they close", isOn: $nameOnClose)
+                if saveHistory { // without a history these two do nothing
+                    LSRow("nameChatsOnClose", "Claude gives a longer chat a better title and sector. A small call.") {
+                        LSSwitch("Name chats when they close", isOn: $nameOnClose)
+                    }
+                    LSRow("deleteChatOnClose", "× on a chat moves it to the Bin, with Undo. Bookmarked chats stay.") {
+                        LSSwitch("Delete chat when I close it", isOn: $deleteOnClose)
+                    }
                 }
-                LSRow("deleteChatOnClose", "× on a chat moves it to the Bin, with Undo. Bookmarked chats stay.") {
-                    LSSwitch("Delete chat when I close it", isOn: $deleteOnClose)
+                LSRow("saveScreenshots", "Screenshots you take also go to the Library.") {
+                    LSSwitch("Save screenshots", isOn: Binding(get: { saveShots }, set: { Settings.shared.setSaveScreenshots($0) }))
                 }
             }
             LSGroup("Library") {
@@ -394,6 +408,15 @@ struct LibrarySettingsView: View {
                     LSSwitch("Show previews", isOn: $previews)
                 }
             }
+            LSGroup(AppName.shown) {
+                LSAccent()
+                LSRow("launchAtLogin", "\(AppName.shown) starts when you log in to your Mac.") {
+                    LSSwitch("Open at login", isOn: Binding(get: { atLogin }, set: { on in
+                        if let problem = LoginItem.set(on) { tellLoginProblem(problem) }
+                        atLogin = LoginItem.isOn
+                    }))
+                }
+            }
         }
     }
 
@@ -402,9 +425,6 @@ struct LibrarySettingsView: View {
     private func usage() -> some View {
         let periods = LibraryUsage.periods(data.entries, now: data.now)
         let days = LibraryUsage.daily(data.entries, days: 14, now: data.now)
-        let monthStart = LibraryUsage.monthStart(data.now)
-        let split = LibraryUsage.split(data.entries, from: monthStart)
-        let local = LibraryUsage.localSavings(data.entries, from: monthStart)
         return VStack(alignment: .leading, spacing: 24) {
             LSBlock("Totals", note: "\(AppName.shown)'s own calls only. Cost is at API prices; a Claude plan does not bill per token.") {
                 HStack(alignment: .top, spacing: 12) {
@@ -418,31 +438,6 @@ struct LibrarySettingsView: View {
                 LSBarChart(days: days).padding(16).lsCard()
             }
             .modifier(LSMark("usageDays"))
-
-            LSBlock("This month: chats and upkeep", note: "Upkeep is naming, filing and sector descriptions.") {
-            VStack(alignment: .leading, spacing: 14) {
-                LSSplitBar(answers: split.answers.tokens, upkeep: split.housekeeping.tokens)
-                HStack(alignment: .top, spacing: 12) {
-                    LSSplitLegend(color: Theme.ink.color, title: "Your chats", totals: split.answers,
-                                  note: "\(split.answers.calls) answers")
-                    LSSplitLegend(color: Theme.inkTertiary.color, title: "Library upkeep", totals: split.housekeeping,
-                                  note: "\(split.housekeeping.calls) small calls")
-                }
-            }
-            .padding(16).lsCard()
-            }
-            .modifier(LSMark("usageSplit"))
-
-            if local.answers > 0 || local.saved > 0 {
-                LSGroup("Tokens saved") {
-                    if local.answers > 0 {
-                        LSRow(title: "Answered on this Mac", "By the Local mode of an older version.") { LSNumber("\(local.answers)") }
-                    }
-                    LSRow(title: "Estimated tokens saved", "An estimate: about \(local.percent)% of this month's answers.") {
-                        LSNumber(LibraryUsage.compact(local.saved))
-                    }
-                }
-            }
         }
     }
 
@@ -468,9 +463,6 @@ struct LibrarySettingsView: View {
                 LSRow("folder", data.folder.isEmpty ? "Chats and notes, as small JSON files." : abbreviated(data.folder)) {
                     LSButton("Reveal") { NSWorkspace.shared.open(Library.shared.directory) }
                 }
-                LSRow("openBin", "See and restore what you deleted.") {
-                    LSButton("Open Bin") { LibraryWindow.shared.show(mode: .bin) }
-                }
                 if confirmingBin {
                     LSRow(title: "Empty the Bin?", "\(binItems) \(binItems == 1 ? "item goes" : "items go") for good. This can't be undone.") {
                         HStack(spacing: 8) {
@@ -484,16 +476,17 @@ struct LibrarySettingsView: View {
                     }
                     .transition(.opacity)
                 } else {
-                    LSRow("emptyBin", binItems == 0 ? "The Bin is empty." : "Deletes it all for good (\(LibraryUsage.bytes(bin.bytes))).") {
-                        LSButton("Empty Bin…", enabled: binItems > 0) { withAnimation(smallSpring) { confirmingBin = true } }
+                    LSRow("openBin", binItems == 0 ? "The Bin is empty." : "\(binItems) \(binItems == 1 ? "item" : "items"), \(LibraryUsage.bytes(bin.bytes)). Restore them, or delete them for good.") {
+                        HStack(spacing: 8) {
+                            LSButton("Open") { LibraryWindow.shared.show(mode: .bin) }
+                            LSButton("Empty…", enabled: binItems > 0) { withAnimation(smallSpring) { confirmingBin = true } }
+                        }
                     }
                     .transition(.opacity)
                 }
             }
             LSGroup("Your data") {
-                LSRow("stored", "Chats, notes, screenshots and the Bin. A usage count holds none of your text.") { EmptyView() }
-                LSRow("leaves", "To Claude: what you highlight and the text around it, the app's name, what you type or attach, your Answers text, chats that get a name, and your screen when Screen Context is on. \(AppName.shown) has no server.") { EmptyView() }
-                LSRow("markdown", "Kept notes are also written to \(notes). Those files are yours.") { EmptyView() }
+                LSRow("leaves", "\(AppName.shown) has no server. Claude gets what you highlight and the text around it, what you type or attach, your Answers text, chats that get a name, and your screen unless you turn that off. The rest stays on this Mac. Kept notes are also in \(notes).") { EmptyView() }
                 LSRow("export", "Every chat and note, to a file you choose.") {
                     HStack(spacing: 8) {
                         LSButton("JSON…") { exportLibrary(zip: false) }
@@ -533,6 +526,13 @@ struct LibrarySettingsView: View {
             }
             .padding(.top, 16)
         }
+    }
+
+    private func tellLoginProblem(_ text: String) {
+        let a = NSAlert()
+        a.messageText = "Couldn't change Open at login"
+        a.informativeText = text
+        a.runModal()
     }
 
     private func abbreviated(_ path: String) -> String { (path as NSString).abbreviatingWithTildeInPath }
@@ -1040,46 +1040,6 @@ private struct LSBarChart: View {
     }
 }
 
-private struct LSSplitBar: View {
-    let answers: Int
-    let upkeep: Int
-    var body: some View {
-        GeometryReader { geo in
-            let total = max(1, answers + upkeep)
-            let gap: CGFloat = answers > 0 && upkeep > 0 ? 2 : 0
-            let usable = geo.size.width - gap
-            HStack(spacing: gap) {
-                if answers + upkeep == 0 {
-                    RoundedRectangle(cornerRadius: 2).fill(Theme.cardBorder.color)
-                } else {
-                    if answers > 0 { RoundedRectangle(cornerRadius: 2).fill(Theme.ink.color).frame(width: max(4, usable * CGFloat(answers) / CGFloat(total))) }
-                    if upkeep > 0 { RoundedRectangle(cornerRadius: 2).fill(Theme.inkTertiary.color) }
-                }
-            }
-        }
-        .frame(height: 10)
-    }
-}
-
-private struct LSSplitLegend: View {
-    let color: Color
-    let title: String
-    let totals: LibraryUsage.Totals
-    let note: String
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 6) {
-                RoundedRectangle(cornerRadius: 2).fill(color).frame(width: 8, height: 8)
-                Text(title).font(.geist(12, .medium)).foregroundStyle(Theme.ink.color)
-            }
-            Text("\(LibraryUsage.compact(totals.tokens)) tokens · \(LibraryUsage.dollars(totals.cost))")
-                .font(lsMono(12)).foregroundStyle(Theme.ink.color).contentTransition(.numericText())
-            Text(note).font(.geist(11)).foregroundStyle(Theme.inkTertiary.color)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
 // MARK: - Pictures
 
 extension LibrarySettingsView {
@@ -1164,7 +1124,7 @@ extension LibrarySettingsView {
                     .libraryLook(frost: false) // as in the window: the card's tint, dark in both modes
                     .background(Color(white: 0.16))
                     .environment(\.colorScheme, scheme)
-                let heights: [Section: CGFloat] = [.sectors: 700, .usage: 1100, .storage: 1100, .shortcuts: 1040]
+                let heights: [Section: CGFloat] = [.general: 1500, .sectors: 700, .usage: 800, .storage: 1100, .shortcuts: 1040]
                 let size = CGSize(width: 1000, height: heights[section] ?? 640)
                 var image: CGImage?
                 appearance.performAsCurrentDrawingAppearance {
@@ -1185,7 +1145,7 @@ extension LibrarySettingsView {
             // Inside the Library window: at its usual size and at its smallest (920 × 520), and "Find a setting" results.
             let usual = LibraryPanel.usual, smallest = CGSize(width: 920, height: 520)
             for (file, section, size, query) in [("general", Section.general, usual, ""), ("sectors", .sectors, usual, ""),
-                                                 ("storage", .storage, usual, ""), ("appearance", .appearance, usual, ""), ("answers", .rules, usual, ""),
+                                                 ("storage", .storage, usual, ""), ("answers", .rules, usual, ""),
                                                  ("shortcuts", .shortcuts, usual, ""), ("usage", .usage, usual, ""), ("min", .general, smallest, ""),
                                                  ("min-storage", .storage, smallest, ""), ("min-sectors", .sectors, smallest, ""),
                                                  ("search", .general, usual, "delete"), ("search-empty", .general, smallest, "zzqx")] {
@@ -1308,7 +1268,7 @@ private struct LSShortcuts: View {
                 }
                 ForEach(ShortcutScope.allCases.filter { !ShortcutCommand.inScope($0).isEmpty }, id: \.self) { scope in
                     LSGroup(scope.heading) {
-                        ForEach(ShortcutCommand.inScope(scope)) { command in row(command, proxy) }
+                        ForEach(ShortcutCommand.inScope(scope).filter(isListed)) { command in row(command, proxy) }
                         if scope == .global {
                             LSRow("doubleShift", "Adds a screenshot of your screen to the open chat, for your next question.") {
                                 LSSwitch("Tap Shift twice", isOn: Binding(get: { binds.doubleShift },
@@ -1343,6 +1303,11 @@ private struct LSShortcuts: View {
             .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in stopRecording() }
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in stopRecording() }
         }
+    }
+
+    /// The second search shortcut only matters once it was changed, or is in the way of another one.
+    private func isListed(_ command: ShortcutCommand) -> Bool {
+        command != .librarySearchAlt || binds.chord(command) != command.defaultChord || !binds.clash(of: command).isEmpty
     }
 
     private func row(_ command: ShortcutCommand, _ proxy: ScrollViewProxy) -> some View {
@@ -1531,61 +1496,29 @@ extension LibrarySettingsView {
 }
 
 
-// MARK: - Appearance
+// MARK: - Colour
 
-/// Light or dark, and one accent colour anywhere on the wheel.
-private struct LSAppearance: View {
+/// The accent colour, as a row of dots. (An older version had a slider; a colour chosen there stays until you pick a dot.)
+private struct LSAccent: View {
     @ObservedObject private var store = ThemeStore.shared
-    @State private var draft = ThemeStore.shared.choice
-    @State private var dragging = false
-    @Environment(\.colorScheme) private var scheme
-
-    private var modeBinding: Binding<String> {
-        Binding(get: { store.mode.rawValue }, set: { store.setMode(AppearanceMode(rawValue: $0) ?? .system) })
-    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 24) {
-            LSGroup("Theme") {
-                LSRow("mode", "For menus and alerts. The Library and the answer card stay dark.") {
-                    LSChoice(options: AppearanceMode.allCases.map { ($0.rawValue, $0.title) }, selection: modeBinding, width: 210)
-                }
-            }
-            LSGroup("Colour") {
-                LSRow("accent", "For links and highlights. Reset also puts Mode back to System.") {
-                    LSButton("Reset", enabled: store.choice != .music || store.mode != .system) {
-                        store.setAccent(.music); store.setMode(.system); draft = .music
-                    }
-                }
-                VStack(alignment: .leading, spacing: 18) {
-                    HStack(spacing: 10) {
-                        ForEach(AccentTheme.presets, id: \.name) { preset in swatch(preset.name, preset.theme) }
-                    }
-                    HueSlider(hue: Binding(get: { draft.hue ?? AccentTheme.limeHue },
-                                           set: { draft = AccentTheme(hue: $0) }),
-                              onCommit: { store.setAccent(draft) })
-                        .frame(height: 28)
-                    preview
-                }
-                .padding(16)
-                .frame(maxWidth: .infinity, alignment: .leading)
+        LSRow("accent", "For links and highlights.") {
+            HStack(spacing: 4) {
+                ForEach(AccentTheme.presets, id: \.name) { preset in swatch(preset.name, preset.theme) }
             }
         }
-        .onChange(of: store.revision) { _, _ in draft = store.choice }
     }
 
     private func swatch(_ name: String, _ theme: AccentTheme) -> some View {
-        let on = isSame(draft, theme)
-        return Button {
-            withAnimation(Motion.still ? nil : Motion.animation(Motion.snappy)) { draft = theme }
-            store.setAccent(theme)
-        } label: {
-            Circle().fill(Color(nsColor: theme.fill)).frame(width: 22, height: 22)
+        let on = isSame(store.choice, theme)
+        return Button { withAnimation(Motion.still ? nil : Motion.animation(Motion.snappy)) { store.setAccent(theme) } } label: {
+            Circle().fill(Color(nsColor: theme.fill)).frame(width: 18, height: 18)
                 .padding(3)
                 .overlay(Circle().strokeBorder(on ? Theme.ink.color : Color.clear, lineWidth: 2))
-                .scaleEffect(on ? 1.06 : 1)
+                .contentShape(Rectangle())
         }
-        .buttonStyle(.plain).help(name).accessibilityLabel(name)
+        .buttonStyle(LSPressStyle()).help(name).accessibilityLabel(name)
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 
@@ -1595,55 +1528,6 @@ private struct LSAppearance: View {
         case (nil, nil): return true
         case let (x?, y?): return abs(x - y) < 0.004
         default: return false
-        }
-    }
-
-    /// How the chosen colour looks in use: a link and a highlight.
-    private var preview: some View {
-        let dark = scheme == .dark
-        return HStack(spacing: 16) {
-            Text("A link in an answer").font(.geist(13, .medium)).foregroundStyle(Color(nsColor: draft.text(dark: dark)))
-            Text("Highlight").font(.geist(13))
-                .foregroundStyle(Theme.ink.color)
-                .padding(.horizontal, 6).padding(.vertical, 2)
-                .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(Color(nsColor: draft.wash(dark: dark))))
-            Spacer(minLength: 0)
-        }
-    }
-}
-
-/// A rainbow track with a knob. Updates as you drag; commits when you let go.
-private struct HueSlider: View {
-    @Binding var hue: Double
-    var onCommit: () -> Void
-
-    var body: some View {
-        GeometryReader { geo in
-            let w = geo.size.width, knob: CGFloat = 22
-            ZStack(alignment: .leading) {
-                Capsule()
-                    .fill(LinearGradient(colors: stride(from: 0.0, through: 1.0, by: 0.05).map { Color(hue: $0, saturation: 0.76, brightness: 1) },
-                                         startPoint: .leading, endPoint: .trailing))
-                    .frame(height: 12)
-                    .overlay(Capsule().strokeBorder(Theme.cardBorder.color, lineWidth: 1))
-                Circle().fill(Color(hue: hue, saturation: 0.76, brightness: 1))
-                    .frame(width: knob, height: knob)
-                    .overlay(Circle().strokeBorder(Color.white, lineWidth: 2.5))
-                    .shadow(color: .black.opacity(0.25), radius: 2, y: 1)
-                    .offset(x: CGFloat(hue) * (w - knob))
-            }
-            .frame(maxHeight: .infinity)
-            .contentShape(Rectangle())
-            .gesture(DragGesture(minimumDistance: 0)
-                .onChanged { v in hue = Double(min(max((v.location.x - knob / 2) / (w - knob), 0), 1)) }
-                .onEnded { _ in onCommit() })
-        }
-        .accessibilityElement()
-        .accessibilityLabel("Accent hue")
-        .accessibilityValue("\(Int(hue * 360)) degrees")
-        .accessibilityAdjustableAction { dir in
-            hue = min(max(hue + (dir == .increment ? 0.03 : -0.03), 0), 1)
-            onCommit()
         }
     }
 }

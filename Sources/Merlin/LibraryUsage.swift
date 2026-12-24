@@ -85,36 +85,6 @@ enum LibraryUsage {
         return out
     }
 
-    struct Split: Equatable {
-        var answers = Totals()
-        var housekeeping = Totals()
-        /// Housekeeping's share of all Merlin tokens, 0 to 100.
-        var housekeepingPercent: Int {
-            let all = answers.tokens + housekeeping.tokens
-            return all > 0 ? Int((Double(housekeeping.tokens) / Double(all) * 100).rounded()) : 0
-        }
-    }
-
-    /// Answers you asked for versus the Library's own upkeep (chat naming, sector filing, sector descriptions).
-    static func split(_ entries: [UsageLog.Entry], from start: Date = .distantPast) -> Split {
-        var s = Split()
-        for e in claudeEntries(entries) where e.time >= start {
-            if isHousekeeping(e.why) { s.housekeeping.add(e) } else { s.answers.add(e) }
-        }
-        return s
-    }
-
-    struct LocalSavings: Equatable {
-        var answers = 0
-        var saved = 0
-        var percent = 0
-    }
-
-    static func localSavings(_ entries: [UsageLog.Entry], from start: Date = .distantPast) -> LocalSavings {
-        let s = UsageLog.summarize(entries.filter { $0.time >= start })
-        return LocalSavings(answers: s.localAnswers, saved: s.saved, percent: s.savedPercent)
-    }
-
     // MARK: - Formatting
 
     /// 950 -> "950", 1,240 -> "1.2k", 3,400,000 -> "3.4M".

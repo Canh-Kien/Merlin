@@ -49,15 +49,6 @@ extension FeatureTests {
         check("settings: empty days are 0, old entries left out", days[11].tokens == 0 && days.map(\.tokens).reduce(0, +) == 3020)
         check("settings: no entries gives flat zeros", LibraryUsage.daily([], days: 14, now: now, calendar: cal).allSatisfy { $0.tokens == 0 })
 
-        let s = LibraryUsage.split(entries)
-        check("settings: split separates upkeep", s.housekeeping.tokens == 20 && s.housekeeping.calls == 1 && s.answers.calls == 4)
-        check("settings: upkeep percent", LibraryUsage.split(entries, from: at(4)).housekeepingPercent == 1)
-        check("settings: split of nothing", LibraryUsage.split([]).housekeepingPercent == 0)
-
-        let saved = LibraryUsage.localSavings([local, reask] + entries)
-        check("settings: local savings count answers and net out re-asks", saved.answers == 2 && saved.saved == 3200)
-        check("settings: savings percent", saved.percent == UsageLog.summarize([local, reask] + entries).savedPercent)
-
         check("settings: compact numbers", LibraryUsage.compact(0) == "0" && LibraryUsage.compact(950) == "950"
               && LibraryUsage.compact(1240) == "1.2k" && LibraryUsage.compact(12_400) == "12k"
               && LibraryUsage.compact(3_400_000) == "3.4M" && LibraryUsage.compact(2000) == "2k")
@@ -149,9 +140,9 @@ extension FeatureTests {
         check("find a setting: every entry belongs to a listed page", all.allSatisfy { reachable.contains($0.section) })
         check("find a setting: every entry is found by its own title", all.allSatisfy { e in SettingsIndex.search(e.title).contains(e) })
         func ids(_ q: String) -> [String] { SettingsIndex.search(q).map(\.id) }
-        check("find a setting: delete", Set(["deleteAll", "deleteChatOnClose", "emptyBin"]).isSubset(of: Set(ids("delete"))))
+        check("find a setting: delete", Set(["deleteAll", "deleteChatOnClose", "openBin"]).isSubset(of: Set(ids("delete"))))
         check("find a setting: colour and color", ids("colour").first == "accent" && ids("color").first == "accent")
-        check("find a setting: bin", ["binDays", "openBin", "emptyBin"].allSatisfy(ids("bin").contains))
+        check("find a setting: bin", ["binDays", "openBin"].allSatisfy(ids("bin").contains))
         check("find a setting: shortcut", SettingsIndex.search("shortcut").count > ShortcutCommand.all.count
               && SettingsIndex.search("shortcut").allSatisfy { $0.section == .shortcuts })
         check("find a setting: export", ids("export").first == "export")

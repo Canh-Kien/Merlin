@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import ServiceManagement
 
 enum ModelChoice: String, CaseIterable {
     case sonnet, haiku, opus
@@ -54,6 +55,35 @@ enum ScreenContext: String, CaseIterable {
         case .window: return "Just the App Window"
         case .off: return "Off"
         }
+    }
+}
+
+extension ScreenContext {
+    /// For a small button.
+    var short: String { switch self { case .smart: "Smart"; case .screen: "Screen"; case .window: "Window"; case .off: "Off" } }
+}
+
+/// Starting with the Mac.
+enum LoginItem {
+    static var isOn: Bool { SMAppService.mainApp.status == .enabled }
+    /// What went wrong, in words, or nil.
+    static func set(_ on: Bool) -> String? {
+        do { if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() } } catch { return error.localizedDescription }
+        return nil
+    }
+}
+
+extension Settings {
+    /// You chose what Claude sees of your screen. macOS asks for its permission here, the first time.
+    func pick(_ mode: ScreenContext) {
+        screenContext = mode
+        if mode != .off, !ScreenCapture.hasPermission { ScreenCapture.requestPermission() }
+    }
+
+    func setSaveScreenshots(_ on: Bool) {
+        saveScreenshots = on
+        // Turning it back on: pick up from now (screenshots taken while it was off aren't brought in).
+        if on { lastScreenshotScan = Date() }
     }
 }
 

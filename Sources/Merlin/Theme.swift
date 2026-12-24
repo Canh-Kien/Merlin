@@ -41,7 +41,7 @@ enum Theme {
     struct Token {
         private let lightProvider: () -> NSColor
         private let darkProvider: () -> NSColor
-        /// Read when asked (not stored), so the accent can follow Settings → Appearance.
+        /// Read when asked (not stored), so the accent can follow Settings → General.
         var light: NSColor { lightProvider() }
         var dark: NSColor { darkProvider() }
 
@@ -94,7 +94,7 @@ enum Theme {
     static let inkTertiary = token(0x62656B, 0xA4A7AD) // 4.5:1 on the card's see-through fields too
 
     // The accent: used rarely (focus ring, the live indicator, one primary button). Fills/marks only in light.
-    // All four follow the colour chosen in Settings → Appearance (lime unless changed).
+    // All four follow the colour chosen in Settings → General (lime unless changed).
     static let accent = Token(light: { ThemeStore.shared.accent.fill }, dark: { ThemeStore.shared.accent.fill })
     static let onAccent = Token(light: { ThemeStore.shared.accent.onFill }, dark: { ThemeStore.shared.accent.onFill })
     /// Accent as text / links.

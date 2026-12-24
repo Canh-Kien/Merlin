@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// Merlin's "done": no tick. An empty ring closes into a solid disc, the two beings settle in at its centre, and one ripple
-/// leaves the edge. Empty ring = not yet; solid disc with the mark = done. Still when motion is reduced.
+/// Picked or not. An empty ring closes into a solid disc with a tick, and one ripple leaves the edge. Still when motion is
+/// reduced.
 struct MerlinDoneBadge: View {
     var on: Bool
     var size: CGFloat = 16
@@ -21,9 +21,10 @@ struct MerlinDoneBadge: View {
             Circle().strokeBorder(Ink.outline, lineWidth: 1.2).opacity(lit ? 0 : 1)
             Circle().stroke(ink, lineWidth: 1.2).scaleEffect(rippleScale).opacity(rippleOpacity)
             Circle().fill(ink).scaleEffect(lit ? 1 : 0.15).opacity(lit ? 1 : 0)
-            BeingsShape()
-                .fill(mark, style: FillStyle(eoFill: true))
-                .frame(width: size * 0.62, height: size * 0.62)
+            // A plain tick: the logo is two blobs at this size.
+            TickShape()
+                .stroke(mark, style: StrokeStyle(lineWidth: max(1.4, size * 0.11), lineCap: .round, lineJoin: .round))
+                .frame(width: size * 0.46, height: size * 0.34)
                 .scaleEffect(lit ? 1 : 0.2)
                 .opacity(lit ? 1 : 0)
         }
@@ -58,5 +59,15 @@ struct MerlinSparkMark: View {
             .animation(Motion.still || Motion.reduceMotion ? nil : .spring(response: 0.4, dampingFraction: 0.66), value: appeared)
             .onAppear { DispatchQueue.main.async { appeared = true } }
             .accessibilityHidden(true)
+    }
+}
+
+private struct TickShape: Shape {
+    func path(in r: CGRect) -> Path {
+        var p = Path()
+        p.move(to: CGPoint(x: r.minX, y: r.midY + r.height * 0.05))
+        p.addLine(to: CGPoint(x: r.minX + r.width * 0.36, y: r.maxY))
+        p.addLine(to: CGPoint(x: r.maxX, y: r.minY))
+        return p
     }
 }

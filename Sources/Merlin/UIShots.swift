@@ -85,8 +85,8 @@ enum UIShots {
                 model.autoTitle = "Closures in Swift"
                 model.turns[model.turns.count - 1].failure = Internet.offMessage
                 model.onRetry = {}
-                shot("chat-12-failed", hostedSize: CGSize(width: model.width, height: 560),
-                     panel(mode, radius: AskPanelController.cornerRadius, AskView(model: model).frame(width: model.width, height: 560)))
+                shot("chat-12-failed", hostedSize: CGSize(width: model.width, height: 620),
+                     panel(mode, radius: AskPanelController.cornerRadius, AskView(model: model).frame(width: model.width, height: 620)))
                 let picking = chatModel(.empty)
                 picking.showsShelf = true
                 picking.learnMode = true

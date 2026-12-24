@@ -258,6 +258,7 @@ final class ScreenshotInbox {
         Settings.shared.lastScreenshotScan = Date()
         watch(Self.screenshotFolder())
         rescan(context: nil)
+        lookAtOldOnes()
         let t = Timer(timeInterval: 15, repeats: true) { [weak self] _ in self?.tick() }
         RunLoop.main.add(t, forMode: .common)
         timer = t
@@ -416,6 +417,7 @@ final class ScreenshotInbox {
         record.windowTitle = place.windowTitle
         record.source = source
         record.text = text
+        record.shows = OCR.things(in: image)
         record.width = rep.pixelsWide
         record.height = rep.pixelsHigh
         record.originalPath = originalPath
@@ -426,6 +428,20 @@ final class ScreenshotInbox {
             onKept?(kept)
         }
         return kept
+    }
+
+    /// Pictures an older version kept without looking at what they show: once, slowly, in the background.
+    func lookAtOldOnes() {
+        let old = library.screenshots.filter { $0.shows == nil }.map { ($0.id, library.imageURL(for: $0)) }
+        guard !old.isEmpty else { return }
+        queue.async { [weak self] in
+            var found: [UUID: [String]] = [:]
+            for (id, url) in old {
+                // One that can't be read stays as it is.
+                autoreleasepool { if let image = (try? Data(contentsOf: url)).flatMap(NSBitmapImageRep.init(data:))?.cgImage { found[id] = OCR.things(in: image) } }
+            }
+            DispatchQueue.main.async { self?.library.setShows(found) }
+        }
     }
 
     // MARK: Better labels

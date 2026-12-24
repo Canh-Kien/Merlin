@@ -37,7 +37,7 @@ Open it with Cmd+Shift+L.
 - Click a card to open it. Esc goes back. The arrow keys, Return and Delete work too.
 - Every chat is saved on your Mac, named and filed into a sector. You can turn this off.
 - The bookmark at the top of a chat keeps the newest answer in Notes, and keeps the chat at the top of the Library. Notes are also written as Markdown to `Documents/Merlin Notes`.
-- Screenshots you take (Cmd+Shift+3, 4, 5 or a snip) are saved. Your Mac reads their text and gives each one a title.
+- Screenshots you take (Cmd+Shift+3, 4, 5 or a snip) are saved. Your Mac reads their text and gives each one a title. Search finds their words, and also what they show: try "graph" or "map".
 - Re-label asks Claude Haiku for a better title. It sends the app name, the window title and the text, not the picture.
 - Deleted items wait in the Bin for 30 days.
 

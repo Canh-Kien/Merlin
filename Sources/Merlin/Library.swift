@@ -124,9 +124,25 @@ struct ChatRecord: Codable, Identifiable, Equatable {
     /// The first few words of the latest answer, for the list.
     var snippet: String {
         guard let last = turns.last(where: { !$0.answer.isEmpty }) else { return quote }
-        var plain = Answer.plainText(last.answer).replacingOccurrences(of: "\n", with: " ")
-        for mark in ["**", "__", "`", "• "] { plain = plain.replacingOccurrences(of: mark, with: "") }
-        return String(plain.prefix(140))
+        return Self.cardWords(Answer.plainText(last.answer))
+    }
+
+    /// The first words of a text on one line, with no Markdown signs: list items are parted by "·".
+    static func cardWords(_ text: String) -> String {
+        var out = ""
+        for line in text.split(separator: "\n") {
+            var words = line.trimmingCharacters(in: .whitespaces)
+            let isItem = words.range(of: #"^[-*+•]\s+"#, options: .regularExpression)
+            if let isItem { words.removeSubrange(isItem) }
+            words = words.replacingOccurrences(of: #"^(#{1,6}\s+|>\s*|```\w*$)"#, with: "", options: .regularExpression)
+            for mark in ["**", "__", "`"] { words = words.replacingOccurrences(of: mark, with: "") }
+            guard !words.isEmpty else { continue }
+            out += out.isEmpty ? words : (isItem == nil ? " " : " · ") + words
+            if out.count > 140 { break }
+        }
+        guard out.count > 140 else { return out }
+        let cut = out.prefix(139)
+        return (cut.lastIndex(of: " ").map { cut[..<$0] } ?? cut).trimmingCharacters(in: CharacterSet(charactersIn: " ·")) + "…"
     }
 
     /// Everything said, as plain text (for search and for copying out).
@@ -273,6 +289,8 @@ struct ScreenshotRecord: Codable, Identifiable, Equatable {
     var source: Source = .system
     /// The words found in the picture (clipped), for search.
     var text: String = ""
+    /// What it shows ("chart graph"), for search. Nil: not looked at yet (kept by an older version).
+    var shows: [String]?
     var width = 0
     var height = 0
     /// The file macOS saved, left exactly where it was (nothing is moved or deleted there).
@@ -368,7 +386,7 @@ struct BinItem: Codable, Identifiable, Equatable {
         case .chat: return [chat?.title, chat?.sector, chat?.quote, chat?.transcript].compactMap { $0 }.joined(separator: " ")
         case .note: return [note?.title, note?.sector, note?.quote, note?.question, note.map { Drawing.withoutPictures($0.body) }].compactMap { $0 }.joined(separator: " ")
         case .screenshot:
-            return [screenshot?.title, screenshot?.sector, screenshot?.app, screenshot?.windowTitle, screenshot?.text].compactMap { $0 }.joined(separator: " ")
+            return [screenshot?.title, screenshot?.sector, screenshot?.app, screenshot?.windowTitle, screenshot?.text, screenshot?.shows?.joined(separator: " ")].compactMap { $0 }.joined(separator: " ")
         }
     }
 }
@@ -724,11 +742,21 @@ final class Library {
         return all.map(\.id)
     }
 
+    /// What these pictures show, found later (see `ScreenshotInbox.lookAtOldOnes`).
+    func setShows(_ found: [UUID: [String]]) {
+        for (id, shows) in found {
+            guard let i = screenshots.firstIndex(where: { $0.id == id }) else { continue }
+            screenshots[i].shows = shows
+            write(screenshots[i], to: screenshotsDirectory.appendingPathComponent("\(id.uuidString).json"))
+        }
+        if !found.isEmpty { announce() }
+    }
+
     func search(screenshots query: String, sector: String? = nil) -> [ScreenshotRecord] {
         let terms = SearchTerms(query)
         return screenshots.filter { s in
             if let sector, s.sector != sector { return false }
-            return terms.matches(s.title + " " + s.sector + " " + s.app + " " + s.windowTitle + " " + s.text)
+            return terms.matches(s.title + " " + s.sector + " " + s.app + " " + s.windowTitle + " " + s.text + " " + (s.shows ?? []).joined(separator: " "))
         }
     }
 
