@@ -18,13 +18,16 @@ extension FeatureTests {
         let atEnd: Bool
         let quiet: Bool
         private var stopped = true
+        /// How long it takes to turn on, as earphones do.
+        private let slow: TimeInterval
         /// `file` nil: a quiet room. `atEnd`: it "gets unplugged" after the last word.
-        init(_ file: URL?, quiet: Bool = true, atEnd: Bool = false) { (self.file, self.quiet, self.atEnd) = (file, quiet, atEnd) }
+        init(_ file: URL?, quiet: Bool = true, atEnd: Bool = false, slow: TimeInterval = 0) { (self.file, self.quiet, self.atEnd, self.slow) = (file, quiet, atEnd, slow) }
 
-        func start(into run: SpeechRun, level: @escaping @Sendable (CGFloat) -> Void, ended: @escaping @Sendable () -> Void) throws {
+        func start(into run: SpeechRun, level: @escaping @Sendable (CGFloat) -> Void, ended: @escaping @Sendable () -> Void) async throws {
+            if slow > 0 { try? await Task.sleep(for: .seconds(slow)) }
             Self.on += 1
             stopped = false
-            guard let file else { return }
+            guard let file else { return atEnd ? ended() : () }
             let quiet = quiet, atEnd = atEnd
             // On a thread of its own, as from the real microphone.
             Thread.detachNewThread {
@@ -80,6 +83,21 @@ extension FeatureTests {
         guard (try? p.run()) != nil else { return nil }
         p.waitUntilExit()
         return p.terminationStatus == 0 ? url : nil
+    }
+
+    /// A piece of sound as macOS hands it over, and back again.
+    private static func soundPiece() -> Bool {
+        guard let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16000, channels: 1, interleaved: false),
+              let given = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 160) else { return false }
+        given.frameLength = 160
+        for i in 0..<160 { given.floatChannelData![0][i] = Float(i) / 160 }
+        var timing = CMSampleTimingInfo(duration: CMTime(value: 1, timescale: 16000), presentationTimeStamp: .zero, decodeTimeStamp: .invalid)
+        var sample: CMSampleBuffer?
+        CMSampleBufferCreate(allocator: nil, dataBuffer: nil, dataReady: false, makeDataReadyCallback: nil, refcon: nil, formatDescription: format.formatDescription,
+                             sampleCount: 160, sampleTimingEntryCount: 1, sampleTimingArray: &timing, sampleSizeEntryCount: 0, sampleSizeArray: nil, sampleBufferOut: &sample)
+        guard let sample, CMSampleBufferSetDataBufferFromAudioBufferList(sample, blockBufferAllocator: nil, blockBufferMemoryAllocator: nil, flags: 0,
+                                                                         bufferList: given.audioBufferList) == noErr, let back = Microphone.pcm(sample) else { return false }
+        return back.frameLength == 160 && back.format.sampleRate == 16000 && (0..<160).allSatisfy { back.floatChannelData![0][$0] == Float($0) / 160 }
     }
 
     @MainActor
@@ -190,6 +208,46 @@ extension FeatureTests {
         NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.screensDidSleepNotification, object: nil)
         pump(4) { voice.phase == .off }
         check("dictate: it goes off when the screen does", voice.phase == .off && FakeMic.on == 0)
+
+        // Quick clicks, and a microphone that is slow to turn on.
+        toggle(first)
+        pump { voice.phase == .listening }
+        toggle(first)
+        let settling = voice.phase == .finishing
+        toggle(first)
+        check("dictate: a click while the last words settle turns it on again", settling && voice.phase == .starting && first.dictating)
+        pump { voice.phase == .listening }
+        check("dictate: then one microphone is on, not two", voice.phase == .listening && FakeMic.on == 1)
+        voice.cancel(for: first)
+        voice.source.microphone = { FakeMic(nil, slow: 0.3) }
+        toggle(first)
+        pump(0.15) { false }
+        toggle(first)
+        check("dictate: a click while the microphone gets ready calls it off at once", voice.phase == .off && !first.dictating)
+        pump(0.6) { false }
+        check("dictate: and it does not stay on afterwards", FakeMic.on == 0 && voice.phase == .off)
+        toggle(first)
+        pump(0.15) { false }
+        NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.screensDidSleepNotification, object: nil)
+        check("dictate: a screen that goes off while the microphone gets ready calls it off", voice.phase == .off && !first.dictating)
+        pump(0.6) { false }
+        check("dictate: and it stays off", FakeMic.on == 0 && voice.phase == .off)
+        for _ in 0..<5 { toggle(first) }
+        pump(2) { voice.phase == .listening }
+        pump(0.6) { false }
+        check("dictate: five quick clicks leave one microphone on", voice.phase == .listening && FakeMic.on == 1)
+        voice.cancel(for: first)
+        first.draft = "Why"
+        toggle(first)
+        pump(0.15) { false }
+        first.draft = "Why does"
+        first.draftChanged()
+        pump { voice.phase == .listening }
+        check("dictate: words typed while a slow microphone gets ready are kept", voice.phase == .listening && first.draft == "Why does")
+        voice.cancel(for: first)
+        first.draft = ""
+        voice.source.microphone = { FakeMic(nil) }
+
         first.isStreaming = true
         toggle(first)
         first.draft = "typed early"
@@ -205,6 +263,11 @@ extension FeatureTests {
         pump(6) { voice.phase == .off }
         check("dictate: a quiet room turns it off", voice.phase == .off && FakeMic.on == 0)
         voice.source.quietLimit = 10
+        voice.source.microphone = { FakeMic(nil, atEnd: true) }
+        toggle(second)
+        pump { voice.phase == .listening || voice.phase == .finishing }
+        pump(4) { voice.phase == .off }
+        check("dictate: a microphone that stops while it turns on is not shown as listening", voice.phase == .off && FakeMic.on == 0)
         voice.source.microphone = { FakeMic(file, atEnd: true) }
         toggle(second)
         pump(10) { voice.phase == .off }
@@ -212,6 +275,10 @@ extension FeatureTests {
         check("dictate: a changed space or quote mark is no typing, a changed word is",
               Dictation.same("it's a  test ", "it’s a test") && !Dictation.same("it's a test", "it's a text") && Dictation.Source().quietLimit == 10)
         check("dictate: none of this was a problem", problems.isEmpty)
+        check("dictate: the Mac's own microphone in place of Bluetooth earphones, unless the lid is closed",
+              Microphone.prefersOwn(over: 0x626C_7565, lidOpen: true) && !Microphone.prefersOwn(over: 0x626C_7565, lidOpen: false)
+                && !Microphone.prefersOwn(over: 0x626C_746E, lidOpen: true) && !Microphone.prefersOwn(over: 0x7573_6220, lidOpen: true))
+        check("dictate: a piece of sound from the microphone arrives whole", soundPiece())
     }
 
     @MainActor

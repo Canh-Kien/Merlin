@@ -89,11 +89,11 @@ extension FeatureTests {
         }
         check("theme: the card's inks read on the card, its fields and selected rows\(cardBad)", cardOK)
 
-        let suite = UserDefaults(suiteName: "merlin.theme.test.\(UUID().uuidString)")!
+        let suite = MemoryDefaults()
         let store = ThemeStore(defaults: suite, appliesToApp: false)
         check("theme: a fresh store follows the music (cyan) and the system",
               store.choice == .music && hex(store.accent.fill) == 0x00E5FF && store.mode == .system)
-        let old = UserDefaults(suiteName: "merlin.theme.test.\(UUID().uuidString)")!
+        let old = MemoryDefaults()
         old.set(0.1028, forKey: "accentHue") // the orange saved before 2026-11-26
         check("theme: an old saved orange is not used (the accent follows the music)",
               hex(ThemeStore(defaults: old, appliesToApp: false).accent.fill) == 0x00E5FF && old.double(forKey: "accentHue") == 0.1028)

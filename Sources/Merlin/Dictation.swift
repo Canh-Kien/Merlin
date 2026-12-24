@@ -1,5 +1,7 @@
 import AVFoundation
 import Combine
+import CoreAudio
+import IOKit
 import Speech
 import SwiftUI
 
@@ -51,13 +53,16 @@ final class Dictation: ObservableObject {
     private var turn = 0
     /// The words that were in the box before, those that are settled, and those that may still change.
     private var before = "", settled = "", guess = ""
+    /// The microphone stopped by itself before it was quite on.
+    private var endedEarly = false
     /// What the box should say now. Anything else means that you typed.
     private var written = ""
     private var heardAt = Date(), startedAt = Date()
 
     /// A click on the button: start, or stop and keep the words. `problem` is told what went wrong, in the chat's own way.
     func toggle(for model: AskModel, problem: @escaping (Problem) -> Void) {
-        if owner === model, phase != .off { return finish() }
+        // While the last words settle the button shows "off" already, so a click then means "on again".
+        if owner === model, phase == .starting || phase == .listening { return finish() }
         cancel()
         turn += 1
         let mine = turn
@@ -91,26 +96,31 @@ final class Dictation: ObservableObject {
                 self.fail(mine, .failed, problem)
             }
             guard turn == mine, let owner else { return } // `cancel` has ended this run
-            (before, settled, guess) = (owner.draft, "", "") // now, with what you typed while it got ready
-            written = owner.draft
-            (heardAt, startedAt) = (Date(), Date())
+            (settled, guess, endedEarly) = ("", "", false)
+            startFrom(owner.draft)
+            // Before the microphone goes on, which can take seconds: a screen that is locked meanwhile calls it off.
+            away = AwayWatch { [weak self] in
+                if let self, self.turn == mine, self.phase != .finishing { self.finish() }
+            }
             let mic = source.microphone()
             self.mic = mic
-            try mic.start(into: run) { [weak self] loud in
+            try await mic.start(into: run) { [weak self] loud in
                 Task { @MainActor in
                     guard let self, self.turn == mine, self.phase == .listening else { return }
                     self.level = loud
                 }
             } ended: { [weak self] in
                 Task { @MainActor in
-                    guard let self, self.turn == mine, self.phase == .listening else { return }
-                    self.finish() // the microphone was unplugged or changed: keep what was said
+                    guard let self, self.turn == mine else { return }
+                    if self.phase == .starting { self.endedEarly = true } // seen to when the start is done
+                    if self.phase == .listening { self.finish() } // the microphone was unplugged: keep what was said
                 }
             }
+            guard turn == mine else { return mic.stop() } // called off while the microphone got ready
+            if settled.isEmpty, guess.isEmpty { startFrom(self.owner?.draft ?? "") } // with what you typed meanwhile
+            (heardAt, startedAt) = (Date(), Date())
             set(.listening)
-            away = AwayWatch { [weak self] in
-                if let self, self.turn == mine, self.phase == .listening { self.finish() }
-            }
+            if endedEarly { return finish() }
             watch = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated {
                     guard let self, self.phase == .listening else { return }
@@ -123,8 +133,11 @@ final class Dictation: ObservableObject {
         }
     }
 
+    private func startFrom(_ draft: String) { (before, written) = (draft, draft) }
+
     private func heard(_ words: String, final: Bool) {
         guard let owner else { return cancel() }
+        if phase == .starting, settled.isEmpty, guess.isEmpty { startFrom(owner.draft) }
         guard Self.same(owner.draft, written) else { return cancel() } // you typed: your words count
         heardAt = Date()
         if final { settled += words; guess = "" } else { guess = words }
@@ -244,58 +257,115 @@ final class AwayWatch {
 
 /// Where the sound comes from: the microphone, or a file in tests.
 protocol SoundSource: AnyObject {
-    /// `ended`: it stopped by itself.
-    func start(into run: SpeechRun, level: @escaping @Sendable (CGFloat) -> Void, ended: @escaping @Sendable () -> Void) throws
+    /// Returns when the sound comes in. `ended`: it stopped by itself.
+    func start(into run: SpeechRun, level: @escaping @Sendable (CGFloat) -> Void, ended: @escaping @Sendable () -> Void) async throws
+    /// No sound arrives after this, also when it is still starting.
     func stop()
 }
 
-/// The Mac's microphone. The engine exists only while it listens, so the orange dot in the menu bar goes out with it.
-/// Used on the main thread; only the sound itself arrives on another one.
-final class Microphone: SoundSource {
-    private var engine: AVAudioEngine?
-    private var observer: NSObjectProtocol?
-    /// The sound hardware changed and the engine was built again (earphones switch to another mode when their microphone
-    /// goes on, for example). Not without end.
-    private var restarts = 0
-    private static let mostRestarts = 5
+/// The Mac's microphone. It is open only while it listens, so the orange dot in the menu bar goes out with it.
+///
+/// Turning a microphone on or off can take macOS seconds (earphones that are in a call), so all of that is done on a queue of
+/// its own and never on the main thread. There is one queue for all: a new microphone starts only when the last one is off.
+final class Microphone: NSObject, SoundSource, AVCaptureAudioDataOutputSampleBufferDelegate, @unchecked Sendable {
+    private static let queue = DispatchQueue(label: "merlin.microphone", qos: .userInitiated)
+    private let sound = DispatchQueue(label: "merlin.microphone.sound", qos: .userInitiated)
+    private let lock = NSLock()
+    /// Guarded by `lock`.
+    private var stopped = false
+    private var isStopped: Bool { lock.withLock { stopped } }
+    /// Used on `queue`.
+    private var session: AVCaptureSession?
+    private var observers: [NSObjectProtocol] = []
+    /// Set before the sound starts, then used on `sound`.
+    private var run: SpeechRun?
+    private var level: (@Sendable (CGFloat) -> Void)?
+    private var loudest: CGFloat = 0, toldAt = ContinuousClock.now
 
-    func start(into run: SpeechRun, level: @escaping @Sendable (CGFloat) -> Void, ended: @escaping @Sendable () -> Void) throws {
-        let engine = AVAudioEngine()
-        let input = engine.inputNode
-        let format = input.outputFormat(forBus: 0)
-        guard format.sampleRate > 0, format.channelCount > 0 else { throw Dictation.Problem.noMicrophone } // a tap with such a format stops the app
-        input.installTap(onBus: 0, bufferSize: 2048, format: format) { buffer, _ in
-            run.hear(buffer)
-            level(SpeechRun.loudness(buffer))
-        }
-        self.engine = engine
-        observer = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil) { [weak self, weak engine] _ in
-            // Never inside the notification: the engine waits for it.
-            DispatchQueue.main.async {
-                guard let self, let engine, self.engine === engine else { return } // stopped, or built again already
-                self.release()
-                self.restarts += 1
-                guard self.restarts <= Self.mostRestarts, (try? self.start(into: run, level: level, ended: ended)) != nil else { return ended() }
-            }
-        }
-        engine.prepare()
-        do { try engine.start() } catch {
-            release()
-            throw error
+    func start(into run: SpeechRun, level: @escaping @Sendable (CGFloat) -> Void, ended: @escaping @Sendable () -> Void) async throws {
+        try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, Error>) in
+            Self.queue.async { done.resume(with: Result { try self.open(run, level, ended) }) }
         }
     }
 
-    func stop() { release() }
-
-    private func release() {
-        if let observer { NotificationCenter.default.removeObserver(observer) }
-        observer = nil
-        engine?.inputNode.removeTap(onBus: 0)
-        engine?.stop()
-        engine = nil
+    private func open(_ run: SpeechRun, _ level: @escaping @Sendable (CGFloat) -> Void, _ ended: @escaping @Sendable () -> Void) throws {
+        guard !isStopped else { return }
+        guard let device = Self.device() else { throw Dictation.Problem.noMicrophone }
+        let session = AVCaptureSession(), output = AVCaptureAudioDataOutput()
+        let input = try AVCaptureDeviceInput(device: device)
+        guard session.canAddInput(input), session.canAddOutput(output) else { throw Dictation.Problem.noMicrophone }
+        session.addInput(input)
+        session.addOutput(output)
+        output.audioSettings = [AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 16000, AVNumberOfChannelsKey: 1,
+                                AVLinearPCMBitDepthKey: 32, AVLinearPCMIsFloatKey: true, AVLinearPCMIsNonInterleaved: true]
+        (self.run, self.level) = (run, level)
+        output.setSampleBufferDelegate(self, queue: sound)
+        let center = NotificationCenter.default
+        observers = [center.addObserver(forName: AVCaptureSession.runtimeErrorNotification, object: session, queue: nil) { _ in ended() },
+                     center.addObserver(forName: AVCaptureDevice.wasDisconnectedNotification, object: device, queue: nil) { _ in ended() }]
+        self.session = session
+        guard !isStopped else { return close() }
+        session.startRunning()
+        if isStopped { return close() }
+        guard session.isRunning else {
+            close()
+            throw Dictation.Problem.failed
+        }
     }
 
-    deinit { release() }
+    func stop() {
+        lock.withLock { stopped = true }
+        Self.queue.async { self.close() }
+    }
+
+    private func close() {
+        observers.forEach(NotificationCenter.default.removeObserver)
+        observers = []
+        session?.stopRunning()
+        session = nil
+    }
+
+    func captureOutput(_ output: AVCaptureOutput, didOutput sample: CMSampleBuffer, from connection: AVCaptureConnection) {
+        guard !isStopped, let run, let buffer = Self.pcm(sample) else { return }
+        run.hear(buffer)
+        // The sound comes in very small pieces. The bars need to hear of it about 12 times a second, not 100.
+        loudest = max(loudest, SpeechRun.loudness(buffer))
+        guard ContinuousClock.now - toldAt > .milliseconds(80) else { return }
+        level?(loudest)
+        (loudest, toldAt) = (0, .now)
+    }
+
+    static func pcm(_ sample: CMSampleBuffer) -> AVAudioPCMBuffer? {
+        let frames = CMSampleBufferGetNumSamples(sample)
+        guard frames > 0, let description = CMSampleBufferGetFormatDescription(sample),
+              let out = AVAudioPCMBuffer(pcmFormat: AVAudioFormat(cmAudioFormatDescription: description), frameCapacity: AVAudioFrameCount(frames)) else { return nil }
+        out.frameLength = AVAudioFrameCount(frames)
+        guard CMSampleBufferCopyPCMDataIntoAudioBufferList(sample, at: 0, frameCount: Int32(frames), into: out.mutableAudioBufferList) == noErr else { return nil }
+        return out
+    }
+
+    // MARK: Which microphone
+
+    /// The one chosen in macOS. In place of Bluetooth earphones: the Mac's own, if there is one and the lid is open. Earphones
+    /// need up to 3 seconds to turn their microphone on, and what you listen to sounds like a phone call meanwhile.
+    private static func device() -> AVCaptureDevice? {
+        guard let chosen = AVCaptureDevice.default(for: .audio) else { return nil }
+        guard prefersOwn(over: chosen.transportType, lidOpen: lidOpen()) else { return chosen }
+        let all = AVCaptureDevice.DiscoverySession(deviceTypes: [.microphone], mediaType: .audio, position: .unspecified).devices
+        return all.first { $0.transportType == Int32(bitPattern: kAudioDeviceTransportTypeBuiltIn) } ?? chosen
+    }
+
+    static func prefersOwn(over transport: Int32, lidOpen: Bool) -> Bool {
+        lidOpen && [kAudioDeviceTransportTypeBluetooth, kAudioDeviceTransportTypeBluetoothLE].contains(UInt32(bitPattern: transport))
+    }
+
+    /// A closed MacBook's own microphone hears nothing. A Mac without a lid counts as open.
+    private static func lidOpen() -> Bool {
+        let power = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPMrootDomain"))
+        guard power != 0 else { return true }
+        defer { IOObjectRelease(power) }
+        return IORegistryEntryCreateCFProperty(power, "AppleClamshellState" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? Bool != true
+    }
 }
 
 /// One stretch of listening: sound goes in, words come out.
@@ -395,23 +465,27 @@ struct DictateButton: View {
 
     var body: some View {
         Button(action: action) {
+            // The bars and the pill are always there and only fade. If they came and went, quick clicks would lay an old pair
+            // that still fades out over the new one.
             HStack(spacing: 7) {
                 Image(systemName: on ? "mic.fill" : "mic").font(.system(size: 13.5, weight: .medium))
                     .foregroundStyle(on ? Self.dark : Theme.inkSecondary.color)
-                if on {
-                    HStack(spacing: 4.5) {
-                        ForEach(0..<5, id: \.self) { Capsule().fill(Self.dark).frame(width: 2.5, height: height($0)) }
-                    }
-                    .animation(Motion.animation(.easeOut(duration: 0.12)), value: recent)
-                    .transition(.opacity)
+                    .frame(width: 14)
+                HStack(spacing: 4.5) {
+                    ForEach(0..<5, id: \.self) { Capsule().fill(Self.dark).frame(width: 2.5, height: height($0)) }
                 }
+                .animation(Motion.animation(.easeOut(duration: 0.12)), value: recent)
+                .opacity(on ? 1 : 0)
             }
-            .frame(width: on ? 74 : 28, height: 28)
-            .background { if on { Capsule().fill(Self.yellow).transition(.opacity) } }
+            .fixedSize()
+            .padding(.leading, on ? 11 : 7)
+            .frame(width: on ? 74 : 28, height: 28, alignment: .leading)
+            .background(Capsule().fill(Self.yellow).opacity(on ? 1 : 0))
+            .clipShape(Capsule())
             .contentShape(Capsule())
         }
         .buttonStyle(PressStyle(scale: on ? 0.97 : 0.92))
-        .onChange(of: level) { _, now in recent = [now] + recent.prefix(2) }
+        .onChange(of: level) { _, now in recent = on ? [now] + recent.prefix(2) : [] }
         .help(on ? "Stop listening. Your words stay in the box." : "Dictate: speak your question. The sound stays on this Mac.")
         .accessibilityLabel("Dictate")
         .accessibilityValue(on ? "Listening" : "Off")

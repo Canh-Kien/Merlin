@@ -527,9 +527,12 @@ struct AskView: View {
     private var hasSource: Bool { model.snipImage != nil || !model.selection.isBlank || model.turns.contains { !$0.added.isEmpty } }
     private var column: ReadingColumn { ReadingColumn(on: isWide, width: side?.column ?? Self.columnWidth) }
 
+    /// What the panel on the right takes from the messages.
+    private var besideWidth: CGFloat { side.map { space.edge - 14 + $0.panel + SideSpace.gap } ?? 0 }
+
     var body: some View {
         VStack(alignment: .leading, spacing: isWide ? 16 : 10) {
-            header.padding(.horizontal, isWide ? space.edge - 14 : 0) // in a narrower chat it lines up with the text below
+            header
             VStack(alignment: .leading, spacing: isWide ? 16 : 12) {
                 if side == nil { sourceRow.modifier(column) } // else the panel on the right shows it whole
                 if !model.turns.isEmpty {
@@ -552,7 +555,7 @@ struct AskView: View {
                 }
             }
             // The panel lies beside the messages, so they stay the same views (and keep the cursor) when it comes and goes.
-            .padding(.trailing, side.map { space.edge - 14 + $0.panel + SideSpace.gap } ?? 0)
+            .padding(.trailing, besideWidth)
         }
         .overlay { if isWide { beside.transition(.opacity) } }
         .padding(.horizontal, 14)
@@ -669,26 +672,40 @@ struct AskView: View {
     }
 
     private var header: some View {
-        HStack(alignment: .center, spacing: space.gap) {
-            // The mark and the chat's name. Not clickable, so this part of the header drags the chat.
-            HStack(spacing: 9) {
-                BeingsMark(size: 22 * space.type, still: true) // the name plate: the one beside the answer does the acting
-                Text(model.autoTitle ?? AppName.shown)
-                    .font(.geist(14 * space.type, .semibold))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .contentTransition(.opacity)
-                    .animation(Motion.animation(Motion.small), value: model.autoTitle)
+        // On the full screen the name stands over the messages: its mark over the answers' marks, its words over their words.
+        // The buttons stay at the window's edge. In a narrower chat both are in one row.
+        ZStack(alignment: .trailing) {
+            if isWide {
+                namePlate.modifier(column).padding(.trailing, besideWidth)
+                headerPills.padding(.trailing, space.edge - 14)
+            } else {
+                HStack(alignment: .center, spacing: space.gap) {
+                    namePlate
+                    Spacer(minLength: 0)
+                    headerPills
+                }
             }
-            .allowsHitTesting(false)
-            Spacer(minLength: 0)
-            headerPills
         }
         // Empty header space: a double-click fills the screen (the controls above it keep their own clicks).
         // A plain button, not a tap gesture: the window replays a header click to the view (see `ChatPanel.sendEvent`),
         // and a button answers a replayed click where a tap gesture does not.
         .background(Button(action: { model.onHeaderTap?() }) { Color.clear.contentShape(Rectangle()) }
             .buttonStyle(.plain).focusable(false).accessibilityHidden(true))
+    }
+
+    /// The mark and the chat's name. Not clickable, so this part of the header drags the chat.
+    private var namePlate: some View {
+        HStack(spacing: isWide ? 0 : 9) {
+            BeingsMark(size: 22 * space.type, still: true) // the name plate: the one beside the answer does the acting
+                .frame(width: isWide ? TurnView.indent(roomy: true) : nil, alignment: .leading)
+            Text(model.autoTitle ?? AppName.shown)
+                .font(.geist(14 * space.type, .semibold))
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .contentTransition(.opacity)
+                .animation(Motion.animation(Motion.small), value: model.autoTitle)
+        }
+        .allowsHitTesting(false)
     }
 
     private var headerPills: some View {
