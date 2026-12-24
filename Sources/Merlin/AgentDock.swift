@@ -166,11 +166,23 @@ final class AgentDock {
         return agent
     }
 
+    /// Words in a chat's own answer were highlighted; that chat goes away; is a box about its words open?
+    var onHighlight: ((_ chat: AskPanelController, _ part: String, _ start: NSPoint, _ end: NSPoint) -> Void)?
+    var onPutAway: ((AskPanelController) -> Void)?
+    var isAskedAbout: ((AskPanelController) -> Bool)?
+
     private func wire(_ agent: AskPanelController, iconFrame: NSRect) {
         agent.onMinimizeRequest = { [weak self, weak agent] in
             if let agent { self?.minimize(agent) }
         }
         agent.onUpdate = { [weak self] in self?.syncDock() }
+        agent.onHighlight = { [weak self, weak agent] part, start, end in
+            if let agent { self?.onHighlight?(agent, part, start, end) }
+        }
+        agent.onPutAway = { [weak self, weak agent] in
+            if let agent { self?.onPutAway?(agent) }
+        }
+        agent.isAskedAbout = { [weak self, weak agent] in agent.map { self?.isAskedAbout?($0) == true } ?? false }
         agent.onClosed = { [weak self, weak agent] in
             if let agent { self?.remove(agent) }
         }

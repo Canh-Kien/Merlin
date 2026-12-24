@@ -101,13 +101,72 @@ enum FeatureTests {
         // 2. LaTeX SwiftMath lacks: mapped, and a fallback is always readable.
         let failing = symbolSamples.filter { MathRender.render($0, size: 18, display: true, dark: false).image == nil }
         check("symbols: every common command typesets (\(failing.isEmpty ? "all" : "failing: " + failing.joined(separator: " | ")))", failing.isEmpty)
-        check("symbols: \\checkmark comes out of the equation and shows as a ✓ after it",
-              MathRender.prepared(#"3 - 12 + 9 = 0 \checkmark"#) == ("3 - 12 + 9 = 0", " ✓")
-              && MathRender.render(#"3 - 12 + 9 = 0 \checkmark"#, size: 15, display: false, dark: false).after == " ✓")
-        check("symbols: \\dfrac, \\tfrac, \\implies, \\therefore, \\because and \\boxed are rewritten",
-              MathRender.prepared(#"\dfrac{1}{2} \tfrac{1}{3} \implies \boxed{x}"#).latex == #"\frac{1}{2} \frac{1}{3} \Longrightarrow x"#
-              && MathRender.prepared(#"\therefore x"#).latex == #"\text{therefore }x"#
-              && MathRender.prepared(#"\because x"#).latex == #"\text{because }x"#)
+        func ready(_ latex: String) -> String { MathRender.prepared(latex).latex }
+        func draws(_ latex: String) -> Bool { MathRender.render(latex, size: 15, display: false, dark: true).image != nil }
+        let sheet = MathSheet.failing()
+        check("symbols: the whole sheet typesets, but for words the maths font can't write (\(sheet.joined(separator: " | ")))", sheet == [#"\text{价格} = 5"#])
+        check("symbols: a check mark stands in the equation", ready(#"3 - 12 + 9 = 0 \checkmark"#).hasSuffix(#"\checkmark"#) && draws(#"3 - 12 + 9 = 0 \checkmark"#))
+        check("symbols: \\dfrac, \\tfrac, \\implies and \\boxed are rewritten",
+              ready(#"\dfrac{1}{2} \tfrac{1}{3} \implies \boxed{x}"#) == #"\frac{1}{2} \frac{1}{3} \Longrightarrow {x}"#)
+        check("symbols: a sign typed as itself is never left out", ready("x ≥ 3") == #"x {\geq} 3"# && ready("θ = 30°") == #"{\theta} = 30{\degree}"# && ready("x² + 10⁻³") == "x^{2} + 10^{-3}" && ready("v₀") == "v_{0}"
+              && ready("√(x+1) + √2") == #"\sqrt{x+1} + \sqrt{2}"#)
+        check("symbols: 50% and £5 keep their signs", ready("50%") == #"50\%"# && draws("£5") && !ready("£5").contains("£"))
+        check("symbols: words keep their hyphen and spaces", ready(#"\text{long-run cost}"#) == #"\text{long{\texthyphen}run cost}"# && ready(#"\textbf{a b}"#) == #"\textbf{a\ b}"#)
+        check("symbols: an isotope after an arrow stands before its own letter", ready(#"\to ^{14}_{7}N"#) == #"\to {}^{14}_{7}N"# && ready("x^2_1") == "x^2_1" && ready("x^+_1") == "x^+_1" && ready(#"^{14}C"#) == "{}^{14}C")
+        check("symbols: chemistry", ready(#"\ce{2H2O}"#) == #"2\,\mathrm{H}_{2}\mathrm{O}"# && ready(#"\ce{SO4^2-}"#) == #"\mathrm{SO}_{4}^{2-}"# && ready(#"\ce{H+}"#) == #"\mathrm{H}^{+}"#
+              && ready(#"\ce{Fe(OH)3}"#) == #"\mathrm{Fe}(\mathrm{OH})_{3}"#)
+        for (typed, wanted) in [
+            // Charges before a state sign, and a bond that is none.
+            (#"\ce{Ag+(aq) + Cl-(aq) -> AgCl(s)}"#, #"\mathrm{Ag}^{+}(\mathrm{aq})+\mathrm{Cl}^{-}(\mathrm{aq})"#), (#"\ce{H+/H2}"#, #"\mathrm{H}^{+}/\mathrm{H}_{2}"#), (#"\ce{CH3-(CH2)4}"#, #"\mathrm{CH}_{3}\text{\texthyphen}(\mathrm{CH}_{2})_{4}"#),
+            (#"\ce{conc. H2SO4}"#, #"\mathrm{conc}.\ \mathrm{H}_{2}\mathrm{SO}_{4}"#), (#"\ce{Cl.}"#, #"\mathrm{Cl}^{\bullet}"#),
+            // Never the opposite of what was written.
+            (#"a \not\implies b"#, #"a \nRightarrow  b"#), (#"a \not\iff b"#, #"a \nLeftrightarrow  b"#), (#"a \not\propto b"#, #"a \text{ not }\propto b"#),
+            (#"\begin{gather*} \begin{pmatrix} 1 & 2 \\ 3 & 4 \end{pmatrix} \end{gather*}"#, "1 & 2"),
+            // Quantities.
+            (#"\pu{1.5 mol}"#, #"\mathrm{1.5\,mol}"#), (#"\pu{-285.8 kJ mol^-1}"#, #"\mathrm{-285.8\,kJ\,mol^{-1}}"#), (#"\pu{8.31 J K-1 mol-1}"#, #"\mathrm{8.31\,J\,K^{-1}\,mol^{-1}}"#), (#"\pu{1.5e-3 m3}"#, #"\mathrm{1.5\times 10^{-3}\,m^{3}}"#),
+            (#"\SI{101000}{\newton\per\square\metre}"#, #"101000\,\mathrm{N/m^{2}}"#), (#"\unit{\cubic\centi\metre}"#, #"\mathrm{cm^{3}}"#), (#"\unit{m\,s^{-1}}"#, #"\mathrm{m\,s^{-1}}"#), (#"\unit{kg.m^{2}}"#, #"\mathrm{kg\,m^{2}}"#),
+            // A colour ends with its group.
+            (#"\sqrt{\color{red} x} + 1"#, #"\sqrt{\color{#FF6F61}{x}} + 1"#), (#"\frac{\color{red} 2x}{3}"#, #"\frac{\color{#FF6F61}{2x}}{3}"#), (#"\color{red} x + 1"#, #"\color{#FF6F61}{x + 1}"#),
+        ] { check("symbols: \(typed)", ready(typed).contains(wanted) && draws(typed)); if !ready(typed).contains(wanted) { print("     got \(ready(typed))") } }
+        check("symbols: a function with an unknown name keeps it", !ready(#"\cosec{x}"#).contains("cosec{") && draws(#"\cosec{x} = \frac{1}{\sin x}"#) && draws(#"\dddot{x} + \arsinh{x}"#)
+              && MathFix.without("mystery", in: #"\mystery{x}"#) == #"\mathrm{mystery}\,{x}"# && MathFix.without("mathclap", in: #"\mathclap{x}"#) == "{x}")
+        // Nested deeper than the typesetter can go, with braces or without: shown as words.
+        let chains = [(#"\sqrt "#, ""), (#"\vec "#, ""), (#"\mathbf "#, ""), (#"\frac1"#, ""), ("1\\over ", ""), (#"\sqrt[3]"#, ""), (#"\sqrt["#, "]{2}"), ("{", "}"), ("x^{", "}"), (#"\frac{"#, "}{2}"), (#"\left("#, #"\right)"#), (#"\begin{matrix}"#, #"\end{matrix}"#), (#"\color{red}"#, ""), (#"\sqrt[^]"#, ""), (#"\sqrt[\vec]"#, ""), (#"\left(^\right)"#, #"\right)"#), (#"\left(\sqrt\right)"#, #"\right)"#), (#"\left。("#, #"\right。)"#)]
+        let through = chains.filter { open, close in [60, 200, 6000 / (open.utf8.count + close.utf8.count + 1)].contains { MathRender.render(String(repeating: open, count: $0) + "x" + String(repeating: close, count: $0), size: 15, display: true, dark: true).image != nil } }
+        let worded = Date()
+        for (open, close) in chains { for n in [200, 6000 / (open.utf8.count + close.utf8.count + 1)] { _ = MathRender.fallbackText(String(repeating: open, count: n) + "x" + String(repeating: close, count: n)) } }
+        let took = Int(Date().timeIntervalSince(worded) * 1000)
+        check("symbols: …and its words are ready in time (\(took) ms for \(chains.count * 2))", took < 6000)
+        check("symbols: too deep an equation is shown as words (\(through.isEmpty ? "all" : through.map(\.0).joined(separator: " | ")))", through.isEmpty)
+        check("symbols: a line break inside a group doesn't stop the app", [#"\begin{aligned} x &= \frac{a \\ b}{c} \\ y &= 2 \\ z &= 3 \end{aligned}"#, #"\begin{cases} \text{a \\ b} & x > 0 \\ 1 & x < 0 \end{cases}"#, #"a \\ {b \\ c} \\ d"#, #"a \\ x^\\ b \\ c"#].allSatisfy(draws)
+              && [#"\begin{matrix} { \begin{matrix} {a \end{matrix} \\ b \\ c \\ d } \\ e \end{matrix}"#, #"\begin{matrix} { a & b \\ c \\ d } \\ e \end{matrix}"#].allSatisfy { !draws($0) }
+              && MathDepth(#"\begin{matrix} 1 & 2 \\ 3 & 4 \end{matrix} \\ x"#).latex == #"\begin{matrix} 1 & 2 \\ 3 & 4 \end{matrix} \\ x"#)
+        let flat = [String(repeating: "x^2 + ", count: 300), String(repeating: #"\frac12 + "#, count: 300), String(repeating: #"\sqrt x \vec{a} [0, 1] "#, count: 100), String(repeating: #"\left(x\right) \left|y\right| "#, count: 100), String(repeating: #"\mathrm{m} \frac{a}{b} \begin{matrix} 1 & 2 \end{matrix}"#, count: 50)]
+        check("symbols: a long one that is not deep is drawn (depths \(flat.map { MathDepth($0).depth }))", flat.allSatisfy { MathDepth($0).depth < 5 })
+        let list = "1. $2x+3=7$\n2. $2x=4$\n3. $x=2$", one = NSRange(location: 0, length: 1)
+        check("part: the right one of lines that look alike", AnswerPart.words("\u{FFFC}", one, answers: [list], place: (2, 3)) == "$x=2$" && AnswerPart.words("\u{FFFC}", one, answers: [list, "So $y$.\n\n$z$"], place: (3, 4)) == "$z$")
+        check("part: never a wrong equation when it isn't clear", AnswerPart.words("\u{FFFC}", one, answers: [list]) == "(formula)" && AnswerPart.words("\u{FFFC}", one, answers: [list], place: (0, 2)) == "(formula)")
+        check("part: a bar inside a table's equation", AnswerPart.words("\u{FFFC}", one, answers: ["| Name | Sign |\n|---|---|\n| Given | $P(A|B)$ |"]) == "$P(A|B)$")
+        check("part: a long one says that it goes on", AnswerPart.words(String(repeating: "a", count: 5000), NSRange(location: 0, length: 5000), answers: [])?.hasSuffix("a…") == true)
+        check("symbols: aligned lines with one column or three still typeset", draws(#"\begin{align*} x = 1 \\ y = 2 \end{align*}"#) && draws(#"\begin{aligned} a &= b & c &= d \\ e &= f \end{aligned}"#) && draws(#"\begin{cases} x = 1 \\ y = 2 \end{cases}"#)
+              && draws(#"\begin{cases} \begin{pmatrix} 1 & 2 \\ 3 & 4 \end{pmatrix} & x > 0 \\ 0 & x \le 0 \end{cases}"#))
+        check("symbols: one unknown command doesn't spoil the rest", draws(#"\left(\mystery\right) + \begin{pmatrix} \unknown & 1 \\ \mystery{x} & 2 \end{pmatrix}"#) && draws(#"\mystery{x} + \unknown + 1"#))
+        let odd = [#"\"#, #"\ce"#, #"\ce{"#, #"\begin{"#, #"\begin{aligned}"#, #"\end{x}"#, #"\left"#, #"\text"#, #"\frac"#, "^", "_", "x^", #"\not"#, #"\overset{a}"#, #"\color{red"#, "√", "√(", #"\ce{->[}"#, #"\tag"#, "{", "}", "&", #"\\"#, #"\sqrt["#, String(repeating: "{", count: 300), String(repeating: #"\text{"#, count: 60), String(repeating: "^", count: 50)]
+        let begin = Date()
+        for item in odd { _ = MathRender.render(item, size: 15, display: false, dark: true); _ = MathRender.fallbackText(item) }
+        // …nor one nested without end, nor a coloured fraction, nor any mix of pieces.
+        for (open, close) in [(#"\begin{equation}"#, #"\end{equation}"#), (#"\boxed{"#, "}"), (#"\ce{{"#, "}}"), (#"\begin{aligned}"#, #"\end{aligned}"#), (#"\frac{"#, "}{2}"), (#"\left("#, #"\right)"#)] {
+            _ = MathRender.render(String(repeating: open, count: 60) + "x" + String(repeating: close, count: 60), size: 15, display: true, dark: true)
+        }
+        check("symbols: half an equation, or a very deep one, never crashes or hangs", Date().timeIntervalSince(begin) < 3)
+        check("symbols: a struck-out or coloured fraction is drawn", draws(#"x = \cancel{\frac{a}{b}}"#) && draws(#"x + \color{red}{\sqrt{2}}"#) && draws(#"\textcolor{blue}{x^2} + 1"#))
+        #if !DEBUG // (the typesetter's own asserts stop a debug build at the first odd one)
+        let short = MathDepth.undercounted(patterns: 4000)
+        check("symbols: the depth counter never counts less than the typesetter goes (\(short.read) read; \(short.found.isEmpty ? "none" : short.found.prefix(8).joined(separator: "  |  ")))", short.found.isEmpty && short.read > 3000)
+        let mixed = Date()
+        for (i, mix) in MathSheet.mixes(4000).enumerated() { _ = MathRender.render(mix, size: 15, display: i % 2 == 0, dark: true) }
+        check("symbols: 4000 random mixes of pieces do no harm (\(Int(Date().timeIntervalSince(mixed) * 1000)) ms)", true)
+        #endif
         check("symbols: plain maths without a backslash is left alone", MathRender.prepared("x^2 + 1") == ("x^2 + 1", ""))
         func shown(_ latex: String) -> String { String(MarkdownText.inline(MathRender.fallbackText(latex)).characters) }
         let broken = [#"\frac{"#, #"x = \unknowncmd{y} + \surd"#, #"3(1)^2 - 12 = 0 \checkmark"#, #"\begin{array}{cc} a & b \end{array}"#]

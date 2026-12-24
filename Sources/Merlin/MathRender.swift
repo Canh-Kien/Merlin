@@ -70,30 +70,19 @@ enum MathRender {
         }
     }
 
-    /// Commands models write that SwiftMath doesn't know, rewritten to ones it draws (checked with --livecheck only=symbols).
-    static let substitutes: [(pattern: String, with: String)] = [
-        (#"\\[dt]frac(?![A-Za-z])"#, #"\\frac"#),
-        (#"\\implies(?![A-Za-z])"#, #"\\Longrightarrow"#),
-        // The maths font has no ∴ or ∵ (SwiftMath silently leaves out a glyph it lacks), so they are spelled out.
-        (#"\\therefore(?![A-Za-z])\s*"#, #"\\text{therefore }"#),
-        (#"\\because(?![A-Za-z])\s*"#, #"\\text{because }"#),
-        (#"\\boxed\{([^{}]*)\}"#, "$1"),
-    ]
-
-    /// \checkmark has no glyph in the maths font either: it is taken out and a ✓ is shown after the equation as text.
-    private static let checkmark = #"\s*\\checkmark(?![A-Za-z])"#
-
-    /// The LaTeX as SwiftMath gets it (`substitutes` applied, check marks out), and the text to show after it.
-    static func prepared(_ latex: String) -> (latex: String, after: String) {
-        guard latex.contains("\\") else { return (latex, "") }
-        var s = substitutes.reduce(latex) { $0.replacingOccurrences(of: $1.pattern, with: $1.with, options: .regularExpression) }
-        var after = ""
-        if s.range(of: checkmark, options: .regularExpression) != nil {
-            s = s.replacingOccurrences(of: checkmark, with: "", options: .regularExpression)
-            after = " ✓"
-        }
-        return (s, after)
+    /// The LaTeX as SwiftMath gets it, and the text to show after it (see `MathFix`).
+    static func prepared(_ latex: String, display: Bool = true) -> (latex: String, after: String) {
+        lock.lock(); defer { lock.unlock() }
+        return MathFix.prepare(latex, display: display)
     }
+
+    private static func sign(_ command: String) -> String {
+        lock.lock(); defer { lock.unlock() }
+        return MathFix.plain(command) ?? ""
+    }
+
+    /// The typesetter's table of signs is shared and grows while equations are read: one equation at a time.
+    private static let lock = NSRecursiveLock()
 
     /// What is shown when an equation can't be typeset: readable plain maths through MathPretty, never a raw \command.
     /// (MarkdownText.inline prettifies it again on the way to the screen; that second pass changes nothing.)
@@ -106,7 +95,9 @@ enum MathRender {
         s = s.replacingOccurrences(of: #"\s*&\s*"#, with: ", ", options: .regularExpression)            // cases: "1 & x > 0"
         s = MathPretty.prettify(s)
         // Anything MathPretty doesn't know: the command name goes, what it applied to stays.
-        s = s.replacingOccurrences(of: #"\\[A-Za-z]+\*?"#, with: "", options: .regularExpression)
+        while let r = s.range(of: #"\\[A-Za-z]+\*?"#, options: .regularExpression) {
+            s.replaceSubrange(r, with: sign(String(s[r].dropFirst())))
+        }
         s = s.replacingOccurrences(of: #"\\(.)"#, with: "$1", options: .regularExpression)
         s = s.replacingOccurrences(of: "{", with: "").replacingOccurrences(of: "}", with: "")
         return s.replacingOccurrences(of: #" {2,}"#, with: " ", options: .regularExpression).trimmingCharacters(in: .whitespaces)
@@ -129,11 +120,25 @@ enum MathRender {
         let key = "\(dark ? "d" : "l")|\(display ? "D" : "T")|\(size)|\(latex)"
         if let hit = cache.value(for: key) { return hit }
         let colour = Theme.ink.resolved(dark: dark)
-        let source = prepared(latex)
-        var img = MathImage(latex: source.latex, fontSize: size, textColor: colour,
-                            labelMode: display ? .display : .text, textAlignment: .left)
-        let (error, image, info) = img.asImage()
-        let result = Rendered(error == nil ? image : nil, info?.descent ?? 0, after: source.after)
+        lock.lock(); defer { lock.unlock() }
+        let source = prepared(latex, display: display)
+        var tried = source.latex
+        for _ in 0..<5 {
+            let read = MathDepth(tried)
+            guard read.isSafe else { break }
+            tried = read.latex
+            var img = MathImage(latex: tried, fontSize: size, textColor: colour, labelMode: display ? .display : .text, textAlignment: .left)
+            let (error, image, info) = img.asImage()
+            // One command it doesn't know spoils the whole equation: go on without that one.
+            if let why = error?.localizedDescription, why.hasPrefix("Invalid command \\"), !why.hasSuffix("undrawable") {
+                tried = MathFix.without(String(why.dropFirst("Invalid command \\".count)), in: tried)
+                continue
+            }
+            let result = Rendered(error == nil ? image : nil, info?.descent ?? 0, after: source.after)
+            cache.insert(result, for: key)
+            return result
+        }
+        let result = Rendered(nil, 0)
         cache.insert(result, for: key)
         return result
     }

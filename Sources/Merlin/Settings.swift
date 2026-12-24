@@ -4,12 +4,43 @@ import Foundation
 enum ModelChoice: String, CaseIterable {
     case sonnet, haiku, opus
 
-    var title: String { rawValue.capitalized }
+    var title: String {
+        switch self {
+        case .haiku: return "Haiku 5.5"
+        case .sonnet: return "Sonnet 5.6"
+        case .opus: return "Opus 5.6"
+        }
+    }
 
-    /// The model every answer comes from.
+    /// The model every answer comes from, unless you pick another.
     static let answerID = "claude-sonnet-5-6"
-    /// What the CLI is started with (`--model`). Sonnet is always the full id, never the "sonnet" alias, which can move.
-    var cliID: String { self == .sonnet ? Self.answerID : rawValue }
+    /// What the CLI is started with (`--model`): always the full id, never an alias such as "opus", which can move.
+    var cliID: String {
+        switch self {
+        case .haiku: return "claude-haiku-5-5"
+        case .sonnet: return Self.answerID
+        case .opus: return "claude-opus-5-6"
+        }
+    }
+
+    /// The order in menus and settings: from the lightest to the strongest.
+    static let inOrder: [ModelChoice] = [.haiku, .sonnet, .opus]
+}
+
+/// How long a normal chat thinks before it answers. The study tools choose for themselves.
+enum ChatEffort: String, CaseIterable {
+    case usual, low, medium, high
+
+    var title: String { self == .usual ? "Automatic" : rawValue.capitalized }
+    /// What the CLI gets with `--effort`. Automatic: nothing, so the model's own default counts.
+    var cliValue: String? { self == .usual ? nil : rawValue }
+}
+
+/// What appears beside words you highlight.
+enum AskStyle: String, CaseIterable {
+    case box, logo
+
+    var title: String { self == .box ? "Question box" : "Small logo" }
 }
 
 /// What gets screenshotted when you click the ? (sent with your first question).
@@ -63,6 +94,16 @@ final class Settings {
     var model: ModelChoice {
         get { ModelChoice(rawValue: defaults.string(forKey: "model") ?? "") ?? .sonnet }
         set { defaults.set(newValue.rawValue, forKey: "model") }
+    }
+
+    var chatEffort: ChatEffort {
+        get { ChatEffort(rawValue: defaults.string(forKey: "chatEffort") ?? "") ?? .usual }
+        set { defaults.set(newValue.rawValue, forKey: "chatEffort") }
+    }
+
+    var askStyle: AskStyle {
+        get { AskStyle(rawValue: defaults.string(forKey: "askStyle") ?? "") ?? .box }
+        set { defaults.set(newValue.rawValue, forKey: "askStyle") }
     }
 
     var webSearch: Bool {

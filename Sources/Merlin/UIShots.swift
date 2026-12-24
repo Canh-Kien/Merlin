@@ -149,6 +149,13 @@ enum UIShots {
                 fill(filled)
                 shot("tools-6-full", hostedSize: CGSize(width: 1440, height: 860),
                      panel(mode, radius: AskPanelController.cornerRadius, AskView(model: filled).frame(width: 1440, height: 860)))
+                // A question about a part of the answer before it.
+                let about = chatModel(.empty)
+                let part = "Drag grows with speed until it balances the weight, so $F = 0$."
+                about.turns = [AskModel.Turn(question: "Why does it stop speeding up?", answer: part, done: true),
+                               AskModel.Turn(question: AnswerPart.lead(part) + "What is drag?", answer: "Drag is the push of the air against something that moves through it.", done: true, part: part)]
+                shot("part-1-quote", hostedSize: CGSize(width: AskPanelController.width, height: 420),
+                     panel(mode, radius: AskPanelController.cornerRadius, AskView(model: about).frame(width: AskPanelController.width, height: 420)))
                 // An explainer video: its title page, playing, and still being written.
                 for (name, answer, start) in [("film-1-title", "<film>\n\(FeatureTests.sampleFilm)\n{\"say\":\"The end.\"}\n</film>\nLook again at the square.", false),
                                               ("film-2-playing", "<film>\n\(FeatureTests.sampleFilm)\n \n</film>", true), ("film-3-writing", "<film>\n" + FeatureTests.sampleFilm.prefix(420), false)] {
@@ -215,6 +222,7 @@ enum UIShots {
                 shot(name, hostedSize: AskBox.size,
                      panel(mode, radius: AskBox.size.height / 2, AskBoxView(model: box, submit: {})))
             }
+            shot("askbox-3-logo", hostedSize: AskBox.logoSize, panel(mode, radius: AskBox.logoSize.height / 2, AskLogoView {}))
 
             // The chat dock: a chat in each state with the mouse on one, the same with saved chats, a long list (at the top and
             // scrolled), and nothing at all; and its handle, plain and with a new answer.

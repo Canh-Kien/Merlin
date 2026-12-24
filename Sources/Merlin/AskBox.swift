@@ -38,7 +38,14 @@ final class AskBox {
     /// The question (empty: just open the chat) and where the chat should open. False: no chat could open, so the box stays.
     var onAsk: ((Selection, String, NSRect) -> Bool)?
 
+    /// For words from an answer of ours: the question goes back to that chat, not to a new one.
+    private var onPart: ((String) -> Bool)?
+    /// The chat whose words the box is about now.
+    private(set) weak var chat: AskPanelController?
+
     static let size = NSSize(width: 264, height: 36)
+    /// The small logo in its place ("When I highlight text" in the settings). A click turns it into the box.
+    static let logoSize = NSSize(width: 34, height: 34)
     /// How long an untouched box stays.
     static let idleSeconds: TimeInterval = 5
 
@@ -57,12 +64,16 @@ final class AskBox {
     private var ownClicks: Any?
 
     /// `start` and `end`: where the drag began and ended (the same point for a double-click).
-    func show(_ selection: Selection, from start: NSPoint, to end: NSPoint) {
+    func show(_ selection: Selection, from start: NSPoint, to end: NSPoint, in chat: AskPanelController? = nil, onPart: ((String) -> Bool)? = nil) {
         let screen = NSScreen.screens.first { NSMouseInRect(end, $0.frame, false) } ?? NSScreen.main
         let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         prepare(selection, at: end, in: visible)
-        panel.contentView = content()
-        panel.setFrameOrigin(Self.origin(from: start, to: end, in: visible))
+        (self.chat, self.onPart) = (chat, onPart)
+        // The logo stands where the box would start, so that the box has room when it opens.
+        let origin = Self.origin(from: start, to: end, in: visible)
+        let small = Settings.shared.askStyle == .logo
+        panel.contentView = small ? logo() : content()
+        panel.setFrame(NSRect(origin: origin, size: small ? Self.logoSize : Self.size), display: true)
         watchOwnClicks()
         panel.alphaValue = 0
         panel.orderFrontRegardless() // never makeKey: the keyboard stays with the app you were reading
@@ -83,11 +94,14 @@ final class AskBox {
         hideTimer?.invalidate()
         showGeneration += 1
         self.selection = selection
+        (chat, onPart) = (nil, nil)
         model = AskBoxModel()
         chatAnchor = Self.anchor(at: end, in: visible)
     }
 
     var isHolding: Bool { selection != nil }
+    var debugPanel: NSPanel { panel }
+    var debugWords: String? { selection?.text }
 
     /// Where the chat opens: below the words. Kept on the words' own screen, because the chat picks its screen from this.
     static func anchor(at end: NSPoint, in visible: NSRect) -> NSRect {
@@ -121,7 +135,7 @@ final class AskBox {
     func submit() {
         guard let selection else { return }
         let question = model.draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard onAsk?(selection, question, chatAnchor) == true else { return }
+        guard (onPart.map { $0(question) } ?? onAsk?(selection, question, chatAnchor)) == true else { return }
         putAway()
     }
 
@@ -129,6 +143,7 @@ final class AskBox {
         hideTimer?.invalidate()
         guard panel.isVisible, !panel.isKeyWindow else { return putAway() } // a box with the keyboard gives it back at once
         selection = nil
+        (chat, onPart) = (nil, nil)
         stopWatchingOwnClicks()
         let gen = showGeneration
         NSAnimationContext.runAnimationGroup({ ctx in
@@ -145,6 +160,7 @@ final class AskBox {
         hideTimer?.invalidate()
         showGeneration += 1
         selection = nil
+        (chat, onPart) = (nil, nil)
         stopWatchingOwnClicks()
         panel.orderOut(nil)
     }
@@ -174,12 +190,33 @@ final class AskBox {
         }
     }
 
+    /// The logo was clicked: the box takes its place, with the keyboard.
+    private func openUp() {
+        guard isHolding else { return }
+        model.startsFocused = true
+        panel.contentView = content()
+        panel.setFrame(NSRect(origin: panel.frame.origin, size: Self.size), display: true)
+        panel.invalidateShadow()
+        panel.makeKey()
+        if let view = panel.contentView {
+            Motion.reset(view)
+            Motion.popIn(view, from: 0.97, response: 0.25, damping: 1)
+        }
+        scheduleHide(after: Self.idleSeconds)
+    }
+
     private func content() -> NSView {
-        let frame = NSRect(origin: .zero, size: Self.size)
-        let backdrop = NSVisualEffectView.popoverBackdrop(radius: Self.size.height / 2)
-        backdrop.frame = frame
         let model = model
-        let host = FirstMouseHostingView(rootView: ThemedRoot { AskBoxView(model: model) { [weak self] in self?.submit() } })
+        return host(AskBoxView(model: model) { [weak self] in self?.submit() }, Self.size)
+    }
+
+    private func logo() -> NSView { host(AskLogoView { [weak self] in self?.openUp() }, Self.logoSize) }
+
+    private func host(_ view: some View, _ size: NSSize) -> NSView {
+        let frame = NSRect(origin: .zero, size: size)
+        let backdrop = NSVisualEffectView.popoverBackdrop(radius: size.height / 2)
+        backdrop.frame = frame
+        let host = FirstMouseHostingView(rootView: ThemedRoot { view })
         host.sizingOptions = []
         host.frame = frame
         backdrop.addSubview(host)
@@ -189,6 +226,31 @@ final class AskBox {
 
 final class AskBoxModel: ObservableObject {
     @Published var draft = ""
+    /// It opened from the logo, with a click: you want to type.
+    var startsFocused = false
+}
+
+/// The two beings in a small circle.
+struct AskLogoView: View {
+    let open: () -> Void
+    @State private var over = false
+
+    var body: some View {
+        Button(action: open) {
+            BeingsMark(size: 20, still: true)
+                .frame(width: AskBox.logoSize.width, height: AskBox.logoSize.height)
+                .background(Circle().fill(over ? Theme.cardOutline.color : Theme.cardFill.color))
+                .background(Circle().fill(Theme.card.color))
+                .overlay(Circle().strokeBorder(Theme.cardOutline.color, lineWidth: 1))
+                .contentShape(Circle())
+        }
+        .buttonStyle(PressStyle(scale: 0.92))
+        .onHover { over = $0 }
+        .help("Ask about the highlighted text")
+        .accessibilityLabel("Ask about the highlighted text")
+        .environment(\.colorScheme, .dark)
+        .environment(\.onCard, true)
+    }
 }
 
 /// One line: the field and the round send button, in the chat card's colours.
@@ -230,6 +292,7 @@ struct AskBoxView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { note in
             if note.object is AskBoxPanel { DispatchQueue.main.async { focused = true } }
         }
+        .onAppear { if model.startsFocused { DispatchQueue.main.async { focused = true } } }
     }
 }
 

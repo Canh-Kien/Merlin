@@ -108,6 +108,9 @@ struct LibrarySettingsView: View {
     /// A new accent redraws the page's contents (not the page itself, so the open section and its data stay).
     @ObservedObject private var themeStore = ThemeStore.shared
 
+    @AppStorage("model") private var model = ModelChoice.sonnet.rawValue
+    @AppStorage("chatEffort") private var effort = ChatEffort.usual.rawValue
+    @AppStorage("askStyle") private var askStyle = AskStyle.box.rawValue
     @AppStorage("saveHistory") private var saveHistory = true
     @AppStorage("nameChatsOnClose") private var nameOnClose = true
     @AppStorage("deleteChatOnClose") private var deleteOnClose = false
@@ -356,6 +359,17 @@ struct LibrarySettingsView: View {
 
     private func general() -> some View {
         VStack(alignment: .leading, spacing: 24) {
+            LSGroup("New chats") {
+                LSRow("model", "Haiku is the fastest, Opus the strongest. Study tools pick their own.") {
+                    LSChoice(options: ModelChoice.inOrder.map { ($0.rawValue, $0.title) }, selection: $model, width: 290)
+                }
+                LSRow("chatEffort", "More effort thinks longer and uses more of your Claude limit.") {
+                    LSChoice(options: ChatEffort.allCases.map { ($0.rawValue, $0.title) }, selection: $effort, width: 290)
+                }
+                LSRow("askStyle", "The logo is smaller. Click it to open the question box.") {
+                    LSChoice(options: AskStyle.allCases.map { ($0.rawValue, $0.title) }, selection: $askStyle, width: 290)
+                }
+            }
             LSGroup("History") {
                 LSRow("saveHistory", "Keep chats in the Library. Off: nothing is kept after a chat closes.") {
                     LSSwitch("Save history", isOn: $saveHistory)

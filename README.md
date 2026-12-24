@@ -10,11 +10,13 @@ A macOS menu-bar helper for side questions about text on your screen. It asks Cl
 - **Ask without a highlight.** Option+Shift+Tab opens a chat at the mouse.
 - **Snip and ask.** Hold Tab and press `\`, then drag a box around a diagram, a scanned page or any text you cannot select.
 - **Follow-ups.** Ask more in the same chat, or press Go deeper for a longer answer. If an answer fails, the chat says why and Try again asks the same question.
+- **Ask about a part of an answer.** Highlight words inside an answer and the ask box opens there. The question goes to the same chat, with the part above it.
+- **Model and effort.** Settings > General > New chats sets the Claude model and how hard it thinks. The same place sets what a highlight shows: the full ask box, or a small logo that opens it.
 - **Web and screen.** Claude can search the web and see your screen when a question needs it. Tap Shift twice to add a screenshot.
 - **Four sizes.** Small, Default, Large and Full Screen, from the button at the top of a chat. On the full screen, the text or snip that you ask about stays in view on the right.
 - **Pictures.** Ask for a drawing, a diagram or a chart. Claude writes it as SVG, and Askling shows the picture, with Copy, Save and Code. Claude cannot make photos.
 - **Photos, files and your Library.** The plus button adds a photo, a PDF, a Word file, a text file, or something from your Library to your question. Your Mac reads the file; its words or pictures go to Claude.
-- **Maths and tables.** Equations are typeset. Comparisons and definitions show as tables.
+- **Maths and tables.** Equations, signs, units and chemical formulas are typeset. Comparisons and definitions show as tables.
 - **Study tools.** Pick one with the grid button in the question box, or on the right of the full screen. *Research* searches online and links every fact. *Practice* writes exam questions, with diagrams, at Easy, Medium or Hard, and keeps each worked answer covered until you open it. *Simplify* says it again at Basic, Standard or Technical. *Mark my work* finds the line where you lose marks. *Explainer video* makes a short animated lesson that plays in the chat or on the full screen, with your Mac's voice and captions. Practice and videos use Opus, the others use Sonnet.
 - **Learn mode.** Turn it on in the plus menu. Answers follow the size of the question and highlight the key terms.
 - **Your rules.** Settings > Rules holds your Context and Rules. They go into every chat.

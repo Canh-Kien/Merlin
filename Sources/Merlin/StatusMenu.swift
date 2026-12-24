@@ -100,10 +100,17 @@ final class StatusMenu: NSObject, NSMenuDelegate {
 
         let modelItem = NSMenuItem(title: "Model", action: nil, keyEquivalent: "")
         let modelMenu = NSMenu()
-        for choice in ModelChoice.allCases {
+        for choice in ModelChoice.inOrder {
             let mi = action(choice.title, #selector(pickModel(_:)))
             mi.representedObject = choice.rawValue
             mi.state = choice == settings.model ? .on : .off
+            modelMenu.addItem(mi)
+        }
+        modelMenu.addItem(.separator())
+        for effort in ChatEffort.allCases {
+            let mi = action("\(effort.title) effort", #selector(pickEffort(_:)))
+            mi.representedObject = effort.rawValue
+            mi.state = effort == settings.chatEffort ? .on : .off
             modelMenu.addItem(mi)
         }
         modelItem.submenu = modelMenu
@@ -203,6 +210,11 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         settings.model = choice
     }
 
+    @objc private func pickEffort(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String, let effort = ChatEffort(rawValue: raw) else { return }
+        settings.chatEffort = effort
+    }
+
     @objc private func toggleLaunchAtLogin() {
         do {
             if SMAppService.mainApp.status == .enabled {
@@ -238,6 +250,9 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         1. Select text in any app, by dragging or double-clicking.
         2. Click the ask box that appears above your words.
         3. Type what's confusing and press Return. Press Return on an empty box to open the chat.
+
+        Highlight words inside an answer to ask about that part. The question goes to the same chat. If the ask \
+        box is too much, Settings → General → New chats can show a small logo instead; click it to open the box.
 
         Want to ask without selecting anything? For a chat right at your mouse, \(press(.chat)) \
         (anything you've selected comes along). Use it again to put the chat away.

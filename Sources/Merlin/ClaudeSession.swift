@@ -46,6 +46,8 @@ final class ClaudeSession: AnswerSession {
     var onUsage: ((Usage) -> Void)?
 
     private let model: ModelChoice
+    /// `--effort`, or nil for the model's own default.
+    private let effort: String?
     /// A system prompt of its own (nil: the chat prompt).
     private let systemPrompt: String?
     private let webSearch: Bool
@@ -64,8 +66,9 @@ final class ClaudeSession: AnswerSession {
     /// The study tool this session is for: its rules come last in the system prompt.
     private let mode: ToolMode?
 
-    init(model: ModelChoice, webSearch: Bool, features: Prompts.Features = .all, system: String? = nil, mode: ToolMode? = nil) {
+    init(model: ModelChoice, effort: String? = nil, webSearch: Bool, features: Prompts.Features = .all, system: String? = nil, mode: ToolMode? = nil) {
         self.model = model
+        self.effort = effort
         self.mode = mode
         self.systemPrompt = system
         self.webSearch = webSearch
@@ -111,6 +114,7 @@ final class ClaudeSession: AnswerSession {
             "--tools", tools.joined(separator: ","),
         ]
         if !tools.isEmpty { args += ["--allowedTools"] + tools }
+        if let effort { args += ["--effort", effort] }
         args += [
             "--strict-mcp-config",
             "--setting-sources", "",

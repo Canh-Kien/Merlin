@@ -148,6 +148,8 @@ final class AskPanelController {
     /// starts nothing.
     private var session: AnswerSession?
     private let choice: ModelChoice
+    /// Fixed when the chat opens, like the model.
+    private let effort: ChatEffort
     private let webSearch: Bool
     /// The study tool the running session was started for.
     private var mode: ToolMode?
@@ -198,6 +200,7 @@ final class AskPanelController {
         let choice = settings.model // the CLI gets `ModelChoice.cliID` (Sonnet: the full id)
         let web = settings.webSearch
         self.choice = choice
+        self.effort = settings.chatEffort
         self.webSearch = web
         self.selection = selection
         self.context = selection.context.get(waitingUpTo: 0.4)
@@ -360,6 +363,7 @@ final class AskPanelController {
     func minimize(into disc: NSRect, landed: @escaping () -> Void) {
         guard !closed, !isMinimized else { return }
         MainActor.assumeIsolated { FilmPlayer.pause(in: self.panel) }
+        onPutAway?()
         isMinimized = true
         awaitingFirstLayout = false
         model.instantText = true
@@ -464,6 +468,7 @@ final class AskPanelController {
     func close() {
         guard !closed else { return }
         MainActor.assumeIsolated { FilmPlayer.pause(in: self.panel) }
+        onPutAway?()
         closed = true
         if !movedToBinOnClose { nameOnClose() }
         stopDecay()
@@ -783,7 +788,8 @@ final class AskPanelController {
         if sessionEnded || changed {
             return escalate(prompt: prompt, earlier: model.earlierExchanges(), lean: plan?.lean ?? false)
         }
-        if let plan, Router.needsEscalation(prompt, from: plan) {
+        // Only your own words count here: the part you highlighted is Claude's, and may well say "this page" or "price".
+        if let plan, Router.needsEscalation(model.turns.last.flatMap { $0.part == nil ? nil : $0.asked } ?? prompt, from: plan) {
             escalate(prompt: prompt, earlier: model.earlierExchanges())
             return
         }
@@ -823,7 +829,7 @@ final class AskPanelController {
     /// Starts a Claude session for this chat. `web`: it gets the web tools (the plan decides; lean only affects the screenshot).
     /// nil (and the error shown) if it can't start.
     private func startClaudeSession(web: Bool, features: Prompts.Features) -> ClaudeSession? {
-        let claude = ClaudeSession(model: mode?.tool.model ?? choice, webSearch: web, features: features, mode: mode)
+        let claude = ClaudeSession(model: mode?.tool.model ?? choice, effort: mode == nil ? effort.cliValue : nil, webSearch: web, features: features, mode: mode)
         attach(claude)
         do {
             try claude.start()
@@ -976,7 +982,7 @@ final class AskPanelController {
 
     private func decayTick() {
         guard !inFlight, !awaitingFirstLayout, !closed else { return }
-        if choosingFile || MainActor.assumeIsolated({ FilmPlayer.isWatched(in: panel) }) { return touch() }
+        if choosingFile || isAskedAbout?() == true || MainActor.assumeIsolated({ FilmPlayer.isWatched(in: panel) }) { return touch() }
         if placedTopLeft != nil { return } // you put it there; it stays until you click away
         let hovering = NSMouseInRect(NSEvent.mouseLocation, panel.frame, false)
         let composing = !model.attachments.isEmpty || readingFiles || (model.turns.isEmpty && !model.draft.isEmpty)
@@ -1000,6 +1006,7 @@ final class AskPanelController {
 
     private func installMonitors() {
         removeMonitors()
+        watchHighlights()
         guard !Self.demoMode else { return } // the user's own clicks mustn't interfere with --demo
         // Clicks in other apps put the chat away, unless chats are set to stay until you close them (the default).
         // (Global monitors never see Merlin's own windows, like the dock.)
@@ -1030,6 +1037,32 @@ final class AskPanelController {
             self.touch()
             return event
         }) { monitors.append(m) }
+    }
+
+    /// Words in one of the answers were highlighted (screen points where the drag began and ended).
+    var onHighlight: ((_ part: String, _ start: NSPoint, _ end: NSPoint) -> Void)?
+    /// The chat went away, so a question box about its words has to go too.
+    var onPutAway: (() -> Void)?
+    /// A question about its words is being typed in that box.
+    var isAskedAbout: (() -> Bool)?
+    private var pressed: NSPoint?
+
+    private func watchHighlights() {
+        guard let m = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp], handler: { [weak self] event in
+            guard let self, event.window === self.panel else { return event }
+            let point = self.panel.convertPoint(toScreen: event.locationInWindow)
+            if event.type == .leftMouseDown { self.pressed = point; return event }
+            guard let start = self.pressed else { return event }
+            self.pressed = nil
+            guard event.clickCount >= 2 || hypot(point.x - start.x, point.y - start.y) > 6, !Settings.shared.paused, self.model.canSubmit else { return event }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { // the text settles first, and a third click may follow
+                guard self.pressed == nil, !self.closed, !self.isMinimized, self.model.canSubmit,
+                      let part = AnswerPart.highlighted(in: self.panel, from: self.panel.convertPoint(fromScreen: start), answers: self.model.turns.filter(\.done).map(\.answer)) else { return }
+                self.onHighlight?(part, start, point)
+            }
+            return event
+        }) else { return }
+        monitors.append(m)
     }
 
     private func removeMonitors() {
@@ -1156,6 +1189,15 @@ final class AskPanelController {
     /// Asks a question for the user (shown as `display`).
     func ask(_ prompt: String, display: String) {
         model.ask(display: display, prompt: prompt)
+    }
+
+    /// A question about words highlighted in one of this chat's answers. Nothing typed: explain them. False: it can't be asked now.
+    func ask(about part: String, _ question: String) -> Bool {
+        guard !closed, !isMinimized, model.canSubmit, model.loading == 0 else { return false } // (a file is still being read)
+        let words = question.isEmpty ? AnswerPart.emptyQuestion : question
+        model.ask(display: words, prompt: words, part: part)
+        focus()
+        return true
     }
 
     func debugAsk(_ question: String) { model.ask(display: question, prompt: question) }

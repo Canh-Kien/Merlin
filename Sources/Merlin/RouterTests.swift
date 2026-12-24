@@ -90,7 +90,7 @@ extension FeatureTests {
         guard let defaults = UserDefaults(suiteName: suite) else { return check("model: a throwaway settings suite", false) }
         defer { defaults.removePersistentDomain(forName: suite) }
         func value(_ flag: String, _ args: [String]) -> String? { args.firstIndex(of: flag).map { args[$0 + 1] } }
-        let ids: [String?: String] = [nil: "claude-sonnet-5-6", "sonnet": "claude-sonnet-5-6", "haiku": "haiku", "opus": "opus"]
+        let ids: [String?: String] = [nil: "claude-sonnet-5-6", "sonnet": "claude-sonnet-5-6", "haiku": "claude-haiku-5-5", "opus": "claude-opus-5-6"]
         for (saved, id) in ids {
             defaults.set(saved, forKey: "model")
             defaults.set(true, forKey: "localMode")
@@ -101,7 +101,13 @@ extension FeatureTests {
         }
         check("model: one-shot Sonnet calls pass the full id too; chat naming stays on Haiku",
               value("--model", ClaudeOneShot.launchArguments(system: "x", model: .sonnet)) == "claude-sonnet-5-6"
-              && value("--model", ClaudeOneShot.launchArguments(system: "x", model: .haiku)) == "haiku")
+              && value("--model", ClaudeOneShot.launchArguments(system: "x", model: .haiku)) == "claude-haiku-5-5")
+        check("effort: nothing saved, or an unknown word, is automatic", Settings(defaults: defaults).chatEffort == .usual && Settings(defaults: defaults).askStyle == .box)
+        for effort in ChatEffort.allCases {
+            Settings(defaults: defaults).chatEffort = effort
+            let chat = ClaudeSession(model: .opus, effort: Settings(defaults: defaults).chatEffort.cliValue, webSearch: true, features: []).launchArguments(systemPrompt: "x")
+            check("effort: \(effort.rawValue) reaches the chat", value("--effort", chat) == (effort == .usual ? nil : effort.rawValue) && value("--system-prompt", chat) == "x")
+        }
     }
 
     /// Chats saved while Merlin could speak hold `<say>` clips.

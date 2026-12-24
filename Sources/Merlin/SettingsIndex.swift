@@ -11,6 +11,9 @@ struct SettingEntry: Equatable, Identifiable {
 /// The settings page's pure logic: the table of settings (row titles come from here), the search, and two small sums.
 enum SettingsIndex {
     static let rows: [SettingEntry] = [
+        .init(id: "model", title: "Model", section: .general, keywords: "haiku sonnet opus claude ai speed cost strong"),
+        .init(id: "chatEffort", title: "Effort", section: .general, keywords: "think low medium high automatic speed cost"),
+        .init(id: "askStyle", title: "When I highlight text", section: .general, keywords: "ask box question logo small icon popup selection"),
         .init(id: "saveHistory", title: "Save history", section: .general, keywords: "keep chats remember forget"),
         .init(id: "nameChatsOnClose", title: "Name chats when they close", section: .general, keywords: "title rename sector tokens"),
         .init(id: "deleteChatOnClose", title: "Delete chat when I close it", section: .general, keywords: "bin trash remove auto"),

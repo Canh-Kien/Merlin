@@ -23,8 +23,14 @@ final class AskModel: ObservableObject {
         /// The study tool that was on, as a small label over the bubble.
         var tool: String?
 
+        /// The part of an earlier answer that it is about. `question` begins with it, in words (`AnswerPart.lead`).
+        var part: String?
+
         /// The words in the bubble.
-        var asked: String { added.isEmpty ? question : String(question.dropLast(suffix.count)) }
+        var asked: String {
+            let words = added.isEmpty ? question : String(question.dropLast(suffix.count))
+            return part.map { String(words.dropFirst(AnswerPart.lead($0).count)) } ?? words
+        }
     }
 
     let selection: Selection
@@ -271,17 +277,17 @@ final class AskModel: ObservableObject {
         }
     }
 
-    func ask(display: String, prompt: String) {
+    func ask(display: String, prompt: String, part: String? = nil) {
         guard canSubmit else { return }
         let suffix = FileAttach.suffix(attachments)
         sentItems.formUnion(attachments.compactMap(\.item))
         let added = attachments.map { Turn.Added(name: $0.name, thumb: $0.thumb) }
         withAnimation(Motion.animation(Motion.functional)) {
-            turns.append(Turn(question: display + suffix, added: added, suffix: suffix, tool: toolMode?.label))
+            turns.append(Turn(question: (part.map(AnswerPart.lead) ?? "") + display + suffix, added: added, suffix: suffix, tool: toolMode?.label, part: part))
             isStreaming = true
             status = nil
         }
-        onAsk?(prompt)
+        onAsk?(part.map { AnswerPart.prompt($0, prompt) } ?? prompt)
     }
 
     /// For `--voicedemo`: a finished turn without calling Claude.
@@ -1054,6 +1060,7 @@ private struct TurnView: View {
                     HStack(spacing: 6) { ForEach(turn.added) { AttachmentTile(name: $0.name, thumb: $0.thumb, maxWidth: turn.added.count > 2 ? 94 : 130) } }
                 }
                 if let tool = turn.tool { Text(tool).font(.geist(11.5)).foregroundStyle(inkTertiary).padding(.trailing, 4) }
+                if let part = turn.part { PartQuote(text: part, roomy: roomy) }
                 QuestionBubble(text: turn.asked, roomy: roomy)
             }
             .padding(.leading, roomy ? 160 : 48) // never the full width, so it always reads as your side
@@ -1095,6 +1102,23 @@ private struct TurnView: View {
                     .buttonStyle(GhostStyle())
             }
         }
+    }
+}
+
+/// The part of an earlier answer that a question is about, over its bubble.
+private struct PartQuote: View {
+    let text: String
+    var roomy = false
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Capsule().fill(Theme.beingYou.color).frame(width: 2)
+            MathLine(text: text, font: .geist(roomy ? 13 : 12)).foregroundStyle(inkSecondary).lineLimit(3)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.trailing, 4)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("About this part: \(text)")
     }
 }
 

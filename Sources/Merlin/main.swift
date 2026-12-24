@@ -52,6 +52,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return true
         }
 
+        dock.onHighlight = { [weak self] chat, part, start, end in
+            let words = Selection(text: part, appName: AppName.shown, context: ContextBox(resolved: nil), pid: 0, mouse: end)
+            self?.askBox.show(words, from: start, to: end, in: chat) { [weak chat] question in chat?.ask(about: part, question) ?? true }
+        }
+        dock.onPutAway = { [weak self] chat in if self?.askBox.chat === chat { self?.askBox.hide() } }
+        dock.isAskedAbout = { [weak self] chat in self?.askBox.chat === chat }
+
         dock.start() // the chat dock waits on the right screen edge
 
         if MerlinUITest.isOn() {
@@ -205,6 +212,9 @@ if arguments.contains("--tokenbench") { FeatureTests.tokenBench() }
 if let i = arguments.firstIndex(of: "--uishots"), i + 1 < arguments.count { MainActor.assumeIsolated { UIShots.run(directory: arguments[i + 1]) } }
 if let i = arguments.firstIndex(of: "--chromeshots"), i + 1 < arguments.count { MainActor.assumeIsolated { ChromeShots.run(directory: arguments[i + 1]) } }
 if let i = arguments.firstIndex(of: "--orbshots"), i + 1 < arguments.count { MainActor.assumeIsolated { ThinkingOrb.renderShots(to: URL(fileURLWithPath: arguments[i + 1], isDirectory: true)) } }
+if arguments.contains("--mathmix") { for (i, m) in MathSheet.mixes(20000).enumerated() { FileHandle.standardError.write(Data("\(i) \(m)\n".utf8)); _ = MathRender.render(m, size: 15, display: i % 2 == 0, dark: true) }; print("mixes ok"); for seed in 1...8 { print("patterns", MathDepth.undercounted(patterns: 20000, seed: UInt64(seed))) }; exit(0) }
+// --mathshots <dir>: every maths and science sign as the chat draws it. Nothing on screen, no model call.
+if let i = arguments.firstIndex(of: "--mathshots"), i + 1 < arguments.count { MainActor.assumeIsolated { MathSheet.render(to: URL(fileURLWithPath: arguments[i + 1], isDirectory: true)); exit(0) } }
 if let i = arguments.firstIndex(of: "--glyphshots"), i + 1 < arguments.count { MainActor.assumeIsolated { GlyphGallery.renderShots(to: URL(fileURLWithPath: arguments[i + 1], isDirectory: true)); exit(0) } }
 if let i = arguments.firstIndex(of: "--sectorshots"), i + 1 < arguments.count { MainActor.assumeIsolated { SectorEditorView.renderShots(to: URL(fileURLWithPath: arguments[i + 1], isDirectory: true)); exit(0) } }
 if let i = arguments.firstIndex(of: "--libdemo") {
@@ -214,6 +224,7 @@ if let i = arguments.firstIndex(of: "--libdemo") {
 if let i = arguments.firstIndex(of: "--sidebartest") {
     SelfTest.sidebarTest(outputDirectory: argument(after: i))
 }
+if arguments.contains("--parttest") { SelfTest.partTest() }
 if let i = arguments.firstIndex(of: "--glowtest") {
     SelfTest.glowTest(outputDirectory: argument(after: i))
 }
