@@ -1,8 +1,92 @@
-import Foundation
+import AppKit
 
 /// What each question's chat is given (screenshot, web tools), the model that answers, the usage log, and how the voice
 /// clips in older chats read now.
 extension FeatureTests {
+    /// Takes what would go to Claude.
+    private final class HeardSession: AnswerSession {
+        var onEvent: ((ClaudeSession.Event) -> Void)?
+        var onUsage: ((ClaudeSession.Usage) -> Void)?
+        var isAlive: Bool { true }
+        var sent: [(text: String, images: [Data])] = []
+        func start() throws {}
+        func send(_ text: String, images: [Data]) { sent.append((text, images)) }
+        func stop() {}
+        func say(_ parts: String...) { parts.forEach { onEvent?(.delta($0)) }; onEvent?(.turnDone) }
+    }
+
+    /// The real path of a chat's later messages, with a drawn screen.
+    private static func lookChecks(_ check: (String, Bool) -> Void, page: Data, next: Data) {
+        defer { AskPanelController.testScreen = nil }
+        let blank = Selection(text: "", appName: "Safari", context: ContextBox(resolved: nil), pid: 0, mouse: .zero)
+        var now = page
+        func chat(_ mode: ScreenContext, front: String? = nil) -> (AskPanelController, HeardSession) {
+            AskPanelController.testScreen = (mode, front, { now })
+            let panel = AskPanelController(selection: blank, iconFrame: .zero), session = HeardSession()
+            panel.debugWireHeadless()
+            panel.debugModel.instantText = true
+            panel.debugBegin(with: session, lean: true)
+            return (panel, session)
+        }
+        /// Asks, and waits until it is sent.
+        func ask(_ panel: AskPanelController, _ session: HeardSession, _ question: String) {
+            pump(3) { panel.debugModel.canSubmit } // the answer before it is written out
+            let before = session.sent.count
+            panel.debugAsk(question)
+            pump(3) { session.sent.count > before }
+        }
+        let (panel, session) = chat(.smart)
+        ask(panel, session, "thanks")
+        check("look, in a chat: thanks takes no picture", session.sent.last?.images.isEmpty == true)
+        session.say("You're ", "welcome.")
+        ask(panel, session, "What does this mean?")
+        check("look, in a chat: a question about the screen gets one, with a note", session.sent.last?.images == [page] && session.sent.last?.text.hasSuffix(ScreenLook.note) == true)
+        session.say("It asks for a derivative.")
+        check("look, in a chat: an ordinary answer shows whole", panel.debugTurns.last?.answer == "It asks for a derivative.")
+        ask(panel, session, "And what is this for?")
+        check("look, in a chat: the same screen isn't sent again", session.sent.last?.images.isEmpty == true && session.sent.last?.text.contains(ScreenLook.note) == false)
+        session.say("Slopes.")
+        now = next
+        ask(panel, session, "is this right?")
+        check("look, in a chat: a changed one is", session.sent.last?.images == [next])
+        session.say("Yes.")
+        ask(panel, session, "Compare the two graphs")
+        let count = session.sent.count
+        session.say("<lo", "ok/>")
+        pump(3) { session.sent.count > count }
+        check("look, in a chat: when Claude asks for the screen it gets it, and you don't see that",
+              session.sent.last?.images == [next] && session.sent.last?.text == ScreenLook.here && panel.debugModel.isStreaming && panel.debugTurns.last?.answer.isEmpty == true)
+        session.say("The second is steeper.")
+        check("look, in a chat: then the answer shows", panel.debugTurns.last?.answer == "The second is steeper." && !panel.debugModel.isStreaming)
+        ask(panel, session, "Compare them again")
+        session.say(ScreenLook.tag)
+        pump(3) { session.sent.last?.text == ScreenLook.here }
+        session.say(ScreenLook.tag)
+        check("look, in a chat: once is enough", panel.debugTurns.last?.answer.contains("Take a screenshot") == true && !panel.debugModel.isStreaming)
+        ask(panel, session, Prompts.deeper)
+        let deeper = session.sent.count
+        session.say(ScreenLook.tag)
+        pump(0.3) { false }
+        check("look, in a chat: a button's text never leads to a picture", session.sent.count == deeper)
+        ask(panel, session, "What do they say about it?")
+        let web = session.sent.count
+        session.onEvent?(.activity("Reading a page"))
+        session.say(ScreenLook.tag)
+        pump(0.3) { false }
+        check("look, in a chat: a web page can't ask for the screen", session.sent.count == web && !panel.debugModel.isStreaming)
+        ask(panel, session, "Is x < 3?")
+        session.say("<", "3 is the limit")
+        check("look, in a chat: an answer that only begins like the sign shows whole", panel.debugTurns.last?.answer == "<3 is the limit")
+
+        let (locked, quiet) = chat(.smart, front: Settings.shared.excludedBundleIDs.first { $0 != "com.apple.dock" } ?? "none")
+        ask(locked, quiet, "What does this mean?")
+        check("look, in a chat: never over a password manager", quiet.sent.last?.images.isEmpty == true)
+        let (off, none) = chat(.off)
+        ask(off, none, "What does this mean?")
+        check("look, in a chat: never when it is Off", none.sent.last?.images.isEmpty == true)
+        for one in [panel, locked, off] { one.close() }
+    }
+
     static func routerChecks(_ check: (String, Bool) -> Void) {
         func plan(_ prompt: String, selection: String = "a parabola", web: Bool = true, smart: Bool = false,
                   snip: Bool = false, blank: Bool = false) -> Router.Plan {
@@ -59,6 +143,50 @@ extension FeatureTests {
         check("follow-up: a full Claude chat never moves", !Router.needsEscalation("What's the latest on this?", from: plan("Explain")))
         check("web: a lean chat with the tools doesn't move for a web follow-up, but does for the screen",
               !Router.needsEscalation("Is that the latest?", from: smart) && Router.needsEscalation("What does this button do?", from: smart))
+
+        // Why did they write? A greeting needs no picture, and a new picture goes along only when the message can be about the screen.
+        let hello = ["hi", "Hi!", "hello there", "Hey Askling", "thanks", "Thank you so much!", "ok thanks", "good morning", "Привет", "спасибо", "cảm ơn bạn"]
+        let real = ["hi, what is this?", "ok but why?", "thanks, and the second one?", "Explain photosynthesis", "help", "this", "no", "Great Depression", "ok", ""]
+        check("look: greetings are seen (\(hello.filter { !Router.isSmallTalk($0) }))", hello.allSatisfy(Router.isSmallTalk))
+        check("look: questions are no greetings (\(real.dropLast(2).filter(Router.isSmallTalk)))", !real.dropLast(2).contains(where: Router.isSmallTalk) && !Router.isSmallTalk(""))
+        let hi = plan("hi", selection: "", blank: true)
+        check("look: a greeting sends no picture and keeps the web tools", hi.lean && hi.web)
+        let must = ["What is on my screen now?", "is my answer right?", "what about question 4?", "I changed it, look again", "what's the next problem asking?"]
+        let mustNot = ["hi", "thanks", "why?", "Explain photosynthesis", "give me an example", Prompts.deeper] + Prompts.chips.map(\.prompt)
+        check("look: with a highlight, only a message about the screen takes a picture",
+              must.allSatisfy { ScreenLook.mayNeed($0, blank: false, hasAttachments: false) } && !mustNot.contains { ScreenLook.mayNeed($0, blank: false, hasAttachments: false) }
+                && !ScreenLook.mayNeed("What does this mean?", blank: false, hasAttachments: false))
+        check("look: with nothing highlighted, \"this\" is the screen, unless you added something",
+              ScreenLook.mayNeed("What does this mean?", blank: true, hasAttachments: false) && !ScreenLook.mayNeed("What does this mean?", blank: true, hasAttachments: true)
+                && !mustNot.contains { ScreenLook.mayNeed($0, blank: true, hasAttachments: false) })
+        check("look: Off and an app that is never looked at stop it",
+              !ScreenLook.allowed(.off, front: "a", excluded: []) && !ScreenLook.allowed(.smart, front: "a", excluded: ["a"])
+                && ScreenLook.allowed(.smart, front: "b", excluded: ["a"]) && ScreenLook.allowed(.smart, front: nil, excluded: ["a"]))
+        check("look: a chat that may look doesn't move for a screen question",
+              !Router.needsEscalation("What does this button do?", from: smart, canLook: true) && Router.needsEscalation("What does this button do?", from: smart))
+        func screen(_ text: String, _ clock: String) -> Data {
+            let image = NSImage(size: NSSize(width: 1200, height: 750), flipped: true) { r in
+                NSColor.white.setFill(); r.fill()
+                (clock as NSString).draw(at: NSPoint(x: 1100, y: 6), withAttributes: [.font: NSFont.systemFont(ofSize: 14)])
+                (text as NSString).draw(in: NSRect(x: 100, y: 120, width: 900, height: 500), withAttributes: [.font: NSFont.systemFont(ofSize: 22)])
+                return true
+            }
+            return NSBitmapImageRep(data: image.tiffRepresentation!)!.representation(using: .jpeg, properties: [.compressionFactor: 0.6])!
+        }
+        let page = screen("Question 3. Differentiate y = x sin x.\nShow each step of your working.", "10:41")
+        check("look: the clock is no change, another question is",
+              !ScreenLook.changed(page, screen("Question 3. Differentiate y = x sin x.\nShow each step of your working.", "10:42"))
+                && ScreenLook.changed(page, screen("Question 4. Find the area under the curve\nbetween x = 0 and x = 2.", "10:42")) && ScreenLook.changed(nil, page))
+        let quiet = Prompts.system(webSearch: true, blank: true, look: true), marked = Prompts.system(webSearch: true, look: false)
+        check("look: the chat knows how to ask for a picture only when it may",
+              quiet.contains(ScreenLook.tag) && !marked.contains(ScreenLook.tag) && quiet.contains("How can I help you today?") && !quiet.contains("the highlighted text and your earlier"))
+        check("prompt: the main point comes first, however short", quiet.contains(Prompts.mainPointRule) && marked.contains(Prompts.mainPointRule))
+
+        check("rules: a language that they name goes with every question, other rules don't",
+              !Prompts.languageNote(rules: "Always answer in English").isEmpty && !Prompts.languageNote(rules: "Отвечай на русском языке").isEmpty
+                && Prompts.languageNote(rules: "Keep answers short. Use metric units.").isEmpty && Prompts.languageNote(rules: "").isEmpty)
+
+        lookChecks(check, page: page, next: screen("Question 4. Find the area under the curve\nbetween x = 0 and x = 2.", "10:42"))
 
         let moved = Prompts.first(app: "Safari", selection: "foo", context: nil, question: "Is that the latest?",
                                   earlier: [("Explain this more simply.", "It means foo.")])

@@ -11,6 +11,8 @@ struct Selection {
     let mouse: NSPoint
     /// The app it came from.
     var bundleID: String? = nil
+    /// Where the words stand on the screen, as far as the app tells.
+    var boxes: HighlightBoxes? = nil
     /// Set for Tab+\ snips: a JPEG of the area the user boxed (then `text` is empty).
     var regionImage: Data? = nil
 
@@ -75,14 +77,17 @@ enum SelectionReader {
         let bundleID = app.bundleIdentifier
         let skipCopy = !allowCopy || Settings.shared.noCopyFallbackBundleIDs.contains(app.bundleIdentifier ?? "")
         // AX uses top-left-origin coordinates.
-        let axPoint = CGPoint(x: mouse.x, y: (NSScreen.screens.first?.frame.height ?? 0) - mouse.y)
+        let top = NSScreen.screens.first?.frame.height ?? 0
+        let axPoint = CGPoint(x: mouse.x, y: top - mouse.y)
+        let wantsBoxes = allowCopy && Settings.shared.askStyle == .logo // only the logo stands beside the last word
 
         queue.async {
             let found = axSelection(pid: pid)
+            let boxes = wantsBoxes ? found.flatMap { HighlightBoxes.read($0.1, raw: $0.raw, top: top) } : nil
             DispatchQueue.main.async {
-                if let (text, element) = found {
+                if let (text, element, _) = found {
                     let box = ContextBox()
-                    completion(Selection(text: text, appName: appName, context: box, pid: pid, mouse: mouse, bundleID: bundleID))
+                    completion(Selection(text: text, appName: appName, context: box, pid: pid, mouse: mouse, bundleID: bundleID, boxes: boxes))
                     queue.async {
                         box.fulfill(contextAroundSelection(in: element, selection: text)
                             ?? paragraphAt(axPoint, pid: pid).flatMap { cleanContext($0, selection: text) })
@@ -104,7 +109,7 @@ enum SelectionReader {
 
     // MARK: - Accessibility path
 
-    private static func axSelection(pid: pid_t) -> (String, AXUIElement)? {
+    private static func axSelection(pid: pid_t) -> (String, AXUIElement, raw: String)? {
         let appElement = AXUIElementCreateApplication(pid)
 
         // Electron apps (Claude.app, VS Code, Slack…) only build their accessibility tree when asked.
@@ -116,7 +121,7 @@ enum SelectionReader {
         guard let focused = elementAttribute(appElement, kAXFocusedUIElementAttribute),
               let raw: String = attribute(focused, kAXSelectedTextAttribute) else { return nil }
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        return text.isEmpty ? nil : (text, focused)
+        return text.isEmpty ? nil : (text, focused, raw)
     }
 
     /// Text near the selection inside the focused element (text views, terminals, native apps).
@@ -195,7 +200,7 @@ enum SelectionReader {
         return (value as! AXUIElement)
     }
 
-    private static func rangeAttribute(_ element: AXUIElement, _ name: String) -> CFRange? {
+    static func rangeAttribute(_ element: AXUIElement, _ name: String) -> CFRange? {
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success, let value,
               CFGetTypeID(value) == AXValueGetTypeID() else { return nil }

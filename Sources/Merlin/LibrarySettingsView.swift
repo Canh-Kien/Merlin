@@ -862,6 +862,7 @@ private struct LSRules: View {
                       placeholder: "I'm a first-year student learning Python and economics. I prefer examples over theory.", text: $context)
             LSTextBox(key: "rules", detail: "How \(AppName.shown) must answer in a chat, every time.",
                       placeholder: "Straight forward answer: no beating around the bush, deliver the idea directly.", text: $rules)
+            Text("Changes count for new chats.").font(.geist(12)).foregroundStyle(Theme.inkSecondary.color).padding(.leading, 4)
         }
     }
 }

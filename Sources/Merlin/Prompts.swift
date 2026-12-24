@@ -43,12 +43,25 @@ enum Prompts {
     static let drawParts = """
         Then the picture carries the explanation. When it shows a thing with parts, or steps, number the 3 to 7 parts that matter: a white number in a dark circle of radius 10, directly before the printed name of the part, never without a name. Under the picture write one sentence with the main point, then a numbered list with the same numbers: the part in bold and what it does or why it is there, in at most 14 words each. In the words, write symbols as maths ($P_1$), never as HTML. Graphs get names but no numbers, and 1-3 short sentences.
         """
-    static func system(webSearch: Bool, sectors: [String] = Sector.defaults, sectorHints: [String: String] = [:], features: Features = .all) -> String {
+    /// The first rules of a chat with nothing highlighted: most such messages are no question about the screen.
+    static let blankRules = [
+        "First work out why they wrote, and give only what that needs. A greeting or thanks gets one short friendly line and nothing else: to a greeting, a hello and \"How can I help you today?\". A question that makes sense by itself (\"Explain photosynthesis\") is about that topic, not about their screen: use the screen only to see what they study and at which level, and never mention it. Words that point at something (\"this\", \"it\", \"here\", \"is my answer right?\") are about their screen or the last answer: look there and answer about that. If you can't tell what they mean, ask one short question.",
+        "Never describe their screen back to them, and ignore what is on it that they did not ask about.",
+    ]
+    /// People asked for a short answer and got the result without the reason.
+    static let mainPointRule = "However short the answer must be, its first sentence gives the main point: the one idea that answers the question (for a why or how question, the actual cause, not only the result). To make it shorter, cut examples, background and side facts. Never cut the main point, or a condition without which it is wrong."
+
+    /// `blank`: nothing is highlighted. `look`: Claude may ask for a new picture of the screen (`ScreenLook`).
+    static func system(webSearch: Bool, sectors: [String] = Sector.defaults, sectorHints: [String: String] = [:], features: Features = .all, blank: Bool = false, look: Bool = false) -> String {
         var rules = [
             "Answer only what they asked, in 2-4 short plain-language sentences (aim for under ~80 words) unless they ask for more.",
             "Use the screenshot and surrounding text to figure out what \"this\", \"it\", or a term refers to. Ignore unrelated things on screen and never describe the screenshot back to them.",
             "Sometimes they can't highlight text (a scanned PDF, an image, a diagram), so instead they snip the area they're asking about and send it as an image. Treat that snip exactly like highlighted text.",
+            "A greeting or thanks gets one short friendly line and nothing else.",
         ]
+        if blank { rules = blankRules + [rules[0]] }
+        if look { rules.append(ScreenLook.rule) }
+        rules.append(mainPointRule)
         if webSearch {
             rules += [
                 "Accuracy matters more than speed. If the answer depends on specific facts, versions, numbers, names, recent events, or anything you aren't sure about, use web search to check before answering. Skip searching for simple concept explanations you're confident about.",
@@ -67,14 +80,21 @@ enum Prompts {
             "Add one tiny concrete example only if it genuinely makes it click.",
             "No headers, no long bullet lists, no preamble, and don't restate or summarize the passage back to them.",
             "If they ask you to go deeper, give a fuller explanation (up to ~200 words), still in plain language.",
-            "Follow-up questions refer to the same highlighted text and your earlier answers.",
+            blank ? "Follow-up questions continue this chat." : "Follow-up questions refer to the same highlighted text and your earlier answers.",
             metaRule(sectors, hints: sectorHints),
         ]
-        return """
+        let intro = blank ? """
+        You are \(AppName.shown), a study helper that lives next to the user's cursor. The user opened you with a keyboard \
+        shortcut and wrote a message. They highlighted nothing. A picture of their screen may come along, in case the \
+        message is about it.
+        """ : """
         You are \(AppName.shown), a quick clarifier that lives next to the user's cursor. The user highlighted a bit of \
         text (often from an explanation Claude gave them in another chat) and is confused about one part of it. \
         You get the highlighted text, sometimes the text around it, often a screenshot of their screen at the \
         moment they asked, and their question.
+        """
+        return """
+        \(intro)
 
         How to answer:
         \(rules.map { "- " + $0 }.joined(separator: "\n"))
@@ -88,6 +108,9 @@ enum Prompts {
     /// Where the boxes are read from. Tests swap in a throwaway store.
     static var personalSource = Settings.shared
 
+    /// "Always answer in English" was forgotten when the question came in Russian, and "short" made answers hardly shorter.
+    static let rulesHold = "Follow them in every answer, even where they differ from the guidance above. Where they ask for short answers without a number, that is one or two sentences, about 30 words. Where they name a language, every answer is wholly in that language, whatever language the question or the text is in; before you answer, check which language that is"
+
     /// The Context and Rules text for a system prompt, or "" when both are empty.
     static func personalBlock(context: String, rules: String) -> String {
         let about = context.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -97,10 +120,19 @@ enum Prompts {
             parts.append("What the user has told you about themselves. Use it when it helps, and don't recite it back:\n" + clip(about, maxPersonal))
         }
         if !must.isEmpty {
-            parts.append("The user's rules. Follow them in every answer, even where they differ from the guidance above:\n" + clip(must, maxPersonal))
+            parts.append("The user's rules. \(rulesHold):\n" + clip(must, maxPersonal))
         }
         return parts.joined(separator: "\n\n")
     }
+
+    /// Goes with every question when the rules name a language: in the system prompt alone it was forgotten now and then.
+    static func languageNote(rules: String) -> String {
+        let named = Set(languages.matches(in: rules, range: NSRange(location: 0, length: (rules as NSString).length)).map { (rules as NSString).substring(with: $0.range).lowercased() })
+        guard let one = named.first else { return "" }
+        let plain = named.count == 1 && one != "language" && one.allSatisfy(\.isASCII) && !one.contains(where: { $0 == "-" || $0 == " " })
+        return plain ? "\n\n(My rule: write the whole answer in \(one.capitalized).)" : "\n\n(My rule: write the whole answer in the language that my rules name.)"
+    }
+    private static let languages = regex(#"\b(?:language|english|russian|vietnamese|spanish|french|german|italian|portuguese|chinese|mandarin|cantonese|japanese|korean|arabic|hindi|turkish|polish|ukrainian|dutch)\b|язык|русск|английск|по-|tiếng |español|français|deutsch"#)
 
     /// A chat's system prompt with the user's Context and Rules added. This is set once when a chat starts, so follow-ups
     /// don't resend it. With both boxes empty, `base` comes back exactly as it went in.
@@ -221,9 +253,9 @@ enum Prompts {
                 parts.append("(The second image is my whole screen at that moment, for context.)")
             }
         } else if selection.isEmpty {
-            parts.append("Nothing is highlighted: I opened you with the keyboard shortcut to ask about whatever I'm doing.")
+            parts.append("Nothing is highlighted.")
             if hasScreenshot {
-                parts.append("(A screenshot of my screen at that moment is attached.)")
+                parts.append("(A screenshot of my screen is attached, in case my message is about it.)")
             }
         } else {
             parts.append("Highlighted: «\(clip(selection, selectionLimit))»")

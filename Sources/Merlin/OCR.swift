@@ -3,13 +3,22 @@ import Vision
 /// On-device character recognition (Apple's Vision), for scans and screenshots.
 enum OCR {
     static func text(in image: CGImage) -> String? {
-        let request = VNRecognizeTextRequest()
-        request.recognitionLevel = .accurate
-        request.usesLanguageCorrection = true
-        let handler = VNImageRequestHandler(cgImage: image, options: [:])
-        guard (try? handler.perform([request])) != nil else { return nil }
+        // Right after an update macOS gets its reader ready for the new app, and until then the usual way fails (seen: for the
+        // first minutes, in the whole run). The quick reader still works then.
+        guard let request = read(image, .accurate) ?? read(image, .fast) else { return nil }
         let lines = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
         return lines.isEmpty ? nil : lines.joined(separator: "\n")
+    }
+
+    private static func read(_ image: CGImage, _ level: VNRequestTextRecognitionLevel) -> VNRecognizeTextRequest? {
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = level
+        request.usesLanguageCorrection = true
+        do { try VNImageRequestHandler(cgImage: image, options: [:]).perform([request]) } catch {
+            NSLog("OCR: %@ failed: %@", level == .fast ? "quick" : "usual", "\(error)")
+            return nil
+        }
+        return request
     }
 
     /// After an update, macOS needs most of a minute to get its reader ready. Done once at the start, in the background, or

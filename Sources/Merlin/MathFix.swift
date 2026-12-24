@@ -1,4 +1,3 @@
-import CoreText
 import Foundation
 import SwiftMath
 
@@ -29,59 +28,51 @@ struct MathFix {
             .replacingOccurrences(of: #"\\"# + name + #"(?![A-Za-z])"#, with: "\\\\mathrm{\(command)}", options: .regularExpression)
     }
 
-    private static let frames: Set<String> = ["mathclap", "mathllap", "mathrlap", "clap", "llap", "rlap", "displaylimits", "raisebox", "framebox", "makebox", "resizebox", "scalebox", "mathinner", "mathchoice", "textsc", "textsl", "underbar", "protect", "bf", "it", "sf", "tt", "em", "normalfont", "bfseries", "itshape"]
+    private static let frames: Set<String> = ["mathclap", "displaylimits", "protect", "normalfont", "rmfamily", "sffamily", "ttfamily", "mdseries", "upshape", "unboldmath", "boldmath", "scriptsize", "footnotesize", "LARGE", "Huge", "nonscript", "null", "ignorespaces", "nopagebreak", "newline", "par", "smallskip", "medskip", "bigskip"]
+    /// Does this command only place or style what follows? Then it may go without a word when an equation is shown as words.
+    static func isSilent(_ command: String) -> Bool { frames.contains(command) || quiet.contains(command) || MTMathAtomFactory.fontStyleWithName(command) != nil }
+    private static let quiet: Set<String> = ["left", "right", "middle", "big", "Big", "bigg", "Bigg", "bigl", "Bigl", "biggl", "Biggl", "bigr", "Bigr", "biggr", "Biggr", "bigm", "Bigm", "biggm", "Biggm", "displaystyle", "textstyle", "scriptstyle", "scriptscriptstyle", "limits", "nolimits",
+                                             "mbox", "hbox", "textnormal", "textup", "textmd", "textsc", "textsl", "emph", "operatorname", "ce", "cee", "pu", "unit", "si", "SI", "num", "qty", "dfrac", "tfrac", "cfrac", "boldsymbol", "pmb", "symbf", "mathscr", "symcal", "boxed", "fbox", "ensuremath", "mathop", "mathbin", "mathrel", "mathord", "mathopen", "mathclose", "mathpunct", "mathinner", "mathstrut", "smash", "bbox", "strut", "tag",
+                                             "phantom", "hphantom", "vphantom", "nonumber", "notag", "hline", "hfill", "allowbreak", "nobreak", "noindent", "centering", "relax", "large", "Large", "small", "normalsize", "tiny", "huge", "label", "llap", "rlap", "clap", "mathllap", "mathrlap", "bold", "bf", "it", "sf", "tt", "em", "Bbb", "mathbbm", "mathds", "undrawable", "substack"]
     /// Functions the typesetter has no name for.
-    private static let functions: Set<String> = ["cosec", "sech", "csch", "cosech", "arsinh", "arcosh", "artanh", "arsech", "arcsinh", "arccosh", "arctanh", "arccot", "arcsec", "arccsc", "arccosec", "sgn", "erf", "lcm", "Var", "Cov", "Corr", "cis", "Arg", "tr", "rank"]
+    private static let functions: Set<String> = ["cosec", "arcosec", "arccoth", "arcoth", "Res", "diag", "Span", "sign", "supp", "id", "Hom", "End", "Aut", "ord", "adj", "Tr", "rot", "Prob", "Log", "Ln", "sech", "csch", "cosech", "arsinh", "arcosh", "artanh", "arsech", "arcsinh", "arccosh", "arctanh", "arccot", "arcsec", "arccsc", "arccosec", "sgn", "erf", "lcm", "Var", "Cov", "Corr", "cis", "Arg", "tr", "rank"]
 
     /// The sign a command stands for, for an equation that can only be shown as words. Nil: it is not a sign.
     static func plain(_ command: String) -> String? {
         _ = taught
-        return MTMathAtomFactory.atom(forLatexSymbol: command).map(\.nucleus)
+        let other = ["implies": "⟹", "impliedby": "⟸", "dots": "…", "dotsc": "…", "dotsb": "⋯", "lvert": "|", "rvert": "|", "lVert": "‖", "rVert": "‖", "celsius": "°C", "degreeCelsius": "°C", "grad": "∇", "laplacian": "∇²", "enspace": " ", "enskip": " ", "space": " ", "thinspace": " ", "quad": " ", "qquad": " "]
+        if let sign = other[command] ?? arrows[command] { return sign }
+        guard let atom = MTMathAtomFactory.atom(forLatexSymbol: command), !(atom is MTMathStyle) else { return nil }
+        return atom.nucleus.replacingOccurrences(of: String(wide), with: "")
     }
 
     // MARK: - Signs
 
-    private typealias Kind = MTMathAtomType
-    /// Commands the typesetter doesn't have, with the sign for each.
-    private static let signs: [(String, String, Kind)] = [
-        ("varsigma", "ς", .variable), ("varkappa", "ϰ", .variable), ("digamma", "ϝ", .variable),
-        ("leqslant", "⩽", .relation), ("geqslant", "⩾", .relation), ("leqq", "≦", .relation), ("geqq", "≧", .relation), ("lesssim", "≲", .relation), ("gtrsim", "≳", .relation), ("lll", "⋘", .relation), ("ggg", "⋙", .relation),
-        ("coloneqq", "≔", .relation), ("triangleq", "≜", .relation), ("nmid", "∤", .relation), ("nparallel", "∦", .relation), ("nsim", "≁", .relation), ("ncong", "≇", .relation), ("napprox", "≉", .relation), ("nequiv", "≢", .relation),
-        ("nless", "≮", .relation), ("ngtr", "≯", .relation), ("nleq", "≰", .relation), ("ngeq", "≱", .relation), ("preceq", "⪯", .relation), ("succeq", "⪰", .relation), ("approxeq", "≊", .relation), ("bowtie", "⋈", .relation),
-        ("nsubset", "⊄", .relation), ("nsupset", "⊅", .relation), ("nsubseteq", "⊈", .relation), ("nsupseteq", "⊉", .relation), ("subsetneq", "⊊", .relation), ("supsetneq", "⊋", .relation), ("notni", "∌", .relation),
-        ("vdash", "⊢", .relation), ("dashv", "⊣", .relation), ("vDash", "⊨", .relation), ("therefore", "∴", .relation), ("because", "∵", .relation),
-        ("rightleftharpoons", "⇌", .relation), ("leftrightharpoons", "⇋", .relation), ("rightleftarrows", "⇄", .relation), ("leftrightarrows", "⇆", .relation), ("rightharpoonup", "⇀", .relation), ("rightharpoondown", "⇁", .relation),
-        ("leftharpoonup", "↼", .relation), ("leftharpoondown", "↽", .relation), ("hookrightarrow", "↪", .relation), ("hookleftarrow", "↩", .relation), ("longmapsto", "⟼", .relation), ("nrightarrow", "↛", .relation), ("nleftarrow", "↚", .relation),
-        ("nRightarrow", "⇏", .relation), ("nLeftrightarrow", "⇎", .relation), ("twoheadrightarrow", "↠", .relation), ("rightsquigarrow", "⇝", .relation), ("leadsto", "⇝", .relation), ("upharpoonright", "↾", .relation),
-        ("circlearrowleft", "↺", .ordinary), ("circlearrowright", "↻", .ordinary), ("curvearrowright", "↷", .ordinary),
-        ("nexists", "∄", .ordinary), ("varnothing", "∅", .ordinary), ("complement", "∁", .ordinary), ("measuredangle", "∡", .ordinary), ("sphericalangle", "∢", .ordinary), ("square", "□", .ordinary), ("Box", "□", .ordinary), ("blacksquare", "■", .ordinary),
-        ("bigcirc", "◯", .ordinary), ("triangledown", "▽", .ordinary), ("blacktriangle", "▲", .ordinary), ("bigstar", "★", .ordinary), ("lozenge", "◊", .ordinary), ("Diamond", "◊", .ordinary), ("diamond", "⋄", .binaryOperator),
-        ("surd", "√", .ordinary), ("S", "§", .ordinary), ("P", "¶", .ordinary), ("copyright", "©", .ordinary), ("pounds", "£", .ordinary), ("euro", "€", .ordinary), ("yen", "¥", .ordinary), ("textregistered", "®", .ordinary), ("checkmark", "✓", .ordinary),
-        ("textperthousand", "‰", .ordinary), ("beth", "ℶ", .ordinary), ("eth", "ð", .ordinary), ("Finv", "Ⅎ", .ordinary), ("natural", "♮", .ordinary), ("sharp", "♯", .ordinary), ("flat", "♭", .ordinary),
-        ("smallsetminus", "∖", .binaryOperator), ("ltimes", "⋉", .binaryOperator), ("rtimes", "⋊", .binaryOperator), ("boxplus", "⊞", .binaryOperator), ("boxtimes", "⊠", .binaryOperator), ("circledast", "⊛", .binaryOperator), ("intercal", "⊺", .binaryOperator), ("dotplus", "∔", .binaryOperator),
-        ("ulcorner", "⌜", .open), ("urcorner", "⌝", .close),
-        ("texthyphen", "\u{2010}", .ordinary),
-    ]
-    /// Large signs that take limits at the side (integrals) or above and below.
-    private static let large: [(String, String, Bool)] = [
-        ("iint", "∬", false), ("iiint", "∭", false), ("oiint", "∯", false), ("bigoplus", "⨁", true), ("bigotimes", "⨂", true), ("bigodot", "⨀", true), ("biguplus", "⨄", true), ("bigsqcup", "⨆", true),
-        ("bigvee", "⋁", true), ("bigwedge", "⋀", true), ("bigcup", "⋃", true), ("bigcap", "⋂", true), ("coprod", "∐", true),
-    ]
-
     /// Adds them once. (`MathRender.render` holds a lock around this and around the typesetting.)
     private static let taught: Void = {
-        for (name, sign, kind) in signs { MTMathAtomFactory.add(latexSymbol: name, value: atom(sign, kind)) }
-        for (name, sign, limits) in large { MTMathAtomFactory.add(latexSymbol: name, value: MTMathAtomFactory.operatorWithName(sign, limits: limits)) }
+        for (name, sign, kind) in signs { teach(name, atom(sign, kind)) }
+        for (name, sign, limits) in large { teach(name, MTMathAtomFactory.operatorWithName(solid(sign), limits: limits)) }
     }()
+
+    /// Adds one sign. A sign that already had a name keeps it for when it is typed as itself: → must not become the last long arrow made.
+    private static func teach(_ name: String, _ atom: MTMathAtom) {
+        let before = MTMathAtomFactory.latexSymbolName(for: atom)
+        MTMathAtomFactory.add(latexSymbol: name, value: atom)
+        if let before, before != name, let first = MTMathAtomFactory.atom(forLatexSymbol: before) { MTMathAtomFactory.add(latexSymbol: before, value: first) }
+    }
+
+    /// A large sign of one character comes from the maths font, or it is a gap. One that font lacks is written as a text.
+    private static func solid(_ text: String) -> String { text.count == 1 && !text.allSatisfy(drawable) ? text + String(wide) : text }
 
     /// An atom of this kind. (The typesetter only gives out its own ones, so one of those gets another sign.)
     private static func atom(_ sign: String, _ kind: Kind) -> MTMathAtom {
         let like: String = switch kind {
         case .relation: "neq"
         case .binaryOperator: "pm"
-        case .variable: "pi"
+        case .variable where sign.allSatisfy(slants): "pi"
         case .open: "lceil"
         case .close: "rceil"
+        case .punctuation: "colon"
         default: "infty"
         }
         let atom = MTMathAtomFactory.atom(forLatexSymbol: like)!
@@ -91,37 +82,42 @@ struct MathFix {
 
     /// A command of our own for any text: a sign without a name, or a word that behaves as an operator (Var, argmax).
     private static func own(_ text: String, operator limits: Bool? = nil, kind: Kind = .ordinary) -> String {
-        let name = "zz" + (limits == nil ? "s" : limits! ? "l" : "o") + text.unicodeScalars.map { String($0.value, radix: 16).unicodeScalars.map { String(Character(UnicodeScalar(UInt8($0.value) < 58 ? UInt8($0.value) + 49 : UInt8($0.value) + 10))) }.joined() }.joined(separator: "z")
-        if !made.contains(name) {
-            made.insert(name)
-            MTMathAtomFactory.add(latexSymbol: name, value: limits.map { MTMathAtomFactory.operatorWithName(text, limits: $0) } ?? atom(text, kind))
-        }
+        let name = "zz" + (limits == nil ? "s" : limits! ? "l" : "o") + text.unicodeScalars.map { letters(Int($0.value)) }.joined(separator: "z")
+        if made.insert(name).inserted { teach(name, limits.map { MTMathAtomFactory.operatorWithName(solid(text), limits: $0) } ?? atom(text, kind)) }
         return "\\" + name
     }
     private static var made: Set<String> = []
+    /// A number in letters (a…p), since a command can't hold digits.
+    private static func letters(_ n: Int) -> String { String(n, radix: 16).unicodeScalars.map { String(Character(UnicodeScalar(UInt8($0.value) + ($0.value < 58 ? 49 : 10)))) }.joined() }
+
+    /// A mark over a whole group, as a command that already holds the group: the typesetter knows a dozen marks, and takes no more.
+    /// It can't be seen from outside how deep such a command goes, so it may only hold something shallow.
+    private static func over(_ mark: String, _ inner: String) -> String {
+        let key = mark + inner
+        if let name = marked[key] { return "\\" + name + " " }
+        let levels = MathDepth(inner).depth + marked.values.filter { inner.contains("\\" + $0) }.compactMap { deep[$0] }.reduce(0, max) + 1
+        guard levels <= 12, let list = read(inner).list, !list.atoms.isEmpty, let atom = MTMathAtomFactory.accent(withName: "hat") else { return "\\undrawable " }
+        _ = own(mark) // the mark itself, typed, stays the mark
+        atom.nucleus = mark
+        atom.innerList = list
+        // The names go round: one equation can't use as many, and none is needed after its equation is drawn.
+        let name = "zza" + letters(next + 4096)
+        next = (next + 1) % 1000
+        if let old = marked.first(where: { $0.value == name })?.key { marked[old] = nil }
+        (marked[key], deep[name]) = (name, levels)
+        teach(name, atom)
+        return "\\" + name + " "
+    }
+    private static var marked: [String: String] = [:], deep: [String: Int] = [:], next = 0
 
     /// Signs typed as themselves that are written some other way in LaTeX.
     private static let typed: [Character: String] = [
         "−": "-", "–": "-", "‑": "-", "’": "'", "′": "'", "″": "''", "\u{00A0}": "\\ ", "\u{2009}": "\\,", "\u{202F}": "\\,", "\u{200B}": "", "\u{2061}": "", "\u{2062}": "",
         "½": "\\frac{1}{2}", "¼": "\\frac{1}{4}", "¾": "\\frac{3}{4}", "⅓": "\\frac{1}{3}", "⅔": "\\frac{2}{3}", "⅛": "\\frac{1}{8}", "µ": "{\\mu}", "·": "{\\cdot}", "⋅": "{\\cdot}", "…": "{\\ldots}", "⋯": "{\\cdots}", "∗": "*", "∕": "/", "⁄": "/",
         "⟨": "\\langle ", "⟩": "\\rangle ", "∣": "|", "‖": "\\|", "∥": "{\\parallel}", "⊥": "{\\perp}", "⟂": "{\\perp}", "∑": "\\sum ", "∏": "\\prod ", "∫": "\\int ", "∮": "\\oint ", "∬": "\\iint ", "≔": "{\\coloneqq}", "ϕ": "{\\phi}", "φ": "{\\varphi}", "ε": "{\\varepsilon}", "ϵ": "{\\epsilon}",
+        "⇝": "{\\rightsquigarrow}", "↝": "{\\rightsquigarrow}", "ᵝ": "^{\\beta}", "ᵞ": "^{\\gamma}", "ᵟ": "^{\\delta}", "ᶿ": "^{\\theta}", "ᵠ": "^{\\phi}", "ᵡ": "^{\\chi}", "ᵦ": "_{\\beta}", "ᵧ": "_{\\gamma}", "ᵨ": "_{\\rho}", "ᵩ": "_{\\phi}", "ᵪ": "_{\\chi}", "\u{2003}": "\\quad ", "‴": "'''", "⁗": "''''",
         "“": "\"", "”": "\"", "‘": "'", "ﬁ": "fi", "⟹": "{\\Longrightarrow}", "⟺": "{\\Longleftrightarrow}", "⇒": "{\\Rightarrow}", "⇔": "{\\Leftrightarrow}",
     ]
-    private static let raised = Array("⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ⁿⁱ"), raisedPlain = Array("0123456789+-=()ni")
-    private static let lowered = Array("₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎ₐₑₒₓₕₖₗₘₙₚₛₜᵢⱼ"), loweredPlain = Array("0123456789+-=()aeoxhklmnpstij")
-
-    /// Can the maths font draw it?
-    private static func drawable(_ c: Character) -> Bool {
-        guard let font else { return true }
-        let units = Array(String(c).utf16)
-        var glyphs = [CGGlyph](repeating: 0, count: units.count)
-        return CTFontGetGlyphsForCharacters(font, units, &glyphs, units.count)
-    }
-    private static let font: CTFont? = {
-        let f = CTFontCreateWithName("LatinModernMath-Regular" as CFString, 12, nil)
-        return CTFontCopyPostScriptName(f) as String == "LatinModernMath-Regular" ? f : nil
-    }()
-
     // MARK: - Reading
 
     private let s: [Character]
@@ -208,6 +204,10 @@ struct MathFix {
         let a = argument()
         switch a {
         case "\\lvert", "\\rvert", "\\vert", "∣": return "|"
+        case "\\lbrack": return "["
+        case "\\rbrack": return "]"
+        case "\\lparen": return "("
+        case "\\rparen": return ")"
         case "\\lVert", "\\rVert", "\\Vert", "‖": return "\\|"
         case "{", "}": return "\\" + a
         case "⟨": return "\\langle "
@@ -233,11 +233,11 @@ struct MathFix {
                 spaces()
                 script = true
                 if i < s.count, s[i].isASCII, !"{}\\^_%#~&".contains(s[i]) { out.append(s[i]); i += 1 } else if i < s.count, s[i] == "{" { out += "{" + part(group() ?? "") + "}" }
-            } else if c == "√" {
+            } else if let degree = ["√": "", "∛": "[3]", "∜": "[4]"][c] {
                 i += 1
                 var under = group("(", ")") ?? ""
                 if under.isEmpty { while i < s.count, s[i].isNumber && s[i].isASCII || (under.isEmpty && s[i].isLetter) { under.append(s[i]); i += 1 } }
-                out += under.isEmpty ? "\\sqrt{\\ }" : "\\sqrt{" + part(under) + "}"
+                out += "\\sqrt" + degree + (under.isEmpty ? "{\\ }" : "{" + part(under) + "}")
             } else if c == "\\" {
                 i += 1
                 let name = word()
@@ -252,10 +252,14 @@ struct MathFix {
                         out += "\\\\"
                         _ = i < s.count && s[i] == "[" ? group("[", "]") : nil // \\[4pt]: only a distance
                     case let x where !x.isASCII: out += sign(x)
+                    case "&": out += Self.own("&") + " "
+                    case "'", "`", "^", "\"", "=", ".": out += "\\" + ["'": "acute", "`": "grave", "^": "hat", "\"": "ddot", "=": "bar", ".": "dot"][next]! + "{" + part(argument()) + "}" // as in words: \'e
+                    case "/", "-", "@", "(", ")", "[", "]", "\t": break // only a place, or a fence
+                    case let x where !"{}$#%_| ,;!".contains(x): out.append(x)
                     default: out += "\\" + String(next)
                     }
                 } else {
-                    if i < s.count, s[i] == "*", ["operatorname", "tag", "hspace"].contains(name) { i += 1 }
+                    if i < s.count, s[i] == "*", ["operatorname", "tag", "hspace", "dv", "pdv", "odv", "abs", "norm", "ev", "mel"].contains(name) { i += 1 }
                     let piece = command(name)
                     // The typesetter leaves no room between a + and a coloured part.
                     if piece.hasPrefix("\\color{"), out.range(of: #"[=+\-<>]\s*$"#, options: .regularExpression) != nil { out += "\\;" }
@@ -264,6 +268,9 @@ struct MathFix {
             } else if c == "%" || c == "#" {
                 out += "\\" + String(c)
                 i += 1
+            } else if c == "$" { // money. Else a fence round maths, which is maths already.
+                i += 1
+                if i < s.count, s[i].isASCII, s[i].isNumber, s.filter({ $0 == "$" }).count % 2 == 1 || s.first != "$" { out += "\\$" }
             } else if c == "~" {
                 out += "\\ "
                 i += 1
@@ -297,22 +304,50 @@ struct MathFix {
     /// A sign that isn't ASCII, as a command. In braces, so that nothing after it can run into the name.
     private func sign(_ c: Character) -> String {
         if let known = Self.typed[c] { return known }
-        let atom = Self.atom(String(c), .ordinary)
-        if let name = MTMathAtomFactory.latexSymbolName(for: atom), name.allSatisfy({ $0.isASCII && $0.isLetter }) { return "{\\\(name)}" }
-        if c.unicodeScalars.count == 1, ("А"..."я").contains(c) { return String(c) } // the typesetter knows these
-        // One it can't draw (Chinese, an emoji): an unknown command, so that the whole equation is shown as words instead.
-        return Self.drawable(c) ? "{\(Self.own(String(c)))}" : "\\undrawable "
+        let scalars = c.unicodeScalars, first = scalars.first!
+        if scalars.count == 1 {
+            let atom = Self.atom(String(c), .ordinary)
+            if let name = MTMathAtomFactory.latexSymbolName(for: atom), name.allSatisfy({ $0.isASCII && $0.isLetter }) { return "{\\\(name)}" }
+            if ("А"..."я").contains(c) { return String(c) } // the typesetter knows these
+            if first.properties.isWhitespace { return "\\ " }
+            if first.properties.isVariationSelector || first.properties.generalCategory == .format { return "" } // no ink of its own: an invisible times, a joiner
+            // ⅕, ⅚: a fraction with numbers of its own.
+            let halves = String(c).decomposedStringWithCompatibilityMapping.components(separatedBy: "⁄")
+            if halves.count == 2, !halves[0].isEmpty { return halves[1].isEmpty ? "1/" : "\\frac{\(halves[0])}{\(halves[1])}" }
+            if Self.drawable(c) { return "{\(Self.own(String(c)))}" }
+        }
+        // ŷ, ẋ, a⃗: a letter and its marks. A variation sign (✓ as a picture or as a letter) is none.
+        let apart = String(c).decomposedStringWithCanonicalMapping.unicodeScalars.filter { !$0.properties.isVariationSelector }
+        if apart.count > 1, let letter = apart.first {
+            var out = letter.isASCII ? String(letter) : sign(Character(letter))
+            for mark in apart.dropFirst() {
+                if mark == "\u{338}" { // struck through
+                    let name = out.trimmingCharacters(in: CharacterSet(charactersIn: "{}"))
+                    out = Self.negated[name].map { "{" + $0 + "}" } ?? "\\text{ not }" + out
+                } else if let known = MTMathAtomFactory.accentValueToName[String(Character(mark))] { out = "\\\(known){\(out)}" } else if Self.drawable(Character(mark)) { out = Self.over(String(Character(mark)), out) } else { return "\\undrawable " }
+            }
+            return "{\(out)}"
+        }
+        if apart.count == 1, scalars.count > 1 { return apart.first!.properties.isEmojiPresentation ? "\\undrawable " : sign(Character(apart.first!)) }
+        // One that only a font of the system has. If none is right (Chinese, an emoji): an unknown command, so that the whole equation is shown as words instead.
+        return Self.borrowed(c) ? "{\(Self.own(String(c)))}" : "\\undrawable "
     }
 
     /// Words inside an equation. `kept`: the typesetter keeps their spaces.
     private func words(_ text: String, kept: Bool) -> String {
         var out = "", skip = false
         for c in text {
-            if skip { skip = false; if c.isASCII { out += "\\" + String(c); continue } }
+            if skip {
+                skip = false
+                if c == "&" { out += "{\(Self.own("&"))}"; continue }
+                if c.isASCII { out += "\\" + String(c); continue }
+            }
             switch c {
             case "\\": skip = true
-            case "$": break
-            case "%", "#", "&": out += "\\" + String(c)
+            case "$": break // a fence. (\$ is money.)
+            case "%", "#", "_": out += "\\" + String(c)
+            case "&": out += "{\(Self.own("&"))}"
+            case "^": out += "{\(Self.own("^"))}"
             case "-", "‑": out += "{\\texthyphen}"
             case "–": out += "{\(Self.own("–"))}"
             case " ", "~": out += kept && c == " " ? " " : "\\ "
@@ -330,8 +365,10 @@ struct MathFix {
     private static let negated = ["=": "\\neq ", "\\in": "\\notin ", "\\ni": "\\notni ", "\\subset": "\\nsubset ", "\\supset": "\\nsupset ", "\\subseteq": "\\nsubseteq ", "\\supseteq": "\\nsupseteq ", "\\equiv": "\\nequiv ", "\\approx": "\\napprox ",
                                   "\\sim": "\\nsim ", "\\cong": "\\ncong ", "<": "\\nless ", ">": "\\ngtr ", "\\leq": "\\nleq ", "\\geq": "\\ngeq ", "\\le": "\\nleq ", "\\ge": "\\ngeq ", "\\mid": "\\nmid ", "\\parallel": "\\nparallel ", "\\exists": "\\nexists ",
                                   "\\Rightarrow": "\\nRightarrow ", "\\rightarrow": "\\nrightarrow ", "\\to": "\\nrightarrow ",
-                                  "\\implies": "\\nRightarrow ", "\\Longrightarrow": "\\nRightarrow ", "\\iff": "\\nLeftrightarrow ", "\\Leftrightarrow": "\\nLeftrightarrow ", "\\Longleftrightarrow": "\\nLeftrightarrow ", "\\leftarrow": "\\nleftarrow ", "\\gets": "\\nleftarrow "]
-    private static let arrows = ["xrightarrow": "⟶", "xleftarrow": "⟵", "xleftrightarrow": "⟷", "xRightarrow": "⟹", "xLeftarrow": "⟸", "xrightleftharpoons": "⇌", "xmapsto": "⟼"]
+                                  "\\implies": "\\nRightarrow ", "\\Longrightarrow": "\\nRightarrow ", "\\iff": "\\nLeftrightarrow ", "\\Leftrightarrow": "\\nLeftrightarrow ", "\\Longleftrightarrow": "\\nLeftrightarrow ", "\\leftarrow": "\\nleftarrow ", "\\gets": "\\nleftarrow ",
+                                  "\\prec": "\\nprec ", "\\succ": "\\nsucc ", "\\preceq": "\\npreceq ", "\\succeq": "\\nsucceq ", "\\preccurlyeq": "\\npreceq ", "\\succcurlyeq": "\\nsucceq ", "\\vdash": "\\nvdash ", "\\vDash": "\\nvDash ", "\\models": "\\nvDash ", "\\Vdash": "\\nVdash ", "\\leqslant": "\\nleqslant ", "\\geqslant": "\\ngeqslant ",
+                                  "\\lesssim": "\\nlesssim ", "\\gtrsim": "\\ngtrsim ", "\\leftrightarrow": "\\nleftrightarrow ", "\\Leftarrow": "\\nLeftarrow ", "\\triangleleft": "\\ntriangleleft ", "\\triangleright": "\\ntriangleright ", "\\trianglelefteq": "\\ntrianglelefteq ", "\\trianglerighteq": "\\ntrianglerighteq "]
+    private static let arrows = ["xrightarrow": "⟶", "xleftarrow": "⟵", "xleftrightarrow": "⟷", "xRightarrow": "⟹", "xLeftarrow": "⟸", "xrightleftharpoons": "⇌", "xmapsto": "⟼", "xLeftrightarrow": "⟺", "xhookrightarrow": "↪", "xhookleftarrow": "↩", "xtwoheadrightarrow": "↠", "xtwoheadleftarrow": "↞", "xrightharpoonup": "⇀", "xrightharpoondown": "⇁", "xleftharpoonup": "↼", "xleftharpoondown": "↽", "xleftrightharpoons": "⇋", "xrightleftarrows": "⇄", "xtofrom": "⇄", "xlongequal": "="]
 
     private mutating func command(_ name: String) -> String {
         switch name {
@@ -369,7 +406,14 @@ struct MathFix {
             let star = i > 0 && s[i - 1] == "*"
             let plain = words(argument(), kept: true).replacingOccurrences(of: #"\\[ ,;!]|[{}]"#, with: "", options: .regularExpression)
             return Self.own(plain, operator: star) + " "
-        case "left", "right": return "\\" + name + bracket()
+        case "left", "right":
+            let sign = bracket(), plain = sign.trimmingCharacters(in: .whitespaces)
+            // One that can't grow (⟦, ⌜) stands beside a bracket that isn't there.
+            if sign.count == 1 ? !sign.allSatisfy(\.isASCII) : plain.count > 2 && MTMathAtomFactory.boundary(forDelimiter: String(plain.dropFirst())) == nil && MTMathAtomFactory.atom(forLatexSymbol: String(plain.dropFirst())) != nil {
+                let own = part(plain)
+                return name == "left" ? "\\left." + own + " " : own + "\\right."
+            }
+            return "\\" + name + sign
         case "middle": return bracket()
         case "big", "Big", "bigg", "Bigg", "bigl", "Bigl", "biggl", "Biggl", "bigr", "Bigr", "biggr", "Biggr", "bigm", "Bigm", "biggm", "Biggm": return bracket()
         case "not":
@@ -378,10 +422,25 @@ struct MathFix {
             return next.isEmpty ? "" : Self.negated[next] ?? "\\text{ not }" + part(next)
         case let name where Self.functions.contains(name): return Self.own(name, operator: false) + " "
         case "dddot", "ddddot": return stacked(above: name == "dddot" ? "..." : "....", on: argument())
-        case "overset", "stackrel": return stacked(above: argument(), on: argument())
+        case "overset", "stackrel":
+            let above = argument(), base = argument()
+            // An arc or an arrow over letters lies over all of them.
+            if let mark = Self.lying[above.trimmingCharacters(in: .whitespaces)], base.contains(where: \.isLetter), !base.contains("\\") { return Self.over(mark, part(base)) }
+            return stacked(above: above, on: base)
         case "underset":
             let below = argument()
             return stacked(below: below, on: argument())
+        case "overunderset", "underoverset":
+            let first = argument(), second = argument()
+            return stacked(above: name == "overunderset" ? first : second, below: name == "overunderset" ? second : first, on: argument())
+        case let mark where Self.marks[mark] != nil: return Self.over(Self.marks[mark]!, part(argument()))
+        case let mark where Self.under[mark] != nil: return stacked(below: Self.under[mark]!, on: argument(), whole: true)
+        case "Overrightarrow": return stacked(above: "\\Longrightarrow", on: argument(), whole: true)
+        case "underbar": return "\\underline{" + part(argument()) + "}"
+        case "varinjlim": return stacked(below: "⟶", on: "lim", upright: true)
+        case "varprojlim": return stacked(below: "⟵", on: "lim", upright: true)
+        case "varliminf": return "\\underline{" + Self.own("lim", operator: false) + "}"
+        case "varlimsup": return "\\overline{" + Self.own("lim", operator: false) + "}"
         case let arrow where Self.arrows[arrow] != nil:
             let below = group("[", "]")
             return long(Self.arrows[arrow]!, above: part(argument()), below: below.map { part($0) } ?? "")
@@ -391,19 +450,39 @@ struct MathFix {
         case "cancelto":
             let to = part(argument())
             return "\\color{#8A857C}{" + part(argument()) + "}^{" + to + "}"
-        case "boxed", "fbox", "ensuremath", "mathop", "mathbin", "mathrel", "mathord", "mathstrut", "smash", "bbox": return "{" + part(argument()) + "}"
+        case "mathstrut": return ""
+        case "boxed", "fbox", "ensuremath", "mathop", "mathbin", "mathrel", "mathord", "mathopen", "mathclose", "mathpunct", "mathinner", "smash", "bbox", "llap", "rlap", "clap", "mathllap", "mathrlap", "framebox", "makebox":
+            while group("[", "]") != nil {}
+            return "{" + part(argument()) + "}"
+        case "raisebox", "scalebox", "htmlClass", "htmlId", "htmlStyle", "htmlData", "cssId", "class", "style":
+            _ = argument()
+            while group("[", "]") != nil {}
+            return "{" + part(argument()) + "}"
+        case "resizebox", "fcolorbox":
+            (_, _) = (argument(), argument())
+            return "{" + part(argument()) + "}"
+        case "enclose": // a circle or a box is only a frame, but a line through it says something
+            let kind = argument()
+            if kind.contains("strike") { return "\\color{#8A857C}{" + part(argument()) + "}" }
+            return ["circle", "box", "roundedbox"].contains(kind) ? "{" + part(argument()) + "}" : "\\undrawable "
+        case "href": _ = argument(); return "{" + part(argument()) + "}"
+        case "url", "path": return "\\text{" + words(argument(), kept: true) + "}"
         case "phantom", "hphantom", "vphantom":
             _ = argument()
             return name == "vphantom" ? "" : "\\quad "
-        case "hspace", "vspace", "kern", "hskip", "mkern", "mskip":
-            _ = group()
+        case "hspace", "vspace", "kern", "hskip", "mkern", "mskip", "mspace":
+            if group() == nil { while i < s.count, s[i].isASCII, s[i].isNumber || "-. ".contains(s[i]) { i += 1 }; for unit in ["mu", "em", "ex", "pt", "px", "cm", "mm"] where s[i...].starts(with: Array(unit)) { i += 2; break } } // \kern3mu
             return "\\ "
         case "thinspace": return "\\,"
-        case "enspace", "space", "nobreakspace", "medspace", "thickspace": return "\\ "
+        case "negthinspace", "negmedspace", "negthickspace": return "\\!"
+        case "enspace", "enskip", "space", "nobreakspace", "medspace", "thickspace": return "\\ "
         case "label", "ref", "eqref":
             _ = argument()
             return ""
-        case "nonumber", "notag", "hline", "limits" where name != "limits", "hfill", "allowbreak", "nobreak", "noindent", "centering", "strut", "relax", "large", "Large", "small", "normalsize", "tiny", "huge": return ""
+        case "nonumber", "notag", "hline", "limits" where name != "limits", "hfill", "allowbreak", "nobreak", "noindent", "centering", "strut", "toprule", "midrule", "bottomrule", "hdashline", "relax", "large", "Large", "small", "normalsize", "tiny", "huge": return ""
+        case "cline", "cdashline", "cmidrule":
+            _ = argument()
+            return ""
         case "tag":
             after += " (" + argument() + ")"
             return ""
@@ -420,26 +499,156 @@ struct MathFix {
         case "substack":
             return part(argument().replacingOccurrences(of: #"\\"#, with: ",\\ "))
         case "begin": return environment()
+        case "bf", "rm", "it", "sf", "tt", "cal", "frak", "mit", "Bbb", "bold", "mathbbm", "mathds", "mathbfit", "bfseries", "itshape", "em", "textsc", "textsl":
+            let full = ["cal": "mathcal", "frak": "mathfrak", "Bbb": "mathbb", "bold": "mathbf", "mathbbm": "mathbb", "mathds": "mathbb", "mathbfit": "bm", "mit": "mathit", "bfseries": "mathbf", "itshape": "mathit", "em": "mathit"][name] ?? "math" + name
+            if name.hasPrefix("text") { return "\\text{" + words(argument(), kept: true) + "}" }
+            // {\bf x y}: the old way goes on to the end of the group.
+            return "\\" + full + "{" + part(group() ?? (["Bbb", "bold", "mathbbm", "mathds", "mathbfit"].contains(name) ? argument() : restOfGroup())) + "}"
         case "mathrm", "mathbf", "mathit", "mathsf", "mathtt", "mathcal", "mathbb", "mathfrak", "bm":
             // \mathrm{m s^{-1}}: spaces between units stay, as people expect to see them.
             guard let g = group() else { return "\\" + name + " " }
             let inside = part(g)
             return "\\" + name + "{" + (name == "mathrm" ? inside.replacingOccurrences(of: #"(?<=[A-Za-z0-9}]) +(?=[A-Za-z])"#, with: "\\\\,", options: .regularExpression) : inside) + "}"
         default:
+            if let made = helper(name) { return made }
             return "\\" + name + (i < s.count && s[i].isLetter ? " " : "")
         }
     }
 
+    /// A mark that \overset can lay over letters.
+    private static let lying = ["\\frown": "⏜", "⌢": "⏜", "⏜": "⏜", "\\smallfrown": "⏜", "\\rightarrow": "\u{20D7}", "\\to": "\u{20D7}", "\\longrightarrow": "\u{20D7}", "→": "\u{20D7}", "\\leftarrow": "\u{20D6}", "←": "\u{20D6}", "\\leftrightarrow": "\u{20E1}", "↔": "\u{20E1}"]
+
+    /// Commands of the packages for physics, chemistry and numbers, and a few that stand for a small construction. Nil: none of them.
+    private mutating func helper(_ name: String) -> String? {
+        func pair(_ open: String, _ inside: String, _ close: String) -> String { "\\left" + open + inside + "\\right" + close + " " }
+        let a = "\\langle ", z = "\\rangle "
+        switch name {
+        // Quantum mechanics
+        case "abs", "absolutevalue": return pair("|", part(argument()), "|")
+        case "norm": return pair("\\|", part(argument()), "\\|")
+        case "ket", "Ket": return pair("|", part(argument()), z)
+        case "bra", "Bra": return pair(a, part(argument()), "|")
+        case "braket", "Braket", "ip", "innerproduct":
+            let first = part(argument())
+            return pair(a, first + (group().map { "|" + part($0) } ?? (name.lowercased() == "braket" ? "" : "|" + first)), z)
+        case "ketbra", "op", "outerproduct", "dyad":
+            let first = part(argument()), second = group().map { part($0) } ?? first
+            return pair("|", first, z) + pair(a, second, "|")
+        case "ev", "expval", "expectationvalue":
+            let inside = part(argument())
+            return pair(a, group().map { let state = part($0); return state + "|" + inside + "|" + state } ?? inside, z)
+        case "mel", "matrixel", "matrixelement": return pair(a, part(argument()) + "|" + part(argument()) + "|" + part(argument()), z)
+        case "comm", "commutator": return pair("[", part(argument()) + "," + part(argument()), "]")
+        case "acomm", "anticommutator", "pb", "poissonbracket": return pair("\\{", part(argument()) + "," + part(argument()), "\\}")
+        case "order": return "\\mathcal{O}" + pair("(", part(argument()), ")")
+        case "eval", "evaluated": return pair(".", part(argument()), "|")
+        case "set", "Set": return pair("\\{", part(argument()), "\\}")
+        // Derivatives and vectors
+        case "dd", "differential":
+            let n = group("[", "]").map { "^{" + part($0) + "}" } ?? ""
+            return "\\mathrm{d}" + n + "{" + part(argument()) + "}"
+        case "dv", "derivative", "odv", "pdv", "pderivative", "partialderivative", "fdv", "functionalderivative":
+            let d = name.hasPrefix("p") ? "\\partial " : name.hasPrefix("f") ? "\\delta " : "\\mathrm{d}"
+            let n = group("[", "]").map { "^{" + part($0) + "}" }, first = part(argument())
+            guard let second = group().map({ part($0) }) else { return "\\frac{" + d + (n ?? "") + "}{" + d + first + (n ?? "") + "}" }
+            if name.hasPrefix("p"), n == nil, let third = group().map({ part($0) }) { return "\\frac{" + d + "^{2}" + first + "}{" + d + second + d + third + "}" }
+            return "\\frac{" + d + (n ?? "") + first + "}{" + d + second + (n ?? "") + "}"
+        case "va", "vectorarrow": return "\\vec{\\mathbf{" + part(argument()) + "}}"
+        case "vb", "vectorbold": return "\\mathbf{" + part(argument()) + "}"
+        case "vu", "vectorunit": return "\\hat{\\mathbf{" + part(argument()) + "}}"
+        case "grad", "gradient": return "\\nabla "
+        case "curl": return "\\nabla\\times "
+        case "divergence": return "\\nabla\\cdot "
+        case "laplacian": return "\\nabla^{2}"
+        // Numbers with units
+        case "celsius", "degreeCelsius", "textcelsius": return "{}^{\\circ}\\mathrm{C}"
+        case "SIrange", "qtyrange", "numrange":
+            _ = group("[", "]")
+            let from = number(argument()), to = number(argument())
+            return from + "\\text{ to }" + to + (name == "numrange" ? "" : "\\," + unit(argument()))
+        // Constructions
+        case "genfrac":
+            let open = argument(), close = argument(), rule = argument(), _ = argument(), top = part(argument()), bottom = part(argument())
+            let bare = rule.hasPrefix("0")
+            if bare, open == "(", close == ")" { return "\\binom{" + top + "}{" + bottom + "}" }
+            let inside = bare ? "{" + top + " \\atop " + bottom + "}" : "\\frac{" + top + "}{" + bottom + "}"
+            return open.isEmpty && close.isEmpty ? inside : pair(open.isEmpty ? "." : open + " ", inside, close.isEmpty ? "." : close + " ")
+        case "prescript": return "{}^{" + part(argument()) + "}_{" + part(argument()) + "}" + part(argument())
+        case "sideset":
+            let before = part(argument()), behind = part(argument()), sign = argument()
+            return "{}" + before + part(sign) + (["\\sum", "\\prod"].contains(sign) ? "\\nolimits" : "") + behind
+        case "tensor", "indices":
+            let base = name == "tensor" ? part(argument()) : ""
+            var inner = MathFix(argument(), display: display, depth: depth + 1), out = "{" + base + "}"
+            guard inner.depth <= Self.deepest else { return "\\undrawable " }
+            while inner.i < inner.s.count { // each index in a place of its own
+                let c = inner.s[inner.i]
+                if c == "^" || c == "_" { inner.i += 1; out += "{}" + String(c) + "{" + inner.part(inner.argument()) + "}" } else { out += inner.part(inner.argument()) }
+            }
+            return out
+        case "root":
+            let rest = String(s[i...])
+            guard let of = rest.range(of: "\\of") else { return nil }
+            i += rest.distance(from: rest.startIndex, to: of.upperBound)
+            let degree = String(rest[..<of.lowerBound]).trimmingCharacters(in: CharacterSet(charactersIn: "{} "))
+            return "\\sqrt[" + part(degree) + "]{" + part(argument()) + "}"
+        case "rule":
+            _ = group("[", "]")
+            let wide = argument(), high = argument()
+            return wide.hasPrefix("0") || high.hasPrefix("0") ? "" : Self.own("—") + " "
+        case "LaTeX", "TeX", "KaTeX", "MathJax": return "\\text{" + name + "}"
+        case "verb":
+            if i < s.count, s[i] == "*" { i += 1 }
+            guard i < s.count, let end = s[(i + 1)...].firstIndex(of: s[i]) else { return "\\undrawable " }
+            defer { i = end + 1 }
+            return "\\text{" + String(s[(i + 1)..<end]).map { "\\{}^~$".contains($0) ? "{" + Self.own(String($0)) + "}" : words(String($0), kept: true) }.joined() + "}"
+        case "char", "symbol":
+            let text = group() ?? { var n = ""; while i < s.count, s[i].isASCII, s[i].isNumber || s[i].isUppercase && n.hasPrefix("\"") || n.isEmpty && "\"'`".contains(s[i]) || n == "`" { n.append(s[i]); i += 1 }; return n }()
+            let code = text.hasPrefix("`") ? text.dropFirst().unicodeScalars.first?.value : text.hasPrefix("\"") ? UInt32(text.dropFirst(), radix: 16) : text.hasPrefix("'") ? UInt32(text.dropFirst(), radix: 8) : UInt32(text)
+            guard let code, code > 32, code != 127, let c = UnicodeScalar(code) else { return "\\undrawable " }
+            return c.isASCII ? "{" + Self.own(String(Character(c))) + "}" : sign(Character(c))
+        case "chemfig": // a chain of letters and bonds; a ring or a branch needs a drawing
+            let text = argument().replacingOccurrences(of: "~", with: "#")
+            return text.range(of: #"^[A-Za-z0-9_=#\-]+$"#, options: .regularExpression) != nil ? chemistry(text.replacingOccurrences(of: "_", with: "")) : "\\undrawable "
+        case "bond":
+            let kind = argument()
+            return ["-": "\\text{\\texthyphen}", "1": "\\text{\\texthyphen}", "=": "=", "2": "=", "#": "\\equiv ", "3": "\\equiv ", "->": "\\rightarrow ", "<-": "\\leftarrow "][kind] ?? (kind.contains("~") || kind.contains(".") ? "\\cdots " : "\\undrawable ")
+        default: return nil
+        }
+    }
+
     /// A sign with something over or under it, when the sign can carry it; else the small part goes to the side.
-    private mutating func stacked(above: String = "", below: String = "", on base: String) -> String {
+    /// `whole`: at the side it would say something else (an arrow under AB), so then the equation is shown as words.
+    private mutating func stacked(above: String = "", below: String = "", on base: String, whole: Bool = false, upright: Bool = false) -> String {
         let a = above.isEmpty ? "" : "^{" + part(above) + "}", b = below.isEmpty ? "" : "_{" + part(below) + "}"
-        let sign: String? = base.count == 1 ? base : base.hasPrefix("\\") ? MTMathAtomFactory.atom(forLatexSymbol: String(base.dropFirst())).flatMap { $0 is MTLargeOperator ? nil : $0.nucleus } : nil
+        let sign: String? = upright ? base : base.count == 1 ? base : base.hasPrefix("\\") ? MTMathAtomFactory.atom(forLatexSymbol: String(base.dropFirst())).flatMap { $0 is MTLargeOperator ? nil : $0.nucleus } : nil
         // A letter in a box of its own, so that the signs around it keep their distance (an arrow or an = has its own).
-        let isLetter = base.count == 1 ? base.first!.isLetter || base.first!.isNumber : [.variable, .ordinary].contains(MTMathAtomFactory.atom(forLatexSymbol: String(base.dropFirst()))?.type)
-        if let sign, !sign.isEmpty, isLetter { return "\\left.\\displaystyle " + Self.own(Self.slanted(sign), operator: true) + a + b + "\\right. " }
+        let isLetter = upright || (base.count == 1 ? base.first!.isLetter || base.first!.isNumber : [.variable, .ordinary].contains(MTMathAtomFactory.atom(forLatexSymbol: String(base.dropFirst()))?.type))
+        if let sign, !sign.isEmpty, isLetter { return boxed(upright ? sign : Self.slanted(sign), a + b) }
         if let sign, !sign.isEmpty { return styled(Self.own(sign, operator: true) + a + b) }
         if base.hasPrefix("\\"), base.dropFirst().allSatisfy(\.isLetter) { return styled(part(base) + a + b) } // \max, \sum: they have limits themselves
-        return "{" + part(base) + "}" + a + b
+        let inside = part(base)
+        if let flat = Self.flat(inside) { return boxed(flat, a + b) }
+        return whole ? "\\undrawable " : "{" + inside + "}" + a + b
+    }
+
+    private func boxed(_ text: String, _ limits: String) -> String { "\\left.\\displaystyle " + Self.own(text, operator: true) + limits + "\\right. " }
+
+    /// Letters and plain signs in a row (AB, x+y) as one text, which can carry something over all of it. Nil: there is more to it.
+    private static func flat(_ latex: String) -> String? {
+        if let word = latex.range(of: #"^\\(mathrm|text)\{[A-Za-z0-9 ]+\}$"#, options: .regularExpression).map({ _ in latex.drop { $0 != "{" }.dropFirst().dropLast() }) { return String(word) }
+        guard latex.range(of: #"\\(math|text|bm|color)"#, options: .regularExpression) == nil, let list = read(latex).list, list.atoms.count > 1 else { return nil }
+        var out = ""
+        for atom in list.atoms {
+            guard atom.superScript == nil, atom.subScript == nil else { return nil }
+            switch atom.type {
+            case .variable, .number, .ordinary, .open, .close: out += slanted(atom.nucleus)
+            case .binaryOperator, .relation: out += " " + atom.nucleus + " "
+            case .punctuation: out += atom.nucleus + " "
+            default: return nil
+            }
+        }
+        return out
     }
 
     /// A letter as maths writes it: an operator would stand it upright.

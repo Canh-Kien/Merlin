@@ -1111,7 +1111,7 @@ struct LibraryView: View {
         VStack(spacing: 0) {
             Color.clear.frame(height: 40) // the window's close, minimize and zoom buttons
             HStack(spacing: 10) {
-                BeingsMark(size: 22)
+                LogoATile(size: 24)
                 Text(AppName.shown).font(.geist(14, .bold)).foregroundStyle(Ink.onSurface)
                 Spacer(minLength: 0)
             }

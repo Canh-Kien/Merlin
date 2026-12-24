@@ -6,7 +6,7 @@ import SwiftUI
 /// The Dictate button's engine: your voice becomes words in the question box. Everything stays on this Mac: Apple's own
 /// speech engine does the work, and no sound is kept or sent.
 ///
-/// The microphone is on only between a click on the button and the next click, Return, a key you type, 20 quiet seconds,
+/// The microphone is on only between a click on the button and the next click, Return, a key you type, 10 quiet seconds,
 /// or the chat going away. Only one chat listens at a time.
 @MainActor
 final class Dictation: ObservableObject {
@@ -14,7 +14,7 @@ final class Dictation: ObservableObject {
 
     enum Phase { case off, starting, listening, finishing }
     @Published private(set) var phase = Phase.off
-    /// How loud you are, 0...1, for the ring around the button.
+    /// How loud you are, 0...1, for the bars in the button.
     @Published private(set) var level: CGFloat = 0
     private(set) weak var owner: AskModel?
 
@@ -25,7 +25,7 @@ final class Dictation: ObservableObject {
         var microphone: () -> SoundSource = { Microphone() }
         var locale: () async -> Locale? = { await SpeechRun.locale() }
         /// It stops by itself after this many seconds with no new word, and after this many in all.
-        var quietLimit: TimeInterval = 20
+        var quietLimit: TimeInterval = 10
         var longest: TimeInterval = 300
     }
     var source = Source()
@@ -125,7 +125,7 @@ final class Dictation: ObservableObject {
 
     private func heard(_ words: String, final: Bool) {
         guard let owner else { return cancel() }
-        guard owner.draft == written else { return cancel() } // you typed: your words count
+        guard Self.same(owner.draft, written) else { return cancel() } // you typed: your words count
         heardAt = Date()
         if final { settled += words; guess = "" } else { guess = words }
         written = Self.joined(before, settled + guess)
@@ -142,7 +142,12 @@ final class Dictation: ObservableObject {
 
     /// The box changed. If it wasn't by the voice, you are typing: stop listening.
     func boxChanged(_ model: AskModel) {
-        if owner === model, phase != .off, phase != .starting, model.draft != written { cancel() }
+        if owner === model, phase != .off, phase != .starting, !Self.same(model.draft, written) { cancel() }
+    }
+
+    /// The text box may change a space, a quote mark or a dash by itself. That isn't typing.
+    static func same(_ a: String, _ b: String) -> Bool {
+        a == b || a.filter { $0.isLetter || $0.isNumber } == b.filter { $0.isLetter || $0.isNumber }
     }
 
     /// Return: the last words settle (a moment), and then the question goes. A key typed meanwhile, or Esc, calls it off.
@@ -372,34 +377,49 @@ final class SpeechRun: @unchecked Sendable {
     }
 }
 
-/// The button left of Send. While it listens it is filled, and a ring grows with your voice.
+/// The button left of Send. Off: a plain microphone. While it listens: a wide yellow pill whose bars move with your voice.
 struct DictateButton: View {
     let on: Bool
-    var settling = false
     var level: CGFloat = 0
     let action: () -> Void
 
+    /// How loud it was in the last moments, newest first: the middle bar shows now, the outer ones a moment ago.
+    @State private var recent: [CGFloat] = []
+    private static let tall: [CGFloat] = [0.5, 0.85, 1, 0.75, 0.5]
+
+    private func height(_ bar: Int) -> CGFloat {
+        let back = abs(bar - 2)
+        let loud = Motion.reduceMotion ? 0.4 : recent.indices.contains(back) ? recent[back] : level
+        return 5 + 13 * loud * Self.tall[bar]
+    }
+
     var body: some View {
         Button(action: action) {
-            Image(systemName: on ? "mic.fill" : "mic").font(.system(size: 13.5, weight: .medium))
-                .foregroundStyle(on ? Theme.cardSolid.color : Theme.inkSecondary.color)
-                .frame(width: 28, height: 28)
-                .background {
-                    if on {
-                        Circle().fill(Theme.beingYou.color.opacity(0.3)).scaleEffect(1 + 0.35 * (Motion.reduceMotion ? 0 : level))
-                        Circle().fill(Theme.beingYou.color)
+            HStack(spacing: 7) {
+                Image(systemName: on ? "mic.fill" : "mic").font(.system(size: 13.5, weight: .medium))
+                    .foregroundStyle(on ? Self.dark : Theme.inkSecondary.color)
+                if on {
+                    HStack(spacing: 4.5) {
+                        ForEach(0..<5, id: \.self) { Capsule().fill(Self.dark).frame(width: 2.5, height: height($0)) }
                     }
+                    .animation(Motion.animation(.easeOut(duration: 0.12)), value: recent)
+                    .transition(.opacity)
                 }
-                .opacity(settling ? 0.6 : 1)
-                .contentShape(Circle())
+            }
+            .frame(width: on ? 74 : 28, height: 28)
+            .background { if on { Capsule().fill(Self.yellow).transition(.opacity) } }
+            .contentShape(Capsule())
         }
-        .buttonStyle(PressStyle(scale: 0.92))
-        .animation(Motion.animation(.easeOut(duration: 0.12)), value: level)
+        .buttonStyle(PressStyle(scale: on ? 0.97 : 0.92))
+        .onChange(of: level) { _, now in recent = [now] + recent.prefix(2) }
         .help(on ? "Stop listening. Your words stay in the box." : "Dictate: speak your question. The sound stays on this Mac.")
         .accessibilityLabel("Dictate")
         .accessibilityValue(on ? "Listening" : "Off")
         .accessibilityAddTraits(.isToggle)
     }
+
+    /// The same in light and dark: it says that the microphone is on.
+    private static let yellow = Color(red: 1, green: 0.851, blue: 0.231), dark = Color(red: 0.102, green: 0.098, blue: 0.09)
 }
 
 /// The button, wired to the one engine. (On its own, so that only it redraws with your voice, not the whole chat.)
@@ -408,7 +428,8 @@ struct DictateControl: View {
     @ObservedObject var dictation = Dictation.shared
 
     var body: some View {
-        let mine = model.dictating
-        DictateButton(on: mine, settling: mine && dictation.phase != .listening && !Motion.still, level: mine ? (Motion.still ? 0.6 : dictation.level) : 0) { model.onDictate?() }
+        // While the last words settle the microphone is off already, and the button shows that.
+        let on = model.dictating && (dictation.phase != .finishing || Motion.still)
+        DictateButton(on: on, level: on ? (Motion.still ? 0.8 : dictation.level) : 0) { model.onDictate?() }
     }
 }

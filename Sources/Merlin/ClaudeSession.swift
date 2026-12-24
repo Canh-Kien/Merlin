@@ -65,8 +65,11 @@ final class ClaudeSession: AnswerSession {
 
     /// The study tool this session is for: its rules come last in the system prompt.
     private let mode: ToolMode?
+    /// Nothing is highlighted, and: it may ask for a picture of the screen.
+    private let blank: Bool, look: Bool
 
-    init(model: ModelChoice, effort: String? = nil, webSearch: Bool, features: Prompts.Features = .all, system: String? = nil, mode: ToolMode? = nil) {
+    init(model: ModelChoice, effort: String? = nil, webSearch: Bool, features: Prompts.Features = .all, system: String? = nil, mode: ToolMode? = nil, blank: Bool = false, look: Bool = false) {
+        (self.blank, self.look) = (blank, look)
         self.model = model
         self.effort = effort
         self.mode = mode
@@ -84,8 +87,9 @@ final class ClaudeSession: AnswerSession {
     /// Fixed when the session starts, so later changes to Context, Rules or sectors don't change what it reports.
     var startingSystemPrompt: String { fixedSystemPrompt ?? currentSystemPrompt }
     private var fixedSystemPrompt: String?
+    private var languageNote = ""
     private var currentSystemPrompt: String {
-        let base = systemPrompt ?? Prompts.personalized(Prompts.system(webSearch: webSearch, sectors: Library.shared.sectorsForPrompt, sectorHints: Library.shared.sectorHintsForPrompt, features: features))
+        let base = systemPrompt ?? Prompts.personalized(Prompts.system(webSearch: webSearch, sectors: Library.shared.sectorsForPrompt, sectorHints: Library.shared.sectorHintsForPrompt, features: features, blank: blank, look: look))
         return mode.map { base + "\n\n" + $0.rule } ?? base
     }
 
@@ -95,6 +99,7 @@ final class ClaudeSession: AnswerSession {
         if let fixedSystemPrompt { return fixedSystemPrompt }
         let prompt = currentSystemPrompt
         fixedSystemPrompt = prompt
+        if systemPrompt == nil { languageNote = Prompts.languageNote(rules: Prompts.personalSource.personalRules) }
         return prompt
     }
 
@@ -155,8 +160,9 @@ final class ClaudeSession: AnswerSession {
         stdinHandle = inPipe.fileHandleForWriting
     }
 
-    func send(_ text: String, images: [Data] = []) {
+    func send(_ asked: String, images: [Data] = []) {
         guard let stdinHandle, !stopped else { return }
+        let text = asked + languageNote
         var content: Any = text
         if !images.isEmpty {
             var blocks: [[String: Any]] = images.map { jpeg in

@@ -46,9 +46,9 @@ enum DiagramTests {
             if c["learn"] != nil { features.insert(.learn) }
             if let tool { features.formUnion(tool.features) }
             let block = Prompts.personalBlock(context: c["context"] ?? "", rules: c["rules"] ?? "")
-            let system = [Prompts.system(webSearch: true, features: features), block, tool?.rule(level: 1) ?? ""].filter { !$0.isEmpty }.joined(separator: "\n\n")
-            let message = Prompts.first(app: "Safari", selection: selection, context: nil, question: question, hasScreenshot: c["shot"] != nil,
-                                        diagrams: tool == nil || tool == .practice || tool == .video)
+            let system = [Prompts.system(webSearch: true, features: features, blank: selection.isEmpty && c["snip"] == nil, look: c["look"] != nil), block, tool?.rule(level: 1) ?? ""].filter { !$0.isEmpty }.joined(separator: "\n\n")
+            let message = Prompts.first(app: "Safari", selection: selection, context: nil, question: question, hasScreenshot: c["shot"] != nil, hasSnip: c["snip"] != nil,
+                                        diagrams: tool == nil || tool == .practice || tool == .video) + Prompts.languageNote(rules: c["rules"] ?? "")
             return ["name": c["name"] ?? question, "message": message, "system": system,
                     "kinds": DiagramKind.matching(question, selection: selection).map(\.name).joined(separator: ", ")]
         }

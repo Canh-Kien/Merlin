@@ -20,6 +20,7 @@ enum FeatureTests {
         starChecks(check)
         libraryPageChecks(check)
         mathChecks(check)
+        signChecks(check)
         migrationChecks(check)
         keybindChecks(check)
         selectionKindChecks(check)
@@ -41,6 +42,22 @@ enum FeatureTests {
         highlightChecks(check)
         quickMathsAndLists(check)
         cleanSpawnsAndMaths(check)
+        logoChecks(check)
+    }
+
+    /// `--unittest-part <name>`: one part alone, for a quick look while you work on it. A publish runs everything.
+    static func runPart(_ name: String) -> Never {
+        let parts: [String: ((String, Bool) -> Void) -> Void] = [
+            "chat": { routerChecks($0); personalAndLearn($0); MainActor.assumeIsolated { noRealMicOrCamera() } },
+            "screenshots": { uiFixChecks($0); keptChecks($0) },
+            "voice": { check in MainActor.assumeIsolated { noRealMicOrCamera(); voiceChecks(check); cameraChecks(check) } },
+            "films": { check in MainActor.assumeIsolated { filmChecks(check); toolChecks(check) }; DiagramTests.run(check) },
+        ]
+        var failures = 0
+        guard let part = parts[name] else { print("parts: \(parts.keys.sorted())"); exit(2) }
+        part { print(($1 ? "ok   " : "FAIL ") + $0); if !$1 { failures += 1 } }
+        print(failures == 0 ? "PART PASS" : "PART FAIL \(failures)")
+        exit(failures == 0 ? 0 : 1)
     }
 
     // MARK: - Maths questions, and list continuation lines

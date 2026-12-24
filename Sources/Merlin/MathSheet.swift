@@ -29,7 +29,8 @@ enum MathSheet {
     static func mixes(_ count: Int) -> [String] {
         let bits = ["x", "2", "+", "=", "^", "_", "{", "}", "{}", "&", #"\\"#, " ", "(", ")", "[", "]", "|", "'", "≥", "²", "₁", "π", "√", "é", "价", "%", "$", #"\frac"#, #"\sqrt"#, #"\hat"#, #"\vec"#, #"\overline"#, #"\text{a b}"#, #"\cancel"#, #"\color{red}"#,
                     #"\left("#, #"\right)"#, #"\left."#, #"\sum"#, #"\int"#, #"\lim"#, #"\limits"#, #"\ce{H2 -> }"#, #"\ce"#, #"\begin{cases}"#, #"\end{cases}"#, #"\begin{aligned}"#, #"\end{aligned}"#, #"\begin{pmatrix}"#, #"\end{pmatrix}"#, #"\overset"#, #"\xrightarrow"#,
-                    #"\mathbf"#, #"\mathrm"#, #"\operatorname{Var}"#, #"\binom"#, #"\over"#, #"\quad"#, #"\displaystyle"#, #"\not"#, #"\tag{1}"#, #"\underbrace"#, #"\boxed"#, #"\alpha"#, #"\geq"#, #"\to"#]
+                    #"\mathbf"#, #"\mathrm"#, #"\operatorname{Var}"#, #"\binom"#, #"\over"#, #"\quad"#, #"\displaystyle"#, #"\not"#, #"\tag{1}"#, #"\underbrace"#, #"\boxed"#, #"\alpha"#, #"\geq"#, #"\to"#,
+                    #"\digamma"#, "ϝ", "ŷ", "ᵀ", #"\arc"#, #"\overset{\frown}{AB}"#, #"\underrightarrow"#, #"\ket"#, #"\dv{y}"#, #"\pdv"#, #"\left\llbracket"#, #"\genfrac{(}{)}{0pt}"#, #"\tensor{T}"#, #"\sideset{_a}{^b}"#, #"\root3\of"#, #"\verb|"#, #"\char"#, #"\bf"#, #"\kern"#, #"\&"#, #"\mystery"#, "\u{338}", "★"]
         var seed: UInt64 = 7
         func next(_ n: Int) -> Int { seed = seed &* 6364136223846793005 &+ 1442695040888963407; return Int((seed >> 33) % UInt64(n)) }
         return (0..<count).map { _ in (0..<(2 + next(12))).map { _ in bits[next(bits.count)] }.joined() }
@@ -37,6 +38,36 @@ enum MathSheet {
 
     /// The items that can't be typeset, so that the chat shows them as plain words.
     static func failing() -> [String] { groups.flatMap(\.items).filter { MathRender.render($0, size: 15, display: false, dark: true).image == nil } }
+
+    /// One line of LaTeX after another: what the typesetter gets, and what the chat shows. The line is written first, so that a crash names it.
+    /// With a folder: a picture of them all, too.
+    @MainActor static func lines(of file: String, to dir: URL?) {
+        let all = ((try? String(contentsOfFile: file, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
+        for line in all {
+            FileHandle.standardOutput.write(Data((line + "   →   ").utf8))
+            let drawn = MathRender.render(line, size: 15, display: false, dark: true).image != nil
+            FileHandle.standardOutput.write(Data(((drawn ? "drawn: " + MathRender.prepared(line, display: false).latex : "words: " + MathRender.fallbackText(line)) + "\n").utf8))
+        }
+        guard let dir else { return }
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let pages = stride(from: 0, to: all.count, by: 120).map { Array(all[$0..<min($0 + 120, all.count)]) }
+        for (n, page) in pages.enumerated() {
+            let columns = stride(from: 0, to: page.count, by: 20).map { Array(page[$0..<min($0 + 20, page.count)]) }
+            save(HStack(alignment: .top, spacing: 14) {
+                ForEach(columns, id: \.self) { column in
+                    VStack(alignment: .leading, spacing: 7) {
+                        ForEach(column, id: \.self) { line in
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(line).font(.system(size: 8, design: .monospaced)).foregroundStyle(.gray).lineLimit(1)
+                                MarkdownText(text: "x $" + line + "$ y")
+                            }
+                        }
+                    }
+                    .frame(width: 165, alignment: .leading)
+                }
+            }, dir.appendingPathComponent("signs-\(n + 1).png"))
+        }
+    }
 
     @MainActor static func render(to dir: URL) {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

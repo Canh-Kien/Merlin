@@ -33,6 +33,8 @@ enum Router {
     static func plan(_ i: Input) -> Plan {
         let chipLean = isFixedTask(i.prompt)
         if i.hasSnip { return Plan(lean: chipLean, why: "snip", web: i.webSearch && !chipLean) }
+        // "Hi" is no question about the screen. (If a later message is, `ScreenLook` takes a picture then.)
+        if i.isBlank, isSmallTalk(i.prompt) { return Plan(lean: true, why: "small talk", web: i.webSearch) }
         if i.isBlank { return Plan(lean: false, why: "nothing highlighted: needs the screenshot", web: i.webSearch) }
 
         // The fixed-task chips never need the web, so they carry no web tools (the tool definitions cost tokens).
@@ -47,10 +49,19 @@ enum Router {
     }
 
     /// A follow-up: does it need more than the chat has? A lean chat moves to a full one when the follow-up needs the
-    /// screen, or the web it doesn't have.
-    static func needsEscalation(_ prompt: String, from plan: Plan) -> Bool {
-        plan.lean && ((needsWeb(prompt) && !plan.web) || needsScreen(prompt))
+    /// screen, or the web it doesn't have. `canLook`: a new picture of the screen can simply go along (`ScreenLook`).
+    static func needsEscalation(_ prompt: String, from plan: Plan, canLook: Bool = false) -> Bool {
+        plan.lean && ((needsWeb(prompt) && !plan.web) || (needsScreen(prompt) && !canLook))
     }
+
+    /// The whole message is a greeting, a thank-you or a goodbye.
+    static func isSmallTalk(_ prompt: String) -> Bool { prompt.count < 60 && smallTalk.matches(prompt.trimmingCharacters(in: .whitespacesAndNewlines)) }
+
+    private static let smallTalk = Words(#"""
+        ^(?:(?:hi+|hello+|hey+|hiya|yo|sup|good (?:morning|afternoon|evening|night)|how are you(?: doing)?(?: today)?|what'?s up|thanks?(?: you)?(?: so much| a lot| very much)?|thx|ty|cheers
+        |bye|goodbye|see you|ok(?:ay)?|cool|great|nice|perfect|awesome|got it|you too|there|askling|merlin
+        |привет|здравствуй(?:те)?|спасибо(?: большое)?|пока|добрый (?:день|вечер)|доброе утро|xin chào|chào(?: bạn)?|cảm ơn(?: bạn)?|hola|gracias|bonjour|salut|merci|hallo|danke)[\s,.!?…👋🙏😊🙂❤️]*)+$
+        """#)
 
     /// The fixed-task chips: they never need the web, so a chat that starts from one has no web tools.
     static func isFixedTask(_ prompt: String) -> Bool {
@@ -79,7 +90,7 @@ enum Router {
         """#)
 
     /// A case-insensitive pattern, compiled once. Line breaks and indentation in the source are ignored.
-    private struct Words {
+    struct Words {
         let regex: NSRegularExpression
 
         init(_ pattern: String) {

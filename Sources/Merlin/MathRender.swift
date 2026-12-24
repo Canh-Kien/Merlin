@@ -15,8 +15,8 @@ enum MathRender {
 
     // `$$…$$` or `\[…\]`, across lines.
     private static let displayRegex = try! NSRegularExpression(pattern: #"\$\$(.+?)\$\$|\\\[(.+?)\\\]"#, options: [.dotMatchesLineSeparators])
-    // `\(…\)`, or `$…$` that isn't money: no space inside the dollars, not followed by a digit, not after a word character.
-    private static let inlineRegex = try! NSRegularExpression(pattern: #"\\\((.+?)\\\)|(?<![\\$\w])\$(?=[^\s$])([^$\n]+?)(?<=\S)\$(?!\d)"#)
+    // `\(…\)`, or `$…$` that isn't money: no space inside the dollars (\$ is money there, too), not followed by a digit, not after a word character.
+    private static let inlineRegex = try! NSRegularExpression(pattern: #"\\\((.+?)\\\)|(?<![\\$\w])\$(?=[^\s$])((?:\\\$|[^$\n])+?)(?<=[^\s\\])\$(?!\d)"#)
 
     private static func split(_ s: String, _ regex: NSRegularExpression, _ make: (String) -> Piece) -> [Piece] {
         let ns = s as NSString
@@ -76,11 +76,6 @@ enum MathRender {
         return MathFix.prepare(latex, display: display)
     }
 
-    private static func sign(_ command: String) -> String {
-        lock.lock(); defer { lock.unlock() }
-        return MathFix.plain(command) ?? ""
-    }
-
     /// The typesetter's table of signs is shared and grows while equations are read: one equation at a time.
     private static let lock = NSRecursiveLock()
 
@@ -93,14 +88,49 @@ enum MathRender {
         s = s.replacingOccurrences(of: #"\s*\\\\\s*"#, with: "; ", options: .regularExpression)
         s = s.replacingOccurrences(of: #"\s*&\s*(?=[=<>≤≥≈])"#, with: " ", options: .regularExpression) // aligned: "x &= 1"
         s = s.replacingOccurrences(of: #"\s*&\s*"#, with: ", ", options: .regularExpression)            // cases: "1 & x > 0"
-        s = MathPretty.prettify(s)
-        // Anything MathPretty doesn't know: the command name goes, what it applied to stays.
-        while let r = s.range(of: #"\\[A-Za-z]+\*?"#, options: .regularExpression) {
-            s.replaceSubrange(r, with: sign(String(s[r].dropFirst())))
-        }
-        s = s.replacingOccurrences(of: #"\\(.)"#, with: "$1", options: .regularExpression)
-        s = s.replacingOccurrences(of: "{", with: "").replacingOccurrences(of: "}", with: "")
+        s = s.replacingOccurrences(of: #"\\(?:text)?color\{[^{}]*\}|\\[hv]space\*?\{[^{}]*\}|\\(?:left|right)\s*\."#, with: "", options: .regularExpression)
+        s = s.replacingOccurrences(of: #"\\sqrt\[([^\[\]{}\\]*)\]"#, with: "\\\\root $1 of ", options: .regularExpression)
+        s = named(MathPretty.prettify(s))
         return s.replacingOccurrences(of: #" {2,}"#, with: " ", options: .regularExpression).trimmingCharacters(in: .whitespaces)
+    }
+
+    /// Every command that is left, by its sign or its name: an equation in words may be clumsy, but it may not hide a sign.
+    /// One that only places or styles its text goes. What a command applies to stays, in brackets behind a name.
+    private static func named(_ text: String) -> String {
+        guard text.contains(where: { "\\{}".contains($0) }) else { return text }
+        lock.lock(); defer { lock.unlock() }
+        let s = Array(text)
+        var partner: [Int: Int] = [:], open: [Int] = [], i = 0
+        while i < s.count {
+            if s[i] == "\\" { i += 2; continue }
+            if s[i] == "{" { open.append(i) } else if s[i] == "}", let o = open.popLast() { partner[o] = i }
+            i += 1
+        }
+        var out = "", brackets: Set<Int> = [] // these closing braces are drawn as brackets
+        i = 0
+        while i < s.count {
+            let c = s[i]
+            i += 1
+            if c == "}" {
+                guard brackets.contains(i - 1) else { continue }
+                out += ")"
+                if i < s.count, s[i] == "{", let end = partner[i] { brackets.insert(end); out += "("; i += 1 } // its next argument
+                continue
+            }
+            if c == "{" { continue }
+            guard c == "\\", i < s.count else { if c != "\\" { out.append(c) }; continue }
+            var name = ""
+            while i < s.count, s[i].isASCII, s[i].isLetter { name.append(s[i]); i += 1 }
+            if name.isEmpty { out.append(s[i]); i += 1; continue }
+            if i < s.count, s[i] == "*" { i += 1 }
+            if let sign = MathFix.plain(name) { out += sign; continue }
+            if MathFix.isSilent(name) { continue }
+            if let mark = MTMathAtomFactory.accents[name], i + 2 < s.count, s[i] == "{", s[i + 2] == "}" { out += String(s[i + 1]) + mark; i += 3; continue } // \hat{x}: x̂
+            if let last = out.last, last.isLetter || last.isNumber { out += " " }
+            out += name
+            if i < s.count, s[i] == "{", let end = partner[i] { brackets.insert(end); out += "("; i += 1 } else if i < s.count, s[i] != " " { out += " " }
+        }
+        return out
     }
 
     final class Rendered {
@@ -122,23 +152,17 @@ enum MathRender {
         let colour = Theme.ink.resolved(dark: dark)
         lock.lock(); defer { lock.unlock() }
         let source = prepared(latex, display: display)
-        var tried = source.latex
-        for _ in 0..<5 {
-            let read = MathDepth(tried)
-            guard read.isSafe else { break }
-            tried = read.latex
-            var img = MathImage(latex: tried, fontSize: size, textColor: colour, labelMode: display ? .display : .text, textAlignment: .left)
-            let (error, image, info) = img.asImage()
-            // One command it doesn't know spoils the whole equation: go on without that one.
-            if let why = error?.localizedDescription, why.hasPrefix("Invalid command \\"), !why.hasSuffix("undrawable") {
-                tried = MathFix.without(String(why.dropFirst("Invalid command \\".count)), in: tried)
-                continue
+        let result: Rendered
+        if let latex = MathFix.read(source.latex).latex {
+            var img = MathImage(latex: latex, fontSize: size, textColor: colour, labelMode: display ? .display : .text, textAlignment: .left)
+            var (error, image, info) = img.asImage()
+            // It centres something lower than half a line (a dot, a minus) in a picture that has no room for that: the sign fell out at the bottom.
+            if let low = info, case let gap = size / 2 - low.ascent - low.descent, gap > 0 {
+                img.contentInsets.bottom = gap / 2
+                (error, image, info) = img.asImage()
             }
-            let result = Rendered(error == nil ? image : nil, info?.descent ?? 0, after: source.after)
-            cache.insert(result, for: key)
-            return result
-        }
-        let result = Rendered(nil, 0)
+            result = Rendered(error == nil ? image : nil, info?.descent ?? 0, after: source.after)
+        } else { result = Rendered(nil, 0) }
         cache.insert(result, for: key)
         return result
     }

@@ -181,6 +181,9 @@ final class AskPanelController {
 
     private var screenshot: Data?
     private var screenshotReady = false
+    /// When the last picture was taken. The first question takes a new one if you thought about it for longer than this.
+    private var shotAt = Date.distantPast
+    private static let stale: TimeInterval = 10
     /// The one that went with a question, in case that question has to be asked again.
     private var sentScreenshot: Data?
     /// The session failed or went away. The next question starts a new one.
@@ -205,7 +208,7 @@ final class AskPanelController {
         self.selection = selection
         self.context = selection.context.get(waitingUpTo: 0.4)
         self.anchor = .selection(iconFrame)
-        self.screenMode = ScreenCapture.hasPermission ? settings.screenContext : .off
+        self.screenMode = Self.testScreen?.mode ?? (ScreenCapture.hasPermission ? settings.screenContext : .off)
 
         let askModel = AskModel(selection: selection,
                                 footnote: Self.footnote(choice: choice, web: web, screen: screenMode, plan: nil))
@@ -568,7 +571,9 @@ final class AskPanelController {
             screenshotReady = true
             return
         }
-        ScreenCapture.capture(screenMode, at: selection.mouse, pid: selection.pid) { [weak self] data in
+        guard lookAllowed else { return screenshotArrived(nil) }
+        shotAt = Date()
+        picture(screenMode, at: selection.mouse, pid: selection.pid) { [weak self] data in
             self?.screenshotArrived(data)
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.screenshotTimeout) { [weak self] in
@@ -584,6 +589,49 @@ final class AskPanelController {
             afterScreenshot = nil
             work()
         }
+    }
+
+    /// Tests give a drawn picture here, so they never look at the real screen.
+    static var testScreen: (mode: ScreenContext, front: String?, take: () -> Data?)?
+    private func picture(_ mode: ScreenContext, at point: NSPoint, pid: pid_t, _ done: @escaping (Data?) -> Void) {
+        if let test = Self.testScreen { return DispatchQueue.main.async { done(test.take()) } }
+        ScreenCapture.capture(mode, at: point, pid: pid, completion: done)
+    }
+
+    /// This chat's setting, or what you have chosen since if that shows less.
+    private var lookMode: ScreenContext {
+        let now = Self.testScreen?.mode ?? Settings.shared.screenContext
+        return screenMode == .off || now == .off ? .off : now == .window ? .window : screenMode
+    }
+    private var lookAllowed: Bool { ScreenLook.allowed(lookMode, front: Self.testScreen.map(\.front) ?? NSWorkspace.shared.frontmostApplication?.bundleIdentifier) }
+
+    /// One new picture of the screen this chat is on. Nil when it isn't allowed, fails, takes too long, or (unless `always`) when it
+    /// shows nothing new.
+    private func look(always: Bool = false, _ done: @escaping (Data?) -> Void) {
+        guard lookAllowed else {
+            if lookMode == .off { screenshot = nil } // turned off since: the one from before isn't sent either
+            return done(nil)
+        }
+        var waiting = true
+        func finish(_ data: Data?) {
+            guard waiting else { return }
+            waiting = false
+            guard !closed else { return }
+            if data != nil { shotAt = Date() }
+            done(data)
+        }
+        let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        let pid = front.flatMap { $0 == ProcessInfo.processInfo.processIdentifier ? nil : $0 } ?? selection.pid
+        guard ScreenLook.allowed(lookMode, front: NSRunningApplication(processIdentifier: pid)?.bundleIdentifier) else { return done(nil) }
+        let known = sentScreenshot // (the picture from when the chat opened may never have been sent)
+        picture(lookMode, at: NSPoint(x: panel.frame.midX, y: panel.frame.midY), pid: pid) { data in
+            guard let data, !always else { return finish(data) }
+            DispatchQueue.global(qos: .userInitiated).async {
+                let new = ScreenLook.changed(known, data)
+                DispatchQueue.main.async { finish(new ? data : nil) }
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.screenshotTimeout) { finish(nil) }
     }
 
     /// Runs `work` once the screenshot is in (right away if it already is).
@@ -651,6 +699,8 @@ final class AskPanelController {
     private var usesMicOrCamera: Bool { model.dictating || model.camera != nil }
 
     func dictate() {
+        // The second click of a double-click would turn it off again at once.
+        if let click = NSApp.currentEvent, click.type == .leftMouseUp || click.type == .leftMouseDown, click.clickCount > 1 { return }
         MainActor.assumeIsolated {
             if !model.dictating { FilmPlayer.pauseAny() } // a video's voice would end up in your question
             touch()
@@ -813,6 +863,7 @@ final class AskPanelController {
         phase = .working
         touch()
         lastPrompt = prompt
+        (held, lookedNow) = ("", false)
         startWatchdog()
         if sentFirst {
             sendFollowUp(prompt)
@@ -835,7 +886,14 @@ final class AskPanelController {
         if plan.lean {
             startClaude(prompt, plan) // no screenshot to wait for
         } else {
-            whenScreenshotReady { [weak self] in self?.startClaude(prompt, plan) }
+            whenScreenshotReady { [weak self] in
+                guard let self else { return }
+                guard self.selection.isBlank, Date().timeIntervalSince(self.shotAt) > Self.stale else { return self.startClaude(prompt, plan) }
+                self.look { new in
+                    if let new { self.screenshot = new }
+                    self.startClaude(prompt, plan)
+                }
+            }
         }
     }
 
@@ -849,7 +907,7 @@ final class AskPanelController {
             return escalate(prompt: prompt, earlier: model.earlierExchanges(), lean: plan?.lean ?? false)
         }
         // Only your own words count here: the part you highlighted is Claude's, and may well say "this page" or "price".
-        if let plan, Router.needsEscalation(model.turns.last.flatMap { $0.part == nil ? nil : $0.asked } ?? prompt, from: plan) {
+        if let plan, Router.needsEscalation(model.turns.last.flatMap { $0.part == nil ? nil : $0.asked } ?? prompt, from: plan, canLook: lookAllowed) {
             escalate(prompt: prompt, earlier: model.earlierExchanges())
             return
         }
@@ -865,7 +923,45 @@ final class AskPanelController {
         sentItems += items
         newestItems = items.count
         text += FileAttach.note(items)
-        session?.send(text, images: items.flatMap(\.images))
+        let images = items.flatMap(\.images), asked = session
+        guard mode == nil, model.turns.last?.part == nil, ScreenLook.mayNeed(prompt, blank: selection.isBlank, hasAttachments: !items.isEmpty) else { return asked?.send(text, images: images) ?? () }
+        look { [weak self] new in
+            guard let self, self.session === asked, self.model.isStreaming else { return } // meanwhile it failed, or moved to a new session with the question
+            if let new { self.saw(new) }
+            asked?.send(new == nil ? text : text + "\n\n" + ScreenLook.note, images: images + (new.map { [$0] } ?? []))
+        }
+    }
+
+    /// Claude has this picture now.
+    private func saw(_ new: Data) {
+        (sentScreenshot, screenshot) = (new, nil)
+        guard let old = plan, old.lean else { return }
+        plan = Router.Plan(lean: false, why: "looked at the screen", web: old.web)
+        model.footnote = Self.footnote(choice: mode?.tool.model ?? choice, web: old.web, screen: screenMode, plan: plan)
+    }
+
+    /// The beginning of an answer, held back while it can still be `ScreenLook.tag`. Nil: it is an ordinary answer and shows as it comes.
+    private var held: String? = ""
+    /// It asked for the screen once in this answer. Once is enough.
+    private var lookedNow = false
+
+    /// Something from the web is in this chat. A page must not be able to ask for your screen. (Your own words still can.)
+    private var webSeen = false
+    /// Claude asked for the screen. It gets it once for a question you typed yourself in a chat that you can see.
+    private var mayShowScreen: Bool { !lookedNow && !webSeen && mode == nil && !isMinimized && model.turns.last?.part == nil && ScreenLook.typed(lastPrompt) }
+
+    /// The answer was only `ScreenLook.tag`: it gets a picture and answers then.
+    private func showScreen() {
+        lookedNow = true
+        held = ""
+        model.toolActivity("Looking at your screen")
+        onUpdate?()
+        let asked = session
+        look(always: true) { [weak self] new in
+            guard let self, self.session === asked, self.model.isStreaming else { return }
+            if let new { self.saw(new) }
+            asked?.send(new == nil ? ScreenLook.none : ScreenLook.here, images: new.map { [$0] } ?? [])
+        }
     }
 
     /// "Try again": the same question, with the same pictures and files, to a new session.
@@ -874,6 +970,7 @@ final class AskPanelController {
         phase = .working
         touch()
         startWatchdog()
+        (held, lookedNow) = ("", false)
         // `mode` stays: the question is asked with the tool it was asked with.
         escalate(prompt: lastPrompt, earlier: model.earlierExchanges(), lean: plan?.lean ?? false, again: true)
     }
@@ -890,7 +987,7 @@ final class AskPanelController {
     /// Starts a Claude session for this chat. `web`: it gets the web tools (the plan decides; lean only affects the screenshot).
     /// nil (and the error shown) if it can't start.
     private func startClaudeSession(web: Bool, features: Prompts.Features) -> ClaudeSession? {
-        let claude = ClaudeSession(model: mode?.tool.model ?? choice, effort: mode == nil ? effort.cliValue : nil, webSearch: web, features: features, mode: mode)
+        let claude = ClaudeSession(model: mode?.tool.model ?? choice, effort: mode == nil ? effort.cliValue : nil, webSearch: web, features: features, mode: mode, blank: selection.isBlank, look: mode == nil && screenMode != .off)
         attach(claude)
         do {
             try claude.start()
@@ -912,6 +1009,8 @@ final class AskPanelController {
         guard !closed, let claude = startClaudeSession(web: plan.web, features: features) else { return }
         var images: [Data] = []
         if let snip = selection.regionImage { images.append(snip) }
+        // Turned off since, or only one window now: the pictures from before aren't sent either.
+        if lookMode == .off || (lookMode == .window && screenMode != .window) { (screenshot, sentScreenshot) = (nil, nil) }
         // A lean chat doesn't get the whole-screen screenshot; it's kept in case the chat moves to a full one.
         let shot = plan.lean ? nil : screenshot
         if let shot { images.append(shot) } // straight after the snip: the prompt calls it the second image
@@ -998,12 +1097,26 @@ final class AskPanelController {
         switch event {
         case .delta(let shown):
             let wasResearching = model.status != nil
-            model.append(shown)
+            if let soFar = held {
+                let all = soFar + shown, start = all.drop { $0.isWhitespace }
+                held = all
+                if ScreenLook.tag.hasPrefix(start) || start.hasPrefix(ScreenLook.tag) { return } // (not known yet, or it is)
+                held = nil
+                model.append(all)
+            } else {
+                model.append(shown)
+            }
             if wasResearching { onUpdate?() }
         case .activity(let label):
+            (held, webSeen) = ("", true) // what came before was no answer
             model.toolActivity(label)
             onUpdate?()
         case .turnDone:
+            if let start = held?.drop(while: \.isWhitespace), start.hasPrefix(ScreenLook.tag) {
+                if mayShowScreen { return showScreen() }
+                model.append("I can't see your screen well enough to answer. Take a screenshot with the plus button, or tell me what it says.")
+            } else if let rest = held, !rest.isEmpty { model.append(rest) }
+            held = nil
             stopWatchdog()
             model.finishTurn()
             phase = .done
@@ -1107,6 +1220,8 @@ final class AskPanelController {
 
     /// Words in one of the answers were highlighted (screen points where the drag began and ended).
     var onHighlight: ((_ part: String, _ start: NSPoint, _ end: NSPoint) -> Void)?
+    /// Where those words stand on the screen.
+    var highlightBoxes: HighlightBoxes? { HighlightBoxes(in: panel) }
     /// The chat went away, so a question box about its words has to go too.
     var onPutAway: (() -> Void)?
     /// A question about its words is being typed in that box.
@@ -1273,6 +1388,12 @@ final class AskPanelController {
         model.onAsk = { [weak self] prompt in self?.send(prompt) }
         model.onRetry = { [weak self] in self?.retry() }
         screenshotReady = true
+    }
+    /// A chat that has begun with `session` (tests: no real model call).
+    func debugBegin(with session: AnswerSession, lean: Bool) {
+        attach(session)
+        sentFirst = true
+        plan = Router.Plan(lean: lean, why: "test", web: true)
     }
     var debugModel: AskModel { model }
     var debugSession: AnswerSession? { session }

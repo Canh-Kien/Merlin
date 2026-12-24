@@ -45,7 +45,8 @@ final class AskBox {
 
     static let size = NSSize(width: 264, height: 36)
     /// The small logo in its place ("When I highlight text" in the settings). A click turns it into the box.
-    static let logoSize = NSSize(width: 34, height: 34)
+    /// About as tall as a line of text, so it fits beside one.
+    static let logoSize = NSSize(width: 24, height: 24)
     /// How long an untouched box stays.
     static let idleSeconds: TimeInterval = 5
 
@@ -58,6 +59,8 @@ final class AskBox {
     private(set) var model = AskBoxModel()
     private var selection: Selection?
     private var chatAnchor = NSRect.zero
+    /// Where the logo stands, and where the box goes if it can't open there.
+    private var spot: HighlightSpot?, usualOrigin = NSPoint.zero
     private var hideTimer: Timer?
     private var showGeneration = 0
     /// Clicks in Merlin's own windows, which the global monitors behind `dismiss` never see.
@@ -69,9 +72,11 @@ final class AskBox {
         let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         prepare(selection, at: end, in: visible)
         (self.chat, self.onPart) = (chat, onPart)
-        // The logo stands where the box would start, so that the box has room when it opens.
-        let origin = Self.origin(from: start, to: end, in: visible)
         let small = Settings.shared.askStyle == .logo
+        // The box stands over the words; the logo right beside the word where you stopped.
+        let place = HighlightSpot(selection.boxes, from: start, to: end, in: visible)
+        (spot, usualOrigin) = (place, Self.origin(from: start, to: end, in: visible))
+        let origin = small ? place.logo(Self.logoSize) : usualOrigin
         panel.contentView = small ? logo() : content()
         panel.setFrame(NSRect(origin: origin, size: small ? Self.logoSize : Self.size), display: true)
         watchOwnClicks()
@@ -190,12 +195,12 @@ final class AskBox {
         }
     }
 
-    /// The logo was clicked: the box takes its place, with the keyboard.
+    /// The logo was clicked: the box takes its place, with the keyboard. It opens away from the words, or over them as usual.
     private func openUp() {
         guard isHolding else { return }
         model.startsFocused = true
         panel.contentView = content()
-        panel.setFrame(NSRect(origin: panel.frame.origin, size: Self.size), display: true)
+        panel.setFrame(NSRect(origin: spot?.box(Self.size, over: panel.frame) ?? usualOrigin, size: Self.size), display: true)
         panel.invalidateShadow()
         panel.makeKey()
         if let view = panel.contentView {
@@ -207,14 +212,14 @@ final class AskBox {
 
     private func content() -> NSView {
         let model = model
-        return host(AskBoxView(model: model) { [weak self] in self?.submit() }, Self.size)
+        return host(AskBoxView(model: model) { [weak self] in self?.submit() }, Self.size, radius: Self.size.height / 2)
     }
 
-    private func logo() -> NSView { host(AskLogoView { [weak self] in self?.openUp() }, Self.logoSize) }
+    private func logo() -> NSView { host(AskLogoView { [weak self] in self?.openUp() }, Self.logoSize, radius: AskLogoView.corner) }
 
-    private func host(_ view: some View, _ size: NSSize) -> NSView {
+    private func host(_ view: some View, _ size: NSSize, radius: CGFloat) -> NSView {
         let frame = NSRect(origin: .zero, size: size)
-        let backdrop = NSVisualEffectView.popoverBackdrop(radius: size.height / 2)
+        let backdrop = NSVisualEffectView.popoverBackdrop(radius: radius)
         backdrop.frame = frame
         let host = FirstMouseHostingView(rootView: ThemedRoot { view })
         host.sizingOptions = []
@@ -230,19 +235,19 @@ final class AskBoxModel: ObservableObject {
     var startsFocused = false
 }
 
-/// The two beings in a small circle.
+/// Logo A as a small button.
 struct AskLogoView: View {
+    static let corner = AskBox.logoSize.width * LogoA.corner / LogoA.grid
     let open: () -> Void
     @State private var over = false
 
+    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: Self.corner, style: .circular) }
+
     var body: some View {
         Button(action: open) {
-            BeingsMark(size: 20, still: true)
-                .frame(width: AskBox.logoSize.width, height: AskBox.logoSize.height)
-                .background(Circle().fill(over ? Theme.cardOutline.color : Theme.cardFill.color))
-                .background(Circle().fill(Theme.card.color))
-                .overlay(Circle().strokeBorder(Theme.cardOutline.color, lineWidth: 1))
-                .contentShape(Circle())
+            LogoATile(size: AskBox.logoSize.width)
+                .overlay(shape.strokeBorder(Theme.cardOutline.color, lineWidth: over ? 2 : 1)) // seen on a dark page too
+                .contentShape(shape)
         }
         .buttonStyle(PressStyle(scale: 0.92))
         .onHover { over = $0 }

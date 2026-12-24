@@ -1,8 +1,8 @@
 import AppKit
 import SwiftUI
 
-/// The app's mark: two equal beings side by side. The yellow one is you, the off-white one is
-/// Merlin. Drawn in code on a 64-point grid, so it is sharp at every size: the chat header, the menu bar and the app icon.
+/// The pair in the chats: two equal beings side by side. The yellow one is you, the off-white one is
+/// Merlin. Drawn in code on a 64-point grid, so it is sharp at every size. The app's own logo is `LogoA`.
 ///
 /// Keep: the flat base, level eyes, two solid halves and the wide gap (a narrow gap reads as one ghost).
 enum Beings {
@@ -32,40 +32,7 @@ enum Beings {
         return CGRect(x: x - r, y: eye.y - r, width: r * 2, height: r * 2)
     }
 
-    /// Draws the mark into the current context, in `rect` (y up, as AppKit images are).
-    static func draw(in rect: NSRect, left: NSColor, right: NSColor, leftEye: NSColor?, rightEye: NSColor?) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let side = min(rect.width, rect.height), k = side / grid
-        ctx.saveGState()
-        ctx.translateBy(x: rect.midX - side / 2, y: rect.midY + side / 2)
-        ctx.scaleBy(x: k, y: -k)
-        for (mirrored, fill, eyeFill) in [(false, left, leftEye), (true, right, rightEye)] {
-            // No eye colour: a hole, so whatever is behind shows through (the menu bar).
-            ctx.addPath(bodyPath(mirrored: mirrored))
-            if eyeFill == nil { ctx.addEllipse(in: eyeRect(mirrored: mirrored, size: side)) }
-            ctx.setFillColor(fill.cgColor)
-            ctx.fillPath(using: .evenOdd)
-            if let eyeFill {
-                ctx.setFillColor(eyeFill.cgColor)
-                ctx.fillEllipse(in: eyeRect(mirrored: mirrored, size: side))
-            }
-        }
-        ctx.restoreGState()
-    }
-
-    /// The menu bar's one-colour version, tinted by macOS. Merlin's half is lighter, so the two still differ without colour.
-    static func menuBarImage() -> NSImage {
-        let image = NSImage(size: NSSize(width: 20, height: 18), flipped: false) { rect in
-            draw(in: NSRect(x: rect.midX - 10, y: rect.midY - 10, width: 20, height: 20),
-                 left: .black, right: .black.withAlphaComponent(0.62), leftEye: nil, rightEye: nil)
-            return true
-        }
-        image.isTemplate = true
-        image.accessibilityDescription = AppName.shown
-        return image
-    }
-
-    /// App icon artwork: the two beings on a dark tile.
+    /// App icon artwork: logo A on its dark tile.
     static func appIconPNG(pixels: Int) -> Data? {
         guard let rep = NSBitmapImageRep.rgba(pixelsWide: pixels, pixelsHigh: pixels) else { return nil }
         rep.size = NSSize(width: pixels, height: pixels)
@@ -88,9 +55,7 @@ enum Beings {
         shape.fill()
         NSGraphicsContext.restoreGraphicsState()
 
-        let mark = s * 0.56
-        draw(in: NSRect(x: (s - mark) / 2, y: (s - mark) / 2, width: mark, height: mark),
-             left: Theme.beingYou.dark, right: Theme.beingMerlin.dark, leftEye: Theme.beingMerlin.dark, rightEye: Theme.beingYou.dark)
+        LogoA.drawTile(in: ctx.cgContext, rect: tile, yUp: true)
 
         NSGraphicsContext.restoreGraphicsState()
         return rep.representation(using: .png, properties: [:])

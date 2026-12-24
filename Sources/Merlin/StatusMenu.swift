@@ -28,7 +28,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         let trusted = AXIsProcessTrusted()
         // The mark normally; a warning bubble while permission is missing.
         let image = trusted
-            ? Beings.menuBarImage()
+            ? LogoA.menuBarImage()
             : NSImage(systemSymbolName: "exclamationmark.bubble", accessibilityDescription: AppName.shown)
         image?.isTemplate = true
         item.button?.image = image

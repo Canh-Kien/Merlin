@@ -78,7 +78,10 @@ enum UIShots {
                      panel(mode, radius: AskPanelController.cornerRadius, AskView(model: model).frame(width: width, height: height)))
             }
             // The logo: every state at the sizes the app uses, the menu bar's one-colour version and the app icon.
-            if mode.dark { shot("beings", margin: 0, beingsSheet) }
+            if mode.dark {
+                shot("beings", margin: 0, beingsSheet)
+                save("logo-a-512", LogoA.tileRep(pixels: 512)?.cgImage)
+            }
             // A question that failed, with some words already there; the chat with the Library open above the question.
             do {
                 let model = chatModel(.answer)
@@ -242,7 +245,12 @@ enum UIShots {
                 shot(name, hostedSize: AskBox.size,
                      panel(mode, radius: AskBox.size.height / 2, AskBoxView(model: box, submit: {})))
             }
-            shot("askbox-3-logo", hostedSize: AskBox.logoSize, panel(mode, radius: AskBox.logoSize.height / 2, AskLogoView {}))
+            shot("askbox-3-logo", hostedSize: AskBox.logoSize, panel(mode, radius: AskLogoView.corner, AskLogoView {}))
+            shot("askbox-4-places", HStack(alignment: .top, spacing: 16) {
+                ForEach(FeatureTests.highlightPictures(), id: \.name) { p in
+                    VStack(alignment: .leading) { Text(p.name).font(.geist(13)); Image(nsImage: p.image) }
+                }
+            })
 
             // The chat dock: a chat in each state with the mouse on one, the same with saved chats, a long list (at the top and
             // scrolled), and nothing at all; and its handle, plain and with a new answer.
@@ -467,9 +475,10 @@ enum UIShots {
                 }
             }
             HStack(spacing: 24) {
-                Image(nsImage: Beings.menuBarImage()).renderingMode(.template).foregroundStyle(.white)
-                Image(nsImage: Beings.menuBarImage()).renderingMode(.template).foregroundStyle(.black).padding(6).background(.white)
-                Image(nsImage: Beings.menuBarImage()).renderingMode(.template).resizable().frame(width: 100, height: 90).foregroundStyle(.white)
+                Image(nsImage: LogoA.menuBarImage()).renderingMode(.template).foregroundStyle(.white)
+                Image(nsImage: LogoA.menuBarImage()).renderingMode(.template).foregroundStyle(.black).padding(6).background(.white)
+                Image(nsImage: LogoA.menuBarImage()).renderingMode(.template).resizable().frame(width: 100, height: 90).foregroundStyle(.white)
+                ForEach([CGFloat(20), 24, 64], id: \.self) { LogoATile(size: $0) }
                 if let icon = Beings.appIconPNG(pixels: 256).flatMap(NSImage.init(data:)) {
                     Image(nsImage: icon).resizable().frame(width: 128, height: 128)
                     Image(nsImage: icon).resizable().frame(width: 32, height: 32)

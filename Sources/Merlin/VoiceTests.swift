@@ -204,11 +204,13 @@ extension FeatureTests {
         pump { voice.phase == .listening }
         pump(6) { voice.phase == .off }
         check("dictate: a quiet room turns it off", voice.phase == .off && FakeMic.on == 0)
-        voice.source.quietLimit = 20
+        voice.source.quietLimit = 10
         voice.source.microphone = { FakeMic(file, atEnd: true) }
         toggle(second)
         pump(10) { voice.phase == .off }
         check("dictate: an unplugged microphone keeps what was said", second.draft.contains("constant") && FakeMic.on == 0)
+        check("dictate: a changed space or quote mark is no typing, a changed word is",
+              Dictation.same("it's a  test ", "it’s a test") && !Dictation.same("it's a test", "it's a text") && Dictation.Source().quietLimit == 10)
         check("dictate: none of this was a problem", problems.isEmpty)
     }
 

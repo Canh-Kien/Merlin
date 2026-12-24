@@ -53,7 +53,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         dock.onHighlight = { [weak self] chat, part, start, end in
-            let words = Selection(text: part, appName: AppName.shown, context: ContextBox(resolved: nil), pid: 0, mouse: end)
+            var words = Selection(text: part, appName: AppName.shown, context: ContextBox(resolved: nil), pid: 0, mouse: end)
+            words.boxes = chat.highlightBoxes
             self?.askBox.show(words, from: start, to: end, in: chat) { [weak chat] question in chat?.ask(about: part, question) ?? true }
         }
         dock.onPutAway = { [weak self] chat in if self?.askBox.chat === chat { self?.askBox.hide() } }
@@ -188,6 +189,7 @@ if arguments.contains("--selftest") { SelfTest.claudeRoundTrip() }
 if let i = arguments.firstIndex(of: "--filmshots"), i + 2 < arguments.count { MainActor.assumeIsolated { FilmShots.run(script: arguments[i + 1], to: arguments[i + 2]) } }
 if let i = arguments.firstIndex(of: "--livecheck"), i + 1 < arguments.count { MainActor.assumeIsolated { LiveCheck.run(directory: arguments[i + 1]) } }
 if let i = arguments.firstIndex(of: "--settingsshots"), arguments.indices.contains(i + 1) { MainActor.assumeIsolated { LibrarySettingsView.renderShots(to: URL(fileURLWithPath: arguments[i + 1])); LibrarySettingsView.renderShortcutShots(to: URL(fileURLWithPath: arguments[i + 1])) }; exit(0) }
+if let i = arguments.firstIndex(of: "--unittest-part"), let part = argument(after: i) { FeatureTests.runPart(part) }
 if arguments.contains("--unittest") { SelfTest.unitTests() }
 if let i = arguments.firstIndex(of: "--orbtest") { OrbTests.golden(path: argument(after: i) ?? "third_party/thinking-orbs/orbs-golden.json") }
 if arguments.contains("--capturetest") { SelfTest.captureTest() }
@@ -218,6 +220,10 @@ if let i = arguments.firstIndex(of: "--diagramshots"), i + 2 < arguments.count {
 if arguments.contains("--mathmix") { for (i, m) in MathSheet.mixes(20000).enumerated() { FileHandle.standardError.write(Data("\(i) \(m)\n".utf8)); _ = MathRender.render(m, size: 15, display: i % 2 == 0, dark: true) }; print("mixes ok"); for seed in 1...8 { print("patterns", MathDepth.undercounted(patterns: 20000, seed: UInt64(seed))) }; exit(0) }
 // --mathshots <dir>: every maths and science sign as the chat draws it. Nothing on screen, no model call.
 if let i = arguments.firstIndex(of: "--mathshots"), i + 1 < arguments.count { MainActor.assumeIsolated { MathSheet.render(to: URL(fileURLWithPath: arguments[i + 1], isDirectory: true)); exit(0) } }
+// --signtest: only the checks of SignTests, a few seconds.
+if arguments.contains("--signtest") { var bad = 0; FeatureTests.signChecks { print($1 ? "ok   " : "FAIL ", $0); if !$1 { bad += 1 } }; exit(bad == 0 ? 0 : 1) }
+// --mathlines <file> [dir]: how each line of a file (LaTeX) is read: drawn, or shown as which words; and a picture of them. Nothing on screen, no model call.
+if let i = arguments.firstIndex(of: "--mathlines"), i + 1 < arguments.count { MainActor.assumeIsolated { MathSheet.lines(of: arguments[i + 1], to: i + 2 < arguments.count ? URL(fileURLWithPath: arguments[i + 2], isDirectory: true) : nil); exit(0) } }
 if let i = arguments.firstIndex(of: "--glyphshots"), i + 1 < arguments.count { MainActor.assumeIsolated { GlyphGallery.renderShots(to: URL(fileURLWithPath: arguments[i + 1], isDirectory: true)); exit(0) } }
 if let i = arguments.firstIndex(of: "--sectorshots"), i + 1 < arguments.count { MainActor.assumeIsolated { SectorEditorView.renderShots(to: URL(fileURLWithPath: arguments[i + 1], isDirectory: true)); exit(0) } }
 if let i = arguments.firstIndex(of: "--libdemo") {

@@ -26,6 +26,7 @@ enum ScreenCapture {
         guard mode != .off, hasPermission else { return completion(nil) } // .smart captures like .screen; the chat decides whether to send it
         let displayID = NSScreen.screens.first { NSMouseInRect(point, $0.frame, false) }?.displayID
         let windowID = mode == .window ? frontWindowID(of: pid) : nil
+        if mode == .window, windowID == nil { return completion(nil) } // you allowed one window, so never the whole screen instead
 
         Task.detached(priority: .userInitiated) {
             let data = try? await captureJPEG(displayID: displayID, windowID: windowID)
@@ -38,13 +39,17 @@ enum ScreenCapture {
         let filter: SCContentFilter
         let size: CGSize
 
-        if let windowID, let window = content.windows.first(where: { $0.windowID == windowID }) {
+        if let windowID {
+            guard let window = content.windows.first(where: { $0.windowID == windowID }),
+                  !(window.owningApplication.map { Settings.shared.excludedBundleIDs.contains($0.bundleIdentifier) } ?? false) else { return nil }
             filter = SCContentFilter(desktopIndependentWindow: window)
             size = window.frame.size
         } else if let display = content.displays.first(where: { $0.displayID == displayID }) ?? content.displays.first {
             let ownPID = ProcessInfo.processInfo.processIdentifier
-            let ownApp = content.applications.filter { $0.processID == ownPID }
-            filter = SCContentFilter(display: display, excludingApplications: ownApp, exceptingWindows: [])
+            // Never in a picture: our own windows, and those of password managers.
+            let excluded = Settings.shared.excludedBundleIDs.subtracting(["com.apple.dock"]) // (the wallpaper belongs to the Dock)
+            let unseen = content.applications.filter { $0.processID == ownPID || excluded.contains($0.bundleIdentifier) }
+            filter = SCContentFilter(display: display, excludingApplications: unseen, exceptingWindows: [])
             size = CGSize(width: display.width, height: display.height)
         } else {
             return nil
